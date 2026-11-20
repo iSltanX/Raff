@@ -1,11 +1,19 @@
-/* رفّ — design tokens: «نجدي · طين وقرميد» (2026-10-21).
-   Warm sand for every surface, one clay for what is pressed and what was
-   just copied, crimson for danger so an error never reads as an action.
+/* رفّ — design tokens: «المدّ» (2026-11-19).
+   Neutrals that lean a little to teal for every surface, teal for the shadda
+   of the mark, for what is pressed and for focus, yellow only under a search
+   match, red for danger so an error never reads as an action.
    Flat: no shadows, no gradients, no frosted glass — layers part by tone and
    a 1px line. Cairo sets headings, Almarai the interface, Inter numerals and
    Latin runs, JetBrains Mono code. Every length sits on a 4pt grid.
-   Figma XCNmucSuAe007qWHnOXQpW, collection «Color»: each role's
-   codeSyntax.WEB is its name here. */
+   Every colour is an OKLCH step (canvas «رفّ — الهوية», board F-Color): teal
+   600 is oklch(0.55 0.089 200) and teal 400 oklch(0.75 0.089 200), the
+   shadda in Light and in Dark; neutrals are hue 200 at chroma ≤ 0.013. Dark
+   adds two in-between neutrals, 925 (L 0.2365) and 850 (L 0.312), so the
+   window sits between the canvas and the raised cards as before; Light's
+   selected row is teal 75 (L 0.96, C 0.021), between 50 and 100, where the
+   secondary text still reads at 4.61:1, and its control lines are neutral
+   550 (L 0.59), between 500 and 600, so the search field's focus ring keeps
+   3:1 on the sunken wash. */
 
 @font-face { font-family: 'Cairo'; src: url('fonts/Cairo-Regular.ttf') format('truetype'); font-weight: 400; font-display: block; }
 @font-face { font-family: 'Cairo'; src: url('fonts/Cairo-Medium.ttf') format('truetype'); font-weight: 500; font-display: block; }
@@ -58,58 +66,58 @@
   --space-64: 64px;
 
   /* Surfaces — the shelf layers: window, raised, floating. */
-  --bg-window: #fcfaf7;
-  --bg-canvas: #f5f1ea;
+  --bg-window: #f8fafa;
+  --bg-canvas: #eff3f3;
   --bg-raised: #ffffff;
   --bg-sunken: rgba(0, 0, 0, 0.055);
   /* The floating panel. Opaque: flat, not frosted. */
-  --bg-glass: #fcfaf7;
+  --bg-glass: #f8fafa;
   --bg-hover: rgba(0, 0, 0, 0.045);
   --bg-pressed: rgba(0, 0, 0, 0.08);
-  --bg-selected: #f6e4da;
+  --bg-selected: #e2f6f7;
   --bg-overlay: rgba(0, 0, 0, 0.28);
-  --bg-inverse: #221e1b;
+  --bg-inverse: #1f2828;
   --inverse-wash: rgba(255, 255, 255, 0.12);
-  --danger-on-inverse: #f29aab;
+  --danger-on-inverse: #ffa098;
 
   /* Lines */
   --line: rgba(0, 0, 0, 0.08);
-  --line-strong: #e2dbd0;
+  --line-strong: #e2e7e8;
   --line-edge: rgba(0, 0, 0, 0.08);
-  --line-input: #857a70;
-  --control-off: #857a70;
+  --line-input: #767f80;
+  --control-off: #767f80;
 
   /* Ink */
-  --ink: #1f1915;
-  --ink-2: #4a403a;
-  --ink-3: #6b5f57;
-  --ink-disabled: #b8aea3;
-  --ink-inverse: #f5f1ea;
+  --ink: #111919;
+  --ink-2: #4d5656;
+  --ink-3: #666f70;
+  --ink-disabled: #acb4b5;
+  --ink-inverse: #f8fafa;
 
-  /* Accent — clay. `--accent` fills and draws; `--accent-ink` writes. */
-  --accent: #a84a24;
-  --accent-hover: #8a3c1d;
-  --accent-ink: #8a3c1d;
-  --accent-soft: #f6e4da;
+  /* Accent — teal. `--accent` fills and draws; `--accent-ink` writes. */
+  --accent: #158186;
+  --accent-hover: #04666b;
+  --accent-ink: #04666b;
+  --accent-soft: #d8f3f4;
   --on-accent: #ffffff;
-  --accent-on-inverse: #ef9d79;
-  --brand-ink: #1f1915;
-  --brand-accent: #c25a2f;
-  --focus: #c25a2f;
+  --accent-on-inverse: #90d8db;
+  --brand-ink: #111919;
+  --brand-accent: #158186;
+  --focus: #158186;
 
   /* Status — one tone per state, wherever the state appears. */
-  --success: #2c7a47;
-  --success-ink: #23633a;
-  --success-soft: #ecf6ef;
-  --warning: #b5842a;
-  --warning-ink: #795714;
-  --warning-soft: #fbf3e4;
-  --danger: #b4233f;
-  --danger-ink: #b4233f;
-  --danger-soft: #fcedf0;
+  --success: #007835;
+  --success-ink: #007835;
+  --success-soft: #e7f8ea;
+  --warning: #8a5600;
+  --warning-ink: #8a5600;
+  --warning-soft: #fdf0e2;
+  --danger: #b71824;
+  --danger-ink: #b71824;
+  --danger-soft: #ffeeec;
   --on-danger: #ffffff;
 
-  --toggle-off: #857a70;
+  --toggle-off: #767f80;
   --knob: #ffffff;
 
   /* Geometry — radius tiers by object, not by component. */
@@ -130,55 +138,55 @@
 :root[data-appearance='dark'] {
   color-scheme: dark;
 
-  /* Half the light wash: clay on the toast's button keeps 4.5:1. */
+  /* Half the light wash: teal on the toast's button keeps 4.5:1. */
   --inverse-wash: rgba(255, 255, 255, 0.06);
 
-  --bg-window: #221e1b;
-  --bg-canvas: #181411;
-  --bg-raised: #2b2622;
+  --bg-window: #182021;
+  --bg-canvas: #111919;
+  --bg-raised: #1f2828;
   --bg-sunken: rgba(255, 255, 255, 0.07);
-  --bg-glass: #221e1b;
+  --bg-glass: #182021;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-pressed: rgba(255, 255, 255, 0.1);
-  --bg-selected: #3d2419;
+  --bg-selected: #00383b;
   --bg-overlay: rgba(0, 0, 0, 0.5);
-  --bg-inverse: #38312c;
+  --bg-inverse: #2a3333;
 
   --line: rgba(255, 255, 255, 0.09);
-  --line-strong: #38312c;
+  --line-strong: #2a3333;
   --line-edge: rgba(255, 255, 255, 0.14);
-  --line-input: #857a70;
-  --control-off: #857a70;
+  --line-input: #879090;
+  --control-off: #879090;
 
-  --ink: #f5f1ea;
-  --ink-2: #d3cbc1;
-  --ink-3: #a89d92;
-  --ink-disabled: #5e534c;
-  --ink-inverse: #f5f1ea;
+  --ink: #f8fafa;
+  --ink-2: #ced5d5;
+  --ink-3: #acb4b5;
+  --ink-disabled: #4d5656;
+  --ink-inverse: #f8fafa;
 
-  --accent: #ef9d79;
-  --accent-hover: #f2c3ab;
-  --accent-ink: #ef9d79;
-  --accent-soft: #3d2419;
-  --on-accent: #2a120a;
-  --accent-on-inverse: #ef9d79;
-  --brand-ink: #f5f1ea;
-  --brand-accent: #ef9d79;
-  --focus: #ef9d79;
+  --accent: #62bfc4;
+  --accent-hover: #90d8db;
+  --accent-ink: #62bfc4;
+  --accent-soft: #00383b;
+  --on-accent: #111919;
+  --accent-on-inverse: #90d8db;
+  --brand-ink: #f8fafa;
+  --brand-accent: #62bfc4;
+  --focus: #62bfc4;
 
-  --success: #86cf9d;
-  --success-ink: #86cf9d;
-  --success-soft: #183223;
-  --warning: #ebc377;
-  --warning-ink: #ebc377;
-  --warning-soft: #352812;
-  --danger: #ec8094;
-  --danger-ink: #f29aab;
-  --danger-soft: #3e1520;
-  --on-danger: #120f0d;
+  --success: #87d297;
+  --success-ink: #87d297;
+  --success-soft: #1a3520;
+  --warning: #e9b271;
+  --warning-ink: #e9b271;
+  --warning-soft: #3c2a13;
+  --danger: #ffa098;
+  --danger-ink: #ffa098;
+  --danger-soft: #4a1f1c;
+  --on-danger: #111919;
 
-  --toggle-off: #857a70;
-  --knob: #f5f1ea;
+  --toggle-off: #879090;
+  --knob: #f8fafa;
 }
 
 *,
@@ -292,8 +300,9 @@ bdi,
   background: var(--line-strong) padding-box;
 }
 
-/* The mark: two masks sharing one 610 × 377 frame, the shelf in ink and the
-   card in clay. Its box sets the size; the drawing keeps its proportions. */
+/* The mark «المدّ»: two masks sharing one 26 × 16.12 frame, the word in ink
+   and its shadda in teal. Its box sets the size; the drawing keeps its
+   proportions (26 : 16, a golden rectangle). */
 .mark-base,
 .mark-card {
   display: block;

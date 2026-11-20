@@ -135,7 +135,11 @@ test('a dark Finder label reads on the shelf and on the window', () => {
 test('the design takes its identity from the app, not from copied values', () => {
   const html = read('src-tauri/dmg/background.html');
   assert.match(html, /href="\.\.\/\.\.\/src\/tokens\.css"/u, 'colours and fonts come from tokens.css');
-  assert.match(html, /src\/assets\/brand\/mark-base\.svg/u, 'the shelf is the mark itself, without its card');
+  // The window is built around the previous mark's shelf; until it is redrawn
+  // for «المدّ» (phase 2 of applying the identity), it keeps that outline as a
+  // frozen file of its own, never the app's mark asset, which is now the word.
+  assert.match(html, /url\('shelf-mask\.svg'\)/u, 'the shelf is the frozen outline of the previous mark');
+  assert.doesNotMatch(html, /assets\/brand\/mark-base\.svg/u, 'not the word mark stretched into the shelf');
   assert.doesNotMatch(html, /app-icon/u, 'the icon is the real one Finder draws, never a picture of it');
   const hexes = html.replace(/<!--[\s\S]*?-->/gu, '').match(/#[0-9a-f]{3,8}\b/giu) ?? [];
   assert.deepEqual(hexes, [], 'no colour is written into the design source');

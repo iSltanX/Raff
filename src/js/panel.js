@@ -159,8 +159,8 @@ function syncActiveOption() {
 }
 
 const BRAND = Symbol('brand-mark');
-// The shelf without its card: nothing is arriving (the menu-bar glyph's off
-// state, Figma «03 · الحالات الفارغة» 40:1823).
+// The word without its shadda — the copy mark — when nothing is arriving
+// (the mark «المدّ», canvas «رفّ — الهوية», board F-Mark).
 const BRAND_OFF = Symbol('brand-mark-off');
 
 function stateView(art, title, sub, extraClass = '', action = null) {
@@ -692,7 +692,7 @@ function renderList() {
     } else if (captureStatus()?.blocking) {
       // Empty AND not saving: «سيظهر هنا فورًا» would be a promise رفّ is not
       // keeping right now. The strip above names the cause; the way back is
-      // here as well, under the shelf with no card (Figma 40:1823).
+      // here as well, under the word with no shadda.
       const { action } = captureStatus();
       listEl.append(
         stateView(

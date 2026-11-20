@@ -10,12 +10,14 @@
 //! Target/action is the documented AppKit path and behaves the same on every
 //! supported macOS release.
 //!
-//! The glyph says one thing: whether رفّ is saving what you copy (Figma «Menu
-//! Bar/Glyph 18» 252:51). The leaning card is capture. It is replaced by a
-//! pause mark while paused, by nothing while turned off, and by «!» when the
-//! capture loop has failed — shapes, never alpha, because macOS already dims
-//! status items on inactive displays. A missing Accessibility permission does
-//! not touch the glyph: it never stops saving, and the icon must not say so.
+//! The glyph says one thing: whether رفّ is saving what you copy. It is the
+//! word mark «المدّ», 26 × 16 pt on its own grid (canvas «رفّ — الهوية», board
+//! F-Mark), and its shadda — the copy mark — is capture. The shadda is replaced
+//! in its slot by a pause mark while paused, by «×» while turned off, and by
+//! «!» when the capture loop has failed — shapes, never alpha, because macOS
+//! already dims status items on inactive displays. A missing Accessibility
+//! permission does not touch the glyph: it never stops saving, and the icon
+//! must not say so.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -300,7 +302,7 @@ fn template(mtm: MainThreadMarker, bytes: &'static [u8]) -> Retained<NSImage> {
     let data = NSData::with_bytes(bytes);
     let image = NSImage::initWithData(mtm.alloc(), &data).expect("bundled tray glyph decodes");
     image.setTemplate(true);
-    image.setSize(NSSize::new(18.0, 18.0));
+    image.setSize(NSSize::new(26.0, 16.0));
     image
 }
 
@@ -619,8 +621,9 @@ mod tests {
             &include_bytes!("../icons/tray-fault.png")[..],
         ] {
             assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
-            // 36×36 @2x of the 18pt template.
-            assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 36);
+            // 52×32 @2x of the 26×16 pt template: «المدّ» is a word, not a square.
+            assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 52);
+            assert_eq!(u32::from_be_bytes(bytes[20..24].try_into().unwrap()), 32);
         }
     }
 }

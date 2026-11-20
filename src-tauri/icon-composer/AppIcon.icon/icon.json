@@ -2,13 +2,13 @@
   "fill-specializations": [
     {
       "value": {
-        "solid": "srgb:0.96078,0.94510,0.91765,1.00000"
+        "solid": "srgb:0.92941,0.98039,0.98039,1.00000"
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.96078,0.94510,0.91765,1.00000"
+        "solid": "srgb:0.92941,0.98039,0.98039,1.00000"
       }
     }
   ],
@@ -20,13 +20,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.76078,0.35294,0.18431,1.00000"
+                "solid": "srgb:0.08235,0.50588,0.52549,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.76078,0.35294,0.18431,1.00000"
+                "solid": "srgb:0.08235,0.50588,0.52549,1.00000"
               }
             },
             {
@@ -38,8 +38,8 @@
           ],
           "glass": false,
           "hidden": false,
-          "image-name": "recent.png",
-          "name": "recent",
+          "image-name": "shadda.png",
+          "name": "shadda",
           "position": {
             "scale": 1,
             "translation-in-points": [
@@ -52,13 +52,13 @@
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.12157,0.09804,0.08235,1.00000"
+                "solid": "srgb:0.06667,0.09804,0.09804,1.00000"
               }
             },
             {
               "appearance": "dark",
               "value": {
-                "solid": "srgb:0.12157,0.09804,0.08235,1.00000"
+                "solid": "srgb:0.06667,0.09804,0.09804,1.00000"
               }
             },
             {
@@ -70,8 +70,8 @@
           ],
           "glass": false,
           "hidden": false,
-          "image-name": "shelf.png",
-          "name": "shelf",
+          "image-name": "word.png",
+          "name": "word",
           "position": {
             "scale": 1,
             "translation-in-points": [

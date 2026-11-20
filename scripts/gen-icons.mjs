@@ -1,21 +1,22 @@
 // Builds every رفّ brand asset and bundled icon from one construction,
-// scripts/brand-geometry.mjs (Figma XCNmucSuAe007qWHnOXQpW, pages «01 — Brand
-// & Logo Geometry» and «04 — App Store & Export Assets»):
+// scripts/brand-geometry.mjs — the word mark «المدّ» (canvas «رفّ — الهوية»,
+// boards R3-Madd and F-Mark):
 //
 //   src/assets/brand/mark*.svg            the mark, and its two halves as masks
-//       for the panel (the large drawing, and the pixel-grid one for 16 px);
-//   src/assets/brand/menubar*.svg         four 18 pt template states: capturing
-//       (the card on the shelf), paused (‖ in its place), off (no card), fault
-//       (! in its place). No alpha dimming;
-//   src/assets/app-icon/raff-app-icon.svg the flat 1024 master: a sand plate, the
-//       shelf in ink and the card in clay. No shadow of its own;
-//   src/assets/brand/icon-layer-*.svg     Icon Composer masks for the macOS 26+
-//       asset catalog (src-tauri/icon-composer/AppIcon.icon), which colours
-//       them the light way in Light and Dark alike, and in one colour for
-//       Tinted (ت٦٨).
+//       (the word and its shadda), from the optical master; and the pixel
+//       master's halves (mark-micro-*) for 16 px;
+//   src/assets/brand/menubar*.svg         four 26 × 16 pt template states:
+//       capturing (the shadda), paused (‖ in its slot), off (×), fault (!).
+//       No alpha dimming;
+//   src/assets/app-icon/raff-app-icon.svg the flat 1024 master: a teal/50 plate,
+//       the word in ink and its shadda in teal. No shadow of its own;
+//   src/assets/brand/icon-layer-*.svg     Icon Composer masks (word, shadda) for
+//       the macOS 26+ asset catalog (src-tauri/icon-composer/AppIcon.icon),
+//       which colours them the light way in Light and Dark alike, and in one
+//       colour for Tinted (ت٦٨).
 //
 // Every PNG is rendered from the vectors at its own size. 16 and 32 px use the
-// pixel-grid drawing, because the 1024 drawing's gaps melt below 64 px.
+// pixel master, whose straight edges fall on whole pixels.
 //
 //   npm run icons
 import { Resvg } from '@resvg/resvg-js';
@@ -56,8 +57,8 @@ for (const [state, file] of [
   write(`src/assets/brand/${file}`, brand.menubarSvg(state));
 }
 write(MASTER_SVG, brand.appIconSvg());
-write('src/assets/brand/icon-layer-shelf.svg', brand.iconLayerSvg('shelf'));
-write('src/assets/brand/icon-layer-recent.svg', brand.iconLayerSvg('recent'));
+write('src/assets/brand/icon-layer-word.svg', brand.iconLayerSvg('word'));
+write('src/assets/brand/icon-layer-shadda.svg', brand.iconLayerSvg('shadda'));
 
 render(MASTER_SVG, 1024, MASTER);
 render(MASTER_SVG, 128, 'src-tauri/icons/128x128.png');
@@ -91,15 +92,16 @@ try {
   rmSync(join(iconset, '..'), { recursive: true, force: true });
 }
 
-// AppKit derives every menu-bar appearance from these alpha masks (@2x).
+// AppKit derives every menu-bar appearance from these alpha masks: 52 × 32,
+// @2x of the 26 × 16 pt glyph.
 for (const [svg, out] of [
   ['menubar.svg', 'tray.png'],
   ['menubar-paused.svg', 'tray-paused.png'],
   ['menubar-off.svg', 'tray-off.png'],
   ['menubar-fault.svg', 'tray-fault.png'],
 ]) {
-  render(`src/assets/brand/${svg}`, 36, `src-tauri/icons/${out}`);
+  render(`src/assets/brand/${svg}`, 52, `src-tauri/icons/${out}`);
 }
 
-render('src/assets/brand/icon-layer-shelf.svg', 1024, 'src-tauri/icon-composer/AppIcon.icon/Assets/shelf.png');
-render('src/assets/brand/icon-layer-recent.svg', 1024, 'src-tauri/icon-composer/AppIcon.icon/Assets/recent.png');
+render('src/assets/brand/icon-layer-word.svg', 1024, 'src-tauri/icon-composer/AppIcon.icon/Assets/word.png');
+render('src/assets/brand/icon-layer-shadda.svg', 1024, 'src-tauri/icon-composer/AppIcon.icon/Assets/shadda.png');

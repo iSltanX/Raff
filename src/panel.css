@@ -696,7 +696,8 @@ body {
 }
 
 .footer-mark {
-  width: 16px;
+  /* The pixel master at one unit a point: 26 × 16. */
+  width: 26px;
   height: 16px;
   flex: none;
   order: 2;

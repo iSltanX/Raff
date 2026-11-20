@@ -17,7 +17,8 @@ body {
   padding: var(--space-32) 0 0;
 }
 
-/* ─── Splash: the mark, «رفّ», its line — under the native title bar ──── */
+/* ─── Splash: the mark (the word «رفّ» itself) and its line — under the
+   native title bar ──── */
 
 .splash {
   position: absolute;
@@ -54,16 +55,9 @@ body {
 }
 
 .splash-mark {
-  width: 233px;
-  height: 144px;
-}
-
-.splash-name {
-  font-family: var(--font-heading);
-  font-size: 56px;
-  font-weight: 700;
-  line-height: normal;
-  color: var(--brand-ink);
+  /* 9 px a unit of the mark's 26 × 16.12 frame. */
+  width: 234px;
+  height: 145px;
 }
 
 .splash-tagline {
@@ -90,8 +84,9 @@ body {
 }
 
 .step-mark {
+  /* 4.5 px a unit of the mark's 26 × 16.12 frame. */
   width: 117px;
-  height: 72px;
+  height: 73px;
 }
 
 .title {
@@ -191,8 +186,9 @@ body {
 
 .legend-glyph {
   order: 2;
-  width: 36px;
-  height: 36px;
+  /* The menu-bar glyph at 1.5×: 26 × 16 pt. */
+  width: 39px;
+  height: 24px;
   flex: none;
   background: var(--ink);
   -webkit-mask: url('assets/brand/menubar.svg') center / contain no-repeat;

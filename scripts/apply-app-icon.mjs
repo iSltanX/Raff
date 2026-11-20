@@ -13,8 +13,9 @@
 // The only supported way to decide those appearances is to ship an Icon
 // Composer asset (`.icon` compiled to `Assets.car`, named by
 // `CFBundleIconName`). Raff's icon is the light artwork in every appearance
-// (Sultan, 2026-10-22, ت٦٨): a sand plate with the ink shelf and clay card in
-// Light, and the same in Dark; one colour in Tinted, which the system tints.
+// (Sultan, 2026-10-22, ت٦٨): a teal/50 plate with the word «المدّ» in ink and
+// its shadda in teal in Light, and the same in Dark; one colour in Tinted,
+// which the system tints.
 // The `dark` entry must stay present, with the light values — without it,
 // Icon Composer darkens the plate itself (checked with ictool's Dark
 // rendition). The legacy `.icns` remains the Light artwork for systems before

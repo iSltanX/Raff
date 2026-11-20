@@ -32,11 +32,12 @@
   }
   .abs { position: absolute; }
 
-  /* The mark as the shelf: its own outline, scaled 115.875 / 233. */
+  /* The previous mark as the shelf, scaled 115.875 / 233: a frozen copy of
+     its outline (shelf-mask.svg) until this window is redrawn for «المدّ». */
   .shelf { left: 300.0625px; top: 132.0625px; width: 303.3637px; height: 187.4887px;
     background: var(--ink-disabled);
-    -webkit-mask: url('../../src/assets/brand/mark-base.svg') 0 0 / 100% 100% no-repeat;
-    mask: url('../../src/assets/brand/mark-base.svg') 0 0 / 100% 100% no-repeat;
+    -webkit-mask: url('shelf-mask.svg') 0 0 / 100% 100% no-repeat;
+    mask: url('shelf-mask.svg') 0 0 / 100% 100% no-repeat;
   }
   /* Where the plate meets the shelf. Flat: a tone, no blur. */
   .contact { left: 314px; top: 247.9375px; width: 88px; height: 4px; border-radius: 2px; background: var(--line-input); }

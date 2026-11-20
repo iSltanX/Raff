@@ -5,7 +5,7 @@
 // stays. It supersedes the designed Dark icon of 2026-10-21 (ت٣٥). macOS 26
 // restyles a light plate black in Dark Mode unless the Icon Composer asset says
 // otherwise, so the `dark` entry must be PRESENT and carry the light values
-// (without it macOS generates its own dark icon and the ink shelf vanishes).
+// (without it macOS generates its own dark icon and the ink word vanishes).
 // Tinted stays one colour: the system tints it in the style the person chose.
 // The legacy .icns is the light artwork, and nothing swaps icons at runtime.
 //
@@ -67,18 +67,19 @@ test('the Icon Composer asset draws the light icon in Light and Dark, and one co
   const fill = (specs, appearance) => specs.find((s) => (s.appearance ?? null) === appearance)?.value.solid;
 
   const plate = icon['fill-specializations'] ?? [];
-  assert.equal(fill(plate, null), srgb('#f5f1ea'), 'light plate: sand/50');
-  assert.equal(fill(plate, 'dark'), srgb('#f5f1ea'), 'dark plate: the light sand/50 — present, so macOS does not invent one');
+  assert.equal(fill(plate, null), srgb('#edfafa'), 'light plate: teal/50');
+  assert.equal(fill(plate, 'dark'), srgb('#edfafa'), 'dark plate: the light teal/50 — present, so macOS does not invent one');
 
   const layers = Object.fromEntries((icon.groups ?? []).flatMap((g) => g.layers ?? []).map((l) => [l.name, l]));
-  const artwork = { shelf: ['#1f1915', '#1f1915'], recent: ['#c25a2f', '#c25a2f'] };
+  // «المدّ»: the word in ink and its shadda in teal 600, light in both appearances.
+  const artwork = { word: ['#111919', '#111919'], shadda: ['#158186', '#158186'] };
   assert.deepEqual(Object.keys(layers).sort(), Object.keys(artwork).sort());
   for (const [name, [light, dark]] of Object.entries(artwork)) {
     const specs = layers[name]['fill-specializations'] ?? [];
     assert.equal(fill(specs, null), srgb(light), `${name} in Light`);
     assert.equal(fill(specs, 'dark'), srgb(dark), `${name} in Dark is the light artwork`);
-    // Tinted is one colour: the system tints by brightness, so the dark shelf
-    // would fade to nothing next to the card.
+    // Tinted is one colour: the system tints by brightness, so the dark word
+    // would fade to nothing next to the shadda.
     assert.equal(fill(specs, 'tinted'), srgb('#ffffff'), `${name} in Tinted`);
     assert.notEqual(layers[name].glass, true, `layer "${name}" must be solid, not glass`);
   }

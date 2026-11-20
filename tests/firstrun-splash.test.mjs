@@ -39,7 +39,7 @@ async function mount(query, { duration } = {}) {
   return dom;
 }
 
-test('the welcome opens on the splash: the mark, «رفّ» and its line, nothing to press', async () => {
+test('the welcome opens on the splash: the mark, which is «رفّ», and its line, nothing to press', async () => {
   const dom = await mount('splash-content');
   const doc = dom.window.document;
   const splash = doc.getElementById('splash');
@@ -47,8 +47,9 @@ test('the welcome opens on the splash: the mark, «رفّ» and its line, nothin
   assert.ok(splash, 'there is a splash');
   assert.equal(splash.classList.contains('is-done'), false, 'it is showing');
   assert.equal(splash.getAttribute('aria-hidden'), 'true', 'decorative: step 1 is what is announced');
-  assert.ok(splash.querySelector('.mark-base') && splash.querySelector('.mark-card'), 'the mark, shelf and card');
-  assert.equal(splash.querySelector('.splash-name').textContent.trim(), 'رفّ');
+  assert.ok(splash.querySelector('.mark-base') && splash.querySelector('.mark-card'), 'the mark: the word and its shadda');
+  // «المدّ» is the name drawn, so the name is not typed a second time beside it.
+  assert.equal(splash.querySelector('.splash-name'), null, 'no typed name next to the word mark');
   assert.equal(splash.querySelector('.splash-tagline').textContent.trim(), 'كل ما نسخته، على رفٍّ قريب.');
   assert.equal(splash.querySelectorAll('button, a, input, [tabindex]').length, 0, 'nothing on it takes focus');
 

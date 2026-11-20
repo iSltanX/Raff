@@ -35,28 +35,30 @@ function contrast(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-test('the «نجدي · طين وقرميد» palette is the only palette, in both appearances', () => {
-  // Approved with the full redesign (2026-10-21): warm sand surfaces, one clay
-  // for what is pressed or selected and for the mark's card, crimson danger.
-  // Figma XCNmucSuAe007qWHnOXQpW «Color» holds the same values; changing one is
-  // a design decision, made in Figma first.
+test('the «المدّ» palette is the only palette, in both appearances', () => {
+  // Approved with the identity «المدّ» (2026-11-19, canvas «رفّ — الهوية»):
+  // neutrals leaning to teal, teal for the shadda, for what is pressed and for
+  // focus, yellow only under a search match, and a red danger. Every value is
+  // an OKLCH step: teal 600 is oklch(0.55 0.089 200), the shadda in Light, and
+  // teal 400 is oklch(0.75 0.089 200), the shadda in Dark.
   const tokens = read('src/tokens.css');
-  assert.equal(token(tokens, ':root', '--ink'), '#1f1915');
-  assert.equal(token(tokens, ':root', '--bg-canvas'), '#f5f1ea');
-  assert.equal(token(tokens, ':root', '--bg-window'), '#fcfaf7');
-  assert.equal(token(tokens, ':root', '--accent'), '#a84a24');
-  assert.equal(token(tokens, ':root', '--brand-accent'), '#c25a2f');
-  assert.equal(token(tokens, ':root', '--danger'), '#b4233f');
-  assert.equal(token(tokens, ':root', '--line-strong'), '#e2dbd0');
-  assert.equal(token(tokens, ":root[data-appearance='dark']", '--ink'), '#f5f1ea');
-  assert.equal(token(tokens, ":root[data-appearance='dark']", '--bg-window'), '#221e1b');
-  assert.equal(token(tokens, ":root[data-appearance='dark']", '--accent'), '#ef9d79');
+  assert.equal(token(tokens, ':root', '--ink'), '#111919');
+  assert.equal(token(tokens, ':root', '--bg-canvas'), '#eff3f3');
+  assert.equal(token(tokens, ':root', '--bg-window'), '#f8fafa');
+  assert.equal(token(tokens, ':root', '--accent'), '#158186');
+  assert.equal(token(tokens, ':root', '--brand-accent'), '#158186');
+  assert.equal(token(tokens, ':root', '--danger'), '#b71824');
+  assert.equal(token(tokens, ':root', '--line-strong'), '#e2e7e8');
+  assert.equal(token(tokens, ":root[data-appearance='dark']", '--ink'), '#f8fafa');
+  assert.equal(token(tokens, ":root[data-appearance='dark']", '--bg-window'), '#182021');
+  assert.equal(token(tokens, ":root[data-appearance='dark']", '--accent'), '#62bfc4');
+  assert.equal(token(tokens, ":root[data-appearance='dark']", '--brand-accent'), '#62bfc4');
 
   for (const file of [...CSS, ...HTML]) {
     const text = read(`src/${file}`).toLowerCase();
     assert.doesNotMatch(
       text,
-      /#c4704b|#d4855a|#a85a3a|terracotta|#56644c|#86947b|--brand-sage/u,
+      /#c4704b|#d4855a|#a85a3a|terracotta|#56644c|#86947b|--brand-sage|#a84a24|#c25a2f|#8a3c1d|#ef9d79|#f5f1ea|#fcfaf7|#1f1915|#221e1b/u,
       `${file} carries no previous-identity colour`
     );
   }
@@ -154,11 +156,36 @@ test('reading text keeps AA contrast on its surfaces in Light and Dark', () => {
       const ratio = contrast(token(tokens, scope, fg) ?? token(tokens, ':root', fg), token(tokens, scope, bg));
       assert.ok(ratio >= 4.5, `${scope} ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
     }
-    // What identifies a control or its state needs 3:1 (WCAG 1.4.11).
+    // What identifies a control or its state needs 3:1 (WCAG 1.4.11), on
+    // every surface it is drawn on: the raised card, the window, the canvas,
+    // and for the accent the selected row its leading bar sits on.
     for (const fg of ['--toggle-off', '--control-off', '--line-input', '--accent', '--focus']) {
-      const ratio = contrast(token(tokens, scope, fg), token(tokens, scope, '--bg-raised'));
-      assert.ok(ratio >= 3, `${scope} ${fg} on --bg-raised is ${ratio.toFixed(2)}:1`);
+      for (const surface of ['--bg-raised', '--bg-window', '--bg-canvas']) {
+        const ratio = contrast(token(tokens, scope, fg), token(tokens, scope, surface));
+        assert.ok(ratio >= 3, `${scope} ${fg} on ${surface} is ${ratio.toFixed(2)}:1`);
+      }
     }
+    for (const fg of ['--accent', '--focus']) {
+      const ratio = contrast(token(tokens, scope, fg), token(tokens, scope, '--bg-selected'));
+      assert.ok(ratio >= 3, `${scope} ${fg} on --bg-selected is ${ratio.toFixed(2)}:1`);
+    }
+    // The search field's focus ring is --line-input on --bg-sunken, a wash
+    // laid over the panel's --bg-glass.
+    const pick = (name) => token(tokens, scope, name) ?? token(tokens, ':root', name);
+    const [r, g, b, a] = pick('--bg-sunken').match(/[\d.]+/gu).map(Number);
+    const base = [1, 3, 5].map((i) => parseInt(pick('--bg-glass').slice(i, i + 2), 16));
+    const sunken = `#${[r, g, b].map((c, i) => Math.round(c * a + base[i] * (1 - a)).toString(16).padStart(2, '0')).join('')}`;
+    const ring = contrast(pick('--line-input'), sunken);
+    assert.ok(ring >= 3, `${scope} --line-input on --bg-sunken is ${ring.toFixed(2)}:1`);
+  }
+});
+
+test('the accent draws and fills but never writes text', () => {
+  // Teal 600 is 4.44:1 on the window at most: enough for a control (3:1), not
+  // for text (4.5:1). Text in teal is --accent-ink, teal 700.
+  for (const file of CSS) {
+    const css = read(`src/${file}`).replace(/\/\*[\s\S]*?\*\//gu, '');
+    assert.doesNotMatch(css, /(?:^|[\s;{])color:\s*var\(--(?:accent|focus|brand-accent)\)/u, `${file} writes text in --accent`);
   }
 });
 
@@ -272,14 +299,17 @@ test('history rows never resolve application artwork', () => {
   }
 });
 
-test('the menu-bar glyph is an 18pt template drawn natively', () => {
+test('the menu-bar glyph is the word, a 26 × 16 pt template drawn natively', () => {
+  // «المدّ» is a word, not a square: 26 × 16 on its grid, one unit a point.
   const tray = read('src-tauri/src/tray.rs');
   assert.match(tray, /include_bytes!\("\.\.\/icons\/tray\.png"\)/u);
   assert.match(tray, /image\.setTemplate\(true\)/u);
-  assert.match(tray, /NSSize::new\(18\.0, 18\.0\)/u);
-  const png = readFileSync(path.join(project, 'src-tauri/icons/tray.png'));
-  assert.equal(png.readUInt32BE(16), 36);
-  assert.equal(png.readUInt32BE(20), 36);
+  assert.match(tray, /NSSize::new\(26\.0, 16\.0\)/u);
+  for (const file of ['tray.png', 'tray-paused.png', 'tray-off.png', 'tray-fault.png']) {
+    const png = readFileSync(path.join(project, `src-tauri/icons/${file}`));
+    assert.equal(png.readUInt32BE(16), 52, `${file} is 52 px wide, @2x of 26 pt`);
+    assert.equal(png.readUInt32BE(20), 32, `${file} is 32 px high, @2x of 16 pt`);
+  }
 });
 
 test('the app icon keeps transparent corners and its two Icon Composer layers', () => {
@@ -289,7 +319,7 @@ test('the app icon keeps transparent corners and its two Icon Composer layers', 
 
   const icon = JSON.parse(read('src-tauri/icon-composer/AppIcon.icon/icon.json'));
   const layers = icon.groups.flatMap((group) => group.layers);
-  assert.deepEqual(layers.map((l) => l['image-name']).sort(), ['recent.png', 'shelf.png']);
+  assert.deepEqual(layers.map((l) => l['image-name']).sort(), ['shadda.png', 'word.png']);
   for (const layer of layers) {
     assert.ok(existsSync(path.join(project, 'src-tauri/icon-composer/AppIcon.icon/Assets', layer['image-name'])));
   }
