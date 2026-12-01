@@ -1,21 +1,26 @@
 <!doctype html>
 <!--
-  The DMG window background — رفّ's installer, 660 × 400 pt (Figma
-  XCNmucSuAe007qWHnOXQpW «05 — DMG & README», DMG/Background 71:97).
+  The DMG window background — رفّ's installer, 660 × 400 pt (option A
+  «في موضع الشدّة», approved by Sultan 2026-12-02).
   Design source only: `npm run dmg:background` renders it (1× and 2×) and
   packs background.tiff, which scripts/dmg-layout.mjs puts in the DMG.
-  Colours, fonts and the mark come from the app itself (src/).
+  Colours, fonts and the word come from the app itself (src/).
 
-  The idea: رفّ's mark is the shelf, without its card. Finder draws the real
-  Raff.app where the card would be: at icon size 144 its plate is 115.875 pt,
-  the mark's 233-unit square at this scale, so it fills that square and rests
-  on the shelf (dmg-layout.mjs: ICON_SIZE, ICON_CENTRES). Applications sits to
-  its left on the same line, and the drag runs right to left.
+  The idea: the word «رفّ» without its shadda, and Finder draws the real
+  Raff.app in the shadda's place — the shadda is the copy mark, and the app
+  is what copies. The word is the app's own mark-base.svg (the optical
+  master, 26 × 16.12 units), at 14 pt a unit. At icon size 128 the plate is
+  103 pt, so it rests on the faa's plank (y 9.12) in the middle of the cup
+  between the tail (x 5) and the head (x 12.88), 3.66 pt clear of each
+  (dmg-layout.mjs: ICON_SIZE, ICON_CENTRES). Applications sits to the left on
+  the same line, and the drag runs right to left from just left of the faa's
+  tail.
 
   Light only: Finder takes one background picture, never one per appearance,
   and draws such a window light with dark labels even in Dark Mode (seen in
-  Finder on macOS 27, 2026-10-22). So the shelf is a sand tone a dark label
-  reads on, and so is the window behind Applications.
+  Finder on macOS 27, 2026-10-22). So the word is a quiet tone a dark label
+  reads on (--brand-tone, neutral 200), on the canvas tone the app's own
+  windows sit on (--bg-canvas), as in the approved preview.
 -->
 <html lang="ar" dir="rtl" data-appearance="light">
 <head>
@@ -25,28 +30,27 @@
   html, body { margin: 0; width: 660px; height: 400px; overflow: hidden; }
   body {
     position: relative;
-    background: var(--line-strong);
+    background: var(--bg-canvas);
     color: var(--ink);
     font-family: var(--font-ar);
     -webkit-font-smoothing: antialiased;
   }
   .abs { position: absolute; }
 
-  /* The previous mark as the shelf, scaled 115.875 / 233: a frozen copy of
-     its outline (shelf-mask.svg) until this window is redrawn for «المدّ». */
-  .shelf { left: 300.0625px; top: 132.0625px; width: 303.3637px; height: 187.4887px;
-    background: var(--ink-disabled);
-    -webkit-mask: url('shelf-mask.svg') 0 0 / 100% 100% no-repeat;
-    mask: url('shelf-mask.svg') 0 0 / 100% 100% no-repeat;
+  /* The word, 14 pt a unit: Raff.app's centre (371, 186) is the cup's middle
+     (x 8.94) and its plate's bottom (186 + 51.5) the plank's top (y 9.12). */
+  .word { left: 245.84px; top: 109.82px; width: 364px; height: 225.68px;
+    background: var(--brand-tone);
+    -webkit-mask: url('../../src/assets/brand/mark-base.svg') 0 0 / 100% 100% no-repeat;
+    mask: url('../../src/assets/brand/mark-base.svg') 0 0 / 100% 100% no-repeat;
   }
-  /* Where the plate meets the shelf. Flat: a tone, no blur. */
-  .contact { left: 314px; top: 247.9375px; width: 88px; height: 4px; border-radius: 2px; background: var(--line-input); }
 
-  /* The drag, right to left: six dots and a chevron, clear of both icons —
-     Finder's folder art ends at x 216 and Raff's plate starts at 300
-     (measured in Finder on macOS 27, 2026-10-22). */
-  .dot { top: 188px; width: 4px; height: 4px; border-radius: 50%; background: var(--brand-accent); }
-  .chevron { left: 224px; top: 182px; width: 10px; height: 16px; }
+  /* The drag, right to left at the icons' centre line: five dots that stop
+     before the faa's tail, and a chevron whose round tip (x 0.5 of its box)
+     clears the folder art, which ends about 58.7 pt right of its centre at
+     icon size 128. */
+  .dot { top: 184px; width: 4px; height: 4px; border-radius: 50%; background: var(--brand-accent); }
+  .chevron { left: 185px; top: 178px; width: 10px; height: 16px; }
 
   .line { left: 40px; width: 580px; text-align: center; }
   .instruction { top: 40px; font: 700 22px/34px var(--font-heading); color: var(--ink); }
@@ -59,15 +63,13 @@
   <div class="abs line instruction">اسحب رفّ إلى التطبيقات</div>
   <div class="abs line instruction-en">Drag Raff to Applications</div>
 
-  <div class="abs shelf"></div>
-  <div class="abs contact"></div>
+  <div class="abs word"></div>
 
-  <div class="abs dot" style="left: 285px"></div>
-  <div class="abs dot" style="left: 276px"></div>
-  <div class="abs dot" style="left: 267px"></div>
-  <div class="abs dot" style="left: 258px"></div>
-  <div class="abs dot" style="left: 249px"></div>
-  <div class="abs dot" style="left: 240px"></div>
+  <div class="abs dot" style="left: 235px"></div>
+  <div class="abs dot" style="left: 226px"></div>
+  <div class="abs dot" style="left: 217px"></div>
+  <div class="abs dot" style="left: 208px"></div>
+  <div class="abs dot" style="left: 199px"></div>
   <svg class="abs chevron" viewBox="0 0 10 16" aria-hidden="true">
     <path d="M8.5 1.5L2 8L8.5 14.5" fill="none" style="stroke: var(--brand-accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>

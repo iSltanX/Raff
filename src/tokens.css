@@ -103,6 +103,10 @@
   --accent-on-inverse: #90d8db;
   --brand-ink: #111919;
   --brand-accent: #158186;
+  /* Neutral 200: the word drawn quietly behind the real icon, in the
+     installer window (src-tauri/dmg/background.html), which is light in every
+     appearance, so this tone has no dark counterpart. */
+  --brand-tone: #ced5d5;
   --focus: #158186;
 
   /* Status — one tone per state, wherever the state appears. */
