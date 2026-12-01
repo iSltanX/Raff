@@ -12,8 +12,8 @@ use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, AnyThread};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSModalResponseOK, NSOpenPanel, NSPasteboard,
-    NSRunningApplication, NSSavePanel, NSWorkspace, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification,
+    NSPasteboardAccessBehavior, NSRunningApplication, NSSavePanel, NSWorkspace,
+    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSData, NSNotification, NSObject, NSObjectProtocol, NSString,
@@ -242,6 +242,64 @@ pub(crate) mod test_clipboard {
 
 pub fn change_count() -> isize {
     general_pasteboard().map_or(0, |pb| pb.changeCount())
+}
+
+/// What macOS does when رفّ reads what another app copied: «Paste from Other
+/// Apps» in Privacy & Security, from macOS 15.4. Asking this, like reading
+/// the change count and the types, raises no alert; reading the content may.
+///
+/// On 27.2.1 every app is answered «always allow», a new one included, and
+/// reads without an alert (t-1 b1, 2026-12): this is a guard for the day
+/// Apple turns the control on, not a fix for a fault seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PasteAccess {
+    /// Read as always: a macOS before 15.4, «Always Allow», or an answer this
+    /// build does not know.
+    #[default]
+    Allowed,
+    /// Never asked yet. The first read raises the system's alert and waits
+    /// for the user; whatever they answer, macOS asks from then on (Apple:
+    /// the first alert turns `.default` into `.ask`).
+    NotAskedYet,
+    /// macOS asks before every read.
+    Asks,
+    /// macOS refuses every read, silently: what comes back is a nothing that
+    /// says nothing about the clipboard.
+    Refused,
+}
+
+impl PasteAccess {
+    /// From the pasteboard's `accessBehavior`, or `None` where it has none.
+    pub fn from_behavior(behavior: Option<NSPasteboardAccessBehavior>) -> Self {
+        match behavior {
+            Some(NSPasteboardAccessBehavior::Default) => Self::NotAskedYet,
+            Some(NSPasteboardAccessBehavior::Ask) => Self::Asks,
+            Some(NSPasteboardAccessBehavior::AlwaysDeny) => Self::Refused,
+            // Before 15.4, «Always Allow», or a value newer than this build.
+            _ => Self::Allowed,
+        }
+    }
+
+    /// Whether a read must not be made: asked before every one, a clipboard
+    /// manager is an alert at every copy; refused, it is a nothing that
+    /// passes for an empty clipboard.
+    pub fn withholds(self) -> bool {
+        matches!(self, Self::Asks | Self::Refused)
+    }
+}
+
+/// What macOS will do with رفّ's next read of the clipboard. A test run of
+/// رفّ reads nothing, so nothing stands in its way.
+///
+/// Asked only of a pasteboard that answers: `accessBehavior` arrived in
+/// macOS 15.4 and رفّ runs from 12, and sent where it does not exist it is an
+/// unrecognised selector — an exception that ends the process.
+pub fn paste_access() -> PasteAccess {
+    let Some(pb) = general_pasteboard() else {
+        return PasteAccess::Allowed;
+    };
+    let answers = pb.respondsToSelector(sel!(accessBehavior));
+    PasteAccess::from_behavior(answers.then(|| pb.accessBehavior()))
 }
 
 pub fn has_concealed_type() -> bool {
@@ -982,6 +1040,7 @@ mod tests {
             // then a poll, then a paste, a copy and a report paste.
             results = Some((
                 change_count(),
+                paste_access(),
                 has_concealed_type(),
                 read_clip().text,
                 write_clip(Some("x"), None, None, None),
@@ -992,9 +1051,76 @@ mod tests {
         assert_eq!(touched, (0, 0), "no pasteboard reached, no ⌘V sent");
         assert_eq!(
             results,
-            Some((0, false, None, None, true, false)),
+            Some((0, PasteAccess::Allowed, false, None, None, true, false)),
             "and every answer is the empty one"
         );
+    }
+
+    // Risk 1 (REPORT §١١): «Paste from Other Apps», macOS 15.4+ ──────────
+
+    /// Each answer `accessBehavior` can give, as Apple documents it, and the
+    /// one a macOS before 15.4 gives by not having it.
+    #[test]
+    fn each_access_answer_means_what_apple_says() {
+        use NSPasteboardAccessBehavior as B;
+        let cases = [
+            (None, PasteAccess::Allowed, "before 15.4"),
+            (Some(B::Default), PasteAccess::NotAskedYet, "never asked"),
+            (Some(B::Ask), PasteAccess::Asks, "asks every time"),
+            (Some(B::AlwaysAllow), PasteAccess::Allowed, "always allow"),
+            (Some(B::AlwaysDeny), PasteAccess::Refused, "always deny"),
+            (
+                Some(B(7)),
+                PasteAccess::Allowed,
+                "an answer this build does not know",
+            ),
+        ];
+        for (behavior, expected, case) in cases {
+            assert_eq!(PasteAccess::from_behavior(behavior), expected, "{case}");
+        }
+        let withheld: Vec<_> = [
+            PasteAccess::Allowed,
+            PasteAccess::NotAskedYet,
+            PasteAccess::Asks,
+            PasteAccess::Refused,
+        ]
+        .into_iter()
+        .filter(|access| access.withholds())
+        .collect();
+        assert_eq!(
+            withheld,
+            [PasteAccess::Asks, PasteAccess::Refused],
+            "a first read is still made: it is the one that raises the alert"
+        );
+    }
+
+    /// The question goes to the pasteboard itself, through the gate: a
+    /// private one, which Apple says always allows. Answered on a macOS that
+    /// has the control and on one that does not, without ending the process.
+    #[test]
+    fn the_pasteboard_itself_is_asked_and_a_private_one_reads_freely() {
+        let mut access = None;
+        let touched = test_clipboard::run(Clipboard::Real, || access = Some(paste_access()));
+        assert_eq!(access, Some(PasteAccess::Allowed));
+        assert_eq!(touched, (1, 0), "asked of the pasteboard, once");
+    }
+
+    /// `accessBehavior` arrived in 15.4, and رفّ runs from macOS 12: sent to a
+    /// pasteboard that does not answer it, it is an unrecognised selector, an
+    /// exception that ends the process. So it is sent only after asking.
+    #[test]
+    fn the_access_answer_is_asked_only_where_macos_has_it() {
+        let src = include_str!("macos.rs");
+        let call = [".", "accessBehavior()"].concat();
+        assert_eq!(src.matches(call.as_str()).count(), 1, "asked in one place");
+        let body = &src[src.find("pub fn paste_access(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let reached = body.find("general_pasteboard()").expect("through the gate");
+        let guarded = body
+            .find("respondsToSelector(sel!(accessBehavior))")
+            .expect("only where it answers");
+        let asked = body.find(call.as_str()).expect("and there it is asked");
+        assert!(reached < guarded && guarded < asked);
     }
 
     /// 019: a pasted picture is read whatever its type — JPEG too, which the
