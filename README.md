@@ -1,13 +1,13 @@
 <!--
-  صور README في docs/assets/readme/، ومصدرها ملف Figma XCNmucSuAe007qWHnOXQpW، صفحة «05 — DMG & README».
-  اللقطات من واجهة رفّ نفسها ببيانات مصطنعة. والأيقونة فاتحة دائمًا.
+  صور README في docs/assets/readme/، بهوية «المدّ».
+  اللقطات من واجهة رفّ نفسها ببيانات مصطنعة، ونافذة التثبيت من src-tauri/dmg/background.html. والأيقونة فاتحة دائمًا.
 -->
 
 <div dir="rtl">
 
 <div align="center">
 
-<img src="docs/assets/readme/raff-icon.png" width="112" height="112" alt="أيقونة رفّ: «ر» داكنة تصير رفًّا، وعليه بطاقة بلون القرميد، على لوح رملي فاتح">
+<img src="docs/assets/readme/raff-icon.png" width="112" height="112" alt="أيقونة رفّ: كلمة «رفّ» بالحبر الداكن وشدّتها فيروزية، على لوح فيروزي فاتح">
 
 # رفّ
 
@@ -131,7 +131,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/install-dmg-dark.png">
-  <img src="docs/assets/readme/install-dmg-light.png" width="560" alt="نافذة تثبيت رفّ: أيقونة رفّ مستقرة على شعاره الكبير رفًّا، وسهم منقّط يتجه إلى مجلد التطبيقات، وفوقهما «اسحب رفّ إلى التطبيقات».">
+  <img src="docs/assets/readme/install-dmg-light.png" width="560" alt="نافذة تثبيت رفّ: كلمة «رفّ» كبيرة بلون هادئ، وأيقونة رفّ في موضع شدّتها، وسهم منقّط يتجه إلى مجلد التطبيقات، وفوقها «اسحب رفّ إلى التطبيقات».">
 </picture>
 
 1. نزّل ملف <span dir="ltr">`Raff_…_aarch64.dmg`</span> من [صفحة الإصدارات](https://github.com/iSltanX/Raff/releases).

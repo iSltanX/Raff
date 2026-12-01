@@ -13,7 +13,8 @@
 //   src/assets/brand/icon-layer-*.svg     Icon Composer masks (word, shadda) for
 //       the macOS 26+ asset catalog (src-tauri/icon-composer/AppIcon.icon),
 //       which colours them the light way in Light and Dark alike, and in one
-//       colour for Tinted (ت٦٨).
+//       colour for Tinted (ت٦٨);
+//   docs/assets/readme/raff-icon.png      the README's icon, 256 px of the master.
 //
 // Every PNG is rendered from the vectors at its own size. 16 and 32 px use the
 // pixel master, whose straight edges fall on whole pixels.
@@ -64,6 +65,8 @@ render(MASTER_SVG, 1024, MASTER);
 render(MASTER_SVG, 128, 'src-tauri/icons/128x128.png');
 render(MASTER_SVG, 256, 'src-tauri/icons/128x128@2x.png');
 render(MASTER_SVG, 256, 'src/assets/app-icon.png');
+// The README shows the icon that ships (light, ت٦٨), drawn from this master.
+render(MASTER_SVG, 256, 'docs/assets/readme/raff-icon.png');
 writeFileSync('src-tauri/icons/32x32.png', png(brand.microAppIconSvg(32), 32));
 console.log('src-tauri/icons/32x32.png (pixel grid)');
 

@@ -58,6 +58,15 @@ test('the generator derives every shipped icon from the one brand construction',
   assert.match(gen, /\['icon_16x16\.png', brand\.microAppIconSvg\(16\), 16\]/u);
   assert.match(gen, /\['icon_32x32\.png', brand\.microAppIconSvg\(32\), 32\]/u);
   assert.doesNotMatch(gen, /dark-1024|icon-dark/u, 'appearances live in Icon Composer, never in a second .icns');
+  // The README shows the icon that ships, from the same master, so it can
+  // never lag behind the identity again (it kept «نجدي» after م-هـ١).
+  assert.match(gen, /render\(MASTER_SVG, 256, 'docs\/assets\/readme\/raff-icon\.png'\)/u);
+  // Both 256 px renders of the master: the README icon is the in-app icon,
+  // byte for byte, so a regeneration that skipped it is caught here.
+  assert.ok(
+    readFileSync(path.join(project, 'docs/assets/readme/raff-icon.png')).equals(readFileSync(path.join(project, 'src/assets/app-icon.png'))),
+    'the README icon is the shipped icon (run npm run icons)'
+  );
 });
 
 const srgb = (hex) => `srgb:${[1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(5)).join(',')},1.00000`;
