@@ -5,8 +5,8 @@
 //!
 //! | event | steps (motion + hold) | length |
 //! |---|---|---|
-//! | copy to a rack (phase 11 wires it) | 140+60, 240+120, 180 | 740 ms |
-//! | paste from a rack (phase 11) | 140+40, 260+160, 180 | 780 ms |
+//! | copy to a rack | 140+60, 240+120, 180 | 740 ms |
+//! | paste from a rack | 140+40, 260+160, 180 | 780 ms |
 //! | pause / resume | 280 / 360 | 280 / 360 ms |
 //! | off / fault | 240, 160, 180 / 200, 240, 140 | 580 ms |
 //! | back from off or fault | 160, 360 | 520 ms |
@@ -48,11 +48,9 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cue {
     Mode(Mode),
-    /// A copy to rack n. Its frames are ready; phase 11 sends it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// A copy to rack n (`hud::on_rack_event`).
     Copy(u8),
-    /// A paste from rack n. Its frames are ready; phase 11 sends it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// A paste from rack n (`hud::on_rack_event`).
     Paste(u8),
 }
 

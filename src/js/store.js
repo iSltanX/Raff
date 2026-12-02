@@ -90,7 +90,7 @@ export const api = {
   reportRemoveImage: () => invoke('report_remove_image'),
   diagnosticsCopy: () => invoke('diagnostics_copy'),
   restartApp: () => invoke('restart_app'),
-  // «الرفوف» (م-ر١): what is on them, in memory only, as previews.
+  // «الرفوف» (م-ر١): what is on them, as previews; a locked rack's never.
   getRacks: () => invoke('get_racks'),
   // A history or pinned row onto rack `n` (from 1).
   putOnRack: (n, id) => invoke('put_on_rack', { n, id }),

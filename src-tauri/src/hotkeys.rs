@@ -1089,7 +1089,6 @@ mod carbon {
 }
 
 /// The chord's layer: digits 1–9 and Esc, without a modifier (المرحلة ١٣).
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn chord_layer() -> Vec<(Action, Combo)> {
     let mut layer: Vec<_> = (1..=9u8)
         .map(|n| {

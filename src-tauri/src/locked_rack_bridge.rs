@@ -263,7 +263,8 @@ extern "C" fn on_lock(code: i32) {
 /// Calls `handler` on the main thread whenever the session should end: the
 /// screen locked, the Mac is going to sleep, another user switched in, or
 /// the user is logging out. Once per process, after
-/// NSApplication runs (raff's setup). Step two passes `end_session`.
+/// NSApplication runs (raff's setup). `rack_wipe::start` is the one caller:
+/// its `on_lock` ends the locked session and empties the temporary racks.
 pub fn watch_system_lock(handler: impl Fn(LockEvent) + Send + Sync + 'static) -> Result<(), Error> {
     ON_LOCK.set(Box::new(handler)).map_err(|_| Error::Bridge {
         code: LR_OTHER,

@@ -130,7 +130,7 @@ pub struct StatePayload {
     pub undo_token: Option<String>,
     /// «يحتاج إذن اللصق»: macOS asks before every read of what other apps
     /// copy, or refuses them, so nothing is kept (`monitor`, المرحلة ٤).
-    /// Carried, not shown yet (ت٩٥): the panel's strip is المرحلة ١٢'s.
+    /// The panel says so in its strip, with a way to Settings.
     pub paste_permission_needed: bool,
 }
 
@@ -149,7 +149,7 @@ pub struct SettingsPayload {
     pub unreadable_settings: bool,
     pub capture_alive: bool,
     pub capture_pause: crate::PauseView,
-    /// As in `StatePayload`; Settings' words are المرحلة ١١'s (ت٩٥).
+    /// As in `StatePayload`; Settings shows its own callout for it.
     pub paste_permission_needed: bool,
     /// VoiceOver is on: ⌃⌥ is its modifier, and the racks' tab suggests ⌥⌘
     /// or the menu instead (ت٩٤، ت٩٩).
@@ -1729,7 +1729,7 @@ mod audit_tests {
     }
 
     /// «يحتاج إذن اللصق» rides in both payloads, read from the monitor's
-    /// state (المرحلة ٤), and nothing shows it yet (ت٩٥).
+    /// state (المرحلة ٤).
     #[test]
     fn both_payloads_carry_the_paste_permission_from_the_monitor() {
         let src = include_str!("commands.rs");

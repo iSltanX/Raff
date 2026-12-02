@@ -243,7 +243,7 @@ pub(crate) fn bundle_ids_sound(ids: &[String]) -> bool {
 /// `racks` as `settings.json` holds it, or the defaults when it does not
 /// read or does not hold: a broken racks object costs the racks their
 /// settings, not every setting — the recovery a broken file triggers turns
-/// capture off. Their shape will grow (المرحلتان ١١ و١٣).
+/// capture off.
 fn lenient_racks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RackSettings, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     let racks = serde_json::from_value::<RackSettings>(value)
