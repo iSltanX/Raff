@@ -484,4 +484,35 @@ mod tests {
             super::Error::Bridge { .. }
         ));
     }
+
+    /// The single native run (2026-12-02) found that an invalidated context
+    /// reaches CryptoKit and comes back as "CryptoTokenKit -2:
+    /// LAContext.externalizedContext failed", which read as `Bridge`, so a
+    /// session the system ended would fail every paste instead of asking
+    /// once more. `canEvaluatePolicy` answers -10 (invalidContext) for such a
+    /// context, without the Secure Enclave (15-lacontext-invalidated.jsonl):
+    /// `lr_decrypt` asks it first, and the context never goes further.
+    #[test]
+    fn an_invalidated_context_is_told_before_the_secure_enclave() {
+        let swift = include_str!("../swift/LockedRack.swift");
+        let decrypt = swift
+            .split("@_cdecl(\"lr_decrypt\")")
+            .nth(1)
+            .and_then(|rest| rest.split("@_cdecl(").next())
+            .expect("lr_decrypt");
+        let told = decrypt
+            .find(".invalidContext")
+            .expect("lr_decrypt checks the context");
+        let built = decrypt
+            .find("dataRepresentation:")
+            .expect("lr_decrypt builds the key");
+        assert!(
+            told < built,
+            "the context is checked before the key is built"
+        );
+        assert_eq!(
+            super::error((super::LR_CONTEXT_INVALID, String::new())),
+            super::Error::NeedsConfirmation
+        );
+    }
 }

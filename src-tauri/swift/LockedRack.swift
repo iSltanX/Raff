@@ -198,6 +198,15 @@ public func lr_decrypt(_ blob: UnsafePointer<UInt8>, _ blobLen: Int,
     let kept = bytes(pub, pubLen)
     // P-256 raw: x ‖ y. Anything else is not a key raff made.
     guard kept.count == 64 else { report(err, "kept public key is not 64 bytes"); return LR_KEY_UNUSABLE }
+    // An invalidated context goes no further: past here CryptoKit answers it
+    // with "CryptoTokenKit -2" (native run, 2026-12-02), which says nothing.
+    // canEvaluatePolicy tells it apart (-10) without the Secure Enclave.
+    var why: NSError?
+    if !context(ctx).canEvaluatePolicy(.deviceOwnerAuthentication, error: &why),
+       why?.domain == LAErrorDomain, why?.code == LAError.Code.invalidContext.rawValue {
+        report(err, "the context was invalidated")
+        return LR_CONTEXT_INVALID
+    }
     let key: SecureEnclave.P256.KeyAgreement.PrivateKey
     do {
         key = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: bytes(blob, blobLen),
