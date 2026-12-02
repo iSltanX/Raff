@@ -22,7 +22,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-dark.png">
-  <img src="docs/assets/readme/hero-light.png" width="100%" alt="لوحة رفّ مفتوحة: حقل بحث، وتصنيفات الكل ونص وروابط وصور ومثبّت، وقائمة بما نُسخ مؤخرًا من نصوص وروابط وشفرة وصور. وبجانبها معاينة صورة محددة مع أزرار لصق ونسخ وتثبيت وحذف.">
+  <img src="docs/assets/readme/hero-light.png" width="100%" alt="لوحة رفّ مفتوحة: حقل بحث، وتصنيفات الكل ونص وروابط وصور ومثبّت، وسجل «اليوم» فيه نصوص ورابط وشفرة وصور، وبطرف كل صف رقمه من ⌘1 إلى ⌘7. وفي أسفلها شريط الرفوف: الرفّ ١، والرفّ ٢ طابور فيه ٣، والرفّ ٣ مقفل لا يظهر منه إلا «••••». وبجانبها معاينة الصورة المحددة مع أزرار لصق ونسخ وتثبيت وحذف.">
 </picture>
 
 <sub>لقطات من واجهة رفّ نفسها ببيانات مصطنعة، لا من حافظة أحد.</sub>
@@ -48,7 +48,7 @@
 **الأساس**
 
 - **يفتح من أي مكان.** <span dir="ltr"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd></span> أو نقرة على رمزه في شريط القوائم. الاختصار يتغير من الإعدادات.
-- **لصق سريع.** أمسك <kbd>⌘</kbd> فتظهر أرقام أول تسعة عناصر، والصق أيًّا منها بـ <span dir="ltr"><kbd>⌘</kbd><kbd>1</kbd></span> إلى <span dir="ltr"><kbd>⌘</kbd><kbd>9</kbd></span>.
+- **لصق سريع.** بطرف كل صف من أول تسعة رقمه، والصق أيًّا منها بـ <span dir="ltr"><kbd>⌘</kbd><kbd>1</kbd></span> إلى <span dir="ltr"><kbd>⌘</kbd><kbd>9</kbd></span>.
 - **بحث عربي.** يتجاهل التشكيل والتطويل، ويعدّ «أ» و«إ» و«آ» ألفًا، و«ى» ياءً، والأرقام الهندية كالعربية. تكتب «العربية» فتجد «العَرَبِيَّةُ».
 - **لصق كنص عادي.** <span dir="ltr"><kbd>⌥</kbd><kbd>⏎</kbd></span> يلصق العنصر بلا تنسيق.
 - **تحت سيطرتك.** استبعد تطبيقات بعينها، أو أوقف الالتقاط مؤقتًا، أو اختر سعة السجل (200 أو 500 أو 1000 عنصر) ومدة الاحتفاظ به.
@@ -77,15 +77,15 @@
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/slots-dark.png">
-        <img src="docs/assets/readme/slots-light.png" width="100%" alt="لوحة رفّ وأمام أول تسعة عناصر أرقام من ١ إلى ٩ للصق السريع.">
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/transform-dark.png">
+        <img src="docs/assets/readme/transform-light.png" width="100%" alt="قائمة «لصق محوَّلًا: نصًّا عاديًا» فوق اللوحة، فيها سبعة تحويلات مرقّمة: «بلا تشكيل» محدّد ومثاله «مُحَمَّد ← محمد»، ثم «بلا تطويل» و«بأرقام لاتينية» و«بأرقام هندية» و«بلا علامات الاتجاه الخفية» باهتة لأنها لا تغيّر هذا النص، ثم «بترتيب لا ينقلب» و«بتصحيح التخطيط». وفي أسفلها: ١–٧ أو الأسهم و⏎ للّصق، وEsc للرجوع.">
       </picture>
-      <br><b>اللصق السريع</b><br>أمسك <kbd>⌘</kbd> فتظهر الأرقام.
+      <br><b>لصق محوَّلًا</b> ◆<br><span dir="ltr"><kbd>⌃</kbd><kbd>⏎</kbd></span> ثم رقم التحويل.
     </td>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/search-dark.png">
-        <img src="docs/assets/readme/search-light.png" width="100%" alt="البحث عن «العربية» بلا تشكيل يجد عبارة مشكولة: «اللُّغَةُ العَرَبِيَّةُ لُغَةُ الضَّادِ».">
+        <img src="docs/assets/readme/search-light.png" width="100%" alt="البحث عن «العربية» بلا تشكيل يجد عبارة مشكولة: «اللُّغَةُ العَرَبِيَّةُ لُغَةُ الضَّادِ»، والكلمة المطابقة مميَّزة بالأصفر.">
       </picture>
       <br><b>البحث العربي</b><br>بلا تشكيل يجد المشكول.
     </td>
@@ -94,7 +94,7 @@
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/images-dark.png">
-        <img src="docs/assets/readme/images-light.png" width="100%" alt="تصنيف «صور» يعرض ثلاث صور بطاقاتٍ في صف، تحت كل منها وقت نسخها.">
+        <img src="docs/assets/readme/images-light.png" width="100%" alt="تصنيف «صور» يعرض ثلاث صور بطاقاتٍ في صف، على كل منها رقمها من ⌘1 إلى ⌘3، وتحتها وقت نسخها.">
       </picture>
       <br><b>الصور شبكة</b><br>بطاقات تتنقّل بينها بالأسهم.
     </td>
@@ -112,6 +112,11 @@
 
 حافظات بجانب حافظتك. حدّد نصًّا في أي تطبيق واضغط <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>1</kbd></span> فيصير على الرفّ ١، ثم اضغط <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>1</kbd></span> متى شئت فيُلصق منه حيث أنت. وحافظتك تبقى كما كانت: ما نسخته بـ <span dir="ltr"><kbd>⌘</kbd><kbd>C</kbd></span> يعود إليها بعد كل نسخ إلى رفّ أو لصق منه.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/switcher-dark.png">
+  <img src="docs/assets/readme/switcher-light.png" width="100%" alt="مبدّل الرفوف بثلاث بطاقات: «الرفّ ١» وعليه «شكرًا لتواصلك، سأعود إليك قبل نهاية اليوم.» من البريد، و«الرفّ ٢» طابور فيه ٣ أوله «سارة الأحمد» من جهات الاتصال وهو المختار، و«الرفّ ٣» مقفل لا يظهر منه إلا «••••». وتحتها: V للتنقّل، وأفلت للّصق، و⇧ لنصّ عادي، وEsc للإلغاء.">
+</picture>
+
 - **ثلاثة رفوف في البداية، وحتى تسعة.** لكل رفّ اختصار للنسخ إليه وآخر للصق منه، تغيّرهما من الإعدادات ← الرفوف.
 - **الوتر:** <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>C</kbd></span> ثم رقم الرفّ ينسخ إليه، و<span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>V</kbd></span> ثم رقمه يلصق منه. ينتظر الوتر الرقم ثانية ونصفًا، ولا يأخذ الأرقام من تطبيقاتك إلا في هذه اللحظة.
 - **المبدّل:** أمسك <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>V</kbd></span> فتظهر الرفوف بطاقاتٍ في وسط الشاشة. اضغط <kbd>V</kbd> لتنتقل بينها أو رقم الرفّ، ثم أفلت المفاتيح فيُلصق ما اخترت، ومع <kbd>⇧</kbd> نصًّا عاديًا. وإن أفلتّ ولم تختر شيئًا لم يُلصق شيء.
@@ -124,6 +129,16 @@
   - **مقفل:** يُحفظ ما عليه مشفّرًا بمفتاح في Secure Enclave لا يُفتح إلا على هذا الجهاز، ولا يظهر منه إلا «••••». ويطلب اللصق منه تأكيدك مرة بالبصمة أو بكلمة الدخول، ثم لا يسأل حتى تُقفل الشاشة أو ينام الجهاز.
 - **تبقى بعد إعادة التشغيل** في مجلد لها على جهازك، منفصلًا عن السجل، إلا إن فعّلت «أفرغ الرفوف عند إعادة التشغيل».
 - **تحتاج إذن تسهيلات الاستخدام،** لأن رفّ يضغط <span dir="ltr"><kbd>⌘</kbd><kbd>C</kbd></span> و<span dir="ltr"><kbd>⌘</kbd><kbd>V</kbd></span> في التطبيق الذي أنت فيه.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/racks-strip-dark.png">
+  <img src="docs/assets/readme/racks-strip-light.png" width="100%" alt="شريط الرفوف في أسفل اللوحة: ثلاثة ملفّات تبرز من كلٍّ منها ورقة. «الرفّ ١» واختصاره ⌃⌥1 وورقته «شكرًا لتواصلك، سأ…»، والرفّ ٢ طابور فيه ٣ وورقته «سارة الأحمد»، والرفّ ٣ مقفل وورقته «••••».">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/settings-racks-dark.png">
+  <img src="docs/assets/readme/settings-racks-light.png" width="560" alt="الإعدادات في تبويب «الرفوف» عند «الرفوف واختصاراتها»: «الرفّ ١» وعليه «شكرًا لتواصلك، سأعود إليك قبل نهاية اليوم.»، واختصار لصقه ⌃⌥1 ونسخه ⌃⌥⇧1، ونوعه «عادي»، وزر «أفرغ». ثم «الرفّ ٢» ونوعه «طابور» وفيه ٣، وتحته «يُضاف إليه كل ما تنسخه إليه، ويُلصق أوله ثم يُزال.»">
+</picture>
 
 **لمن يرقّي من 7.0:** الرفوف والوتر مفعّلان بعد الترقية، فيأخذ رفّ من تطبيقاتك <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>1</kbd></span> إلى <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>3</kbd></span>، و<span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>1</kbd></span> إلى <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>3</kbd></span>، و<span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>C</kbd></span>، و<span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd><kbd>V</kbd></span>. تطفئ الرفوف كلها بمفتاح «الرفوف»، أو الوتر والمبدّل وحدهما بمفتاح «الوتر والمبدّل»، في الإعدادات ← الرفوف. وإن كان VoiceOver مفعّلًا نبّهك التبويب نفسه، لأن <span dir="ltr"><kbd>⌃</kbd><kbd>⌥</kbd></span> معدِّله.
 
@@ -199,7 +214,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/settings-privacy-dark.png">
-  <img src="docs/assets/readme/settings-privacy-light.png" width="560" alt="الإعدادات في تبويب «الخصوصية»: «تجاهل المحتوى السرّي والمؤقت» مفعّل، و«لا تحفظ ما يشبه مفتاحًا سريًا» معطّل وموسوم تجريبيًا، ثم «التطبيقات المستبعَدة» وزر «إدارة…».">
+  <img src="docs/assets/readme/settings-privacy-light.png" width="560" alt="الإعدادات في تبويب «الخصوصية» عند «ما لا يُحفظ»: «تجاهل المحتوى السرّي والمؤقت» محدَّد، و«لا تحفظ ما يشبه مفتاحًا سريًا» غير محدَّد ووصفه يبدأ بـ«تجريبي»، ثم «التطبيقات المستبعَدة» وزر «إدارة…».">
 </picture>
 
 ما يُحفظ وما لا يُحفظ، وما يُرسل في البلاغ حقلًا حقلًا، وكيف تحذف كل شيء: في [سياسة الخصوصية](PRIVACY.md).
