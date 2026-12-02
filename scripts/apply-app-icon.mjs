@@ -37,6 +37,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resignIdentity } from './signing-identity.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.join(here, '..');
@@ -102,8 +103,9 @@ try {
     }
   }
 
-  // Adding resources invalidates the signature the bundler applied.
-  run('codesign', ['--force', '--sign', '-', '--options', 'runtime', appPath]);
+  // Adding resources invalidates the signature the bundler applied: signed
+  // again with the same identity (a release's certificate, or ad-hoc).
+  run('codesign', ['--force', '--sign', resignIdentity(), '--options', 'runtime', appPath]);
 
   // macOS caches a bundle's icon by path. The bundle was just built without
   // the catalogue, so Finder and the Dock would keep showing the pre-patch
