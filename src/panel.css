@@ -48,6 +48,8 @@ mark {
 
 .panel {
   position: relative;
+  /* «الرفوف»: a folder 48, its band's 8 above and below, a 1px line. */
+  --rack-shelf-height: 65px;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -845,6 +847,9 @@ mark {
 
 .rack-shelf {
   flex: none;
+  /* Its height is known: the toasts stand on it (`.has-racks`). */
+  box-sizing: border-box;
+  height: var(--rack-shelf-height);
   padding: var(--space-8) var(--space-16);
   border-top: 1px solid var(--line);
 }
@@ -1099,9 +1104,9 @@ mark {
   color: var(--accent-ink);
 }
 
-/* The toasts rise above the band while it is there: its 48 and its 16. */
+/* The toasts rise above the band while it is there. */
 .panel.has-racks .panel-feedback {
-  bottom: calc(48px + 65px);
+  bottom: calc(48px + var(--rack-shelf-height));
 }
 
 /* No Accessibility: a paste from a rack cannot be pressed (ت١١١). */

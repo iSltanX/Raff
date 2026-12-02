@@ -1644,6 +1644,8 @@ const ROW_DRAG_START = 6;
 /** `{ id, x, y, ghost, over }` from a row's press; `ghost` once it moves. */
 let rowDrag = null;
 let swallowClick = false;
+/** Set when a drag is called off with the button perhaps still down. */
+let swallowNextRelease = false;
 
 function startRowDrag(drag) {
   const row = [...listEl.querySelectorAll('.row[data-id]')].find((el) => el.dataset.id === drag.id);
@@ -1697,6 +1699,12 @@ listEl.addEventListener('mousedown', (e) => {
 window.addEventListener('mousemove', (e) => {
   const drag = rowDrag;
   if (!drag) return;
+  // No button down: the release happened where the page could not hear it
+  // (another window, a system menu). The press is over, and so is the drag.
+  if (e.buttons === 0) {
+    cancelRowDrag();
+    return;
+  }
   if (!drag.ghost) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < ROW_DRAG_START) return;
     if (!startRowDrag(drag)) {
@@ -1708,19 +1716,39 @@ window.addEventListener('mousemove', (e) => {
   moveRowDrag(drag, e);
 });
 
+/** The click that follows this release is the drag's, wherever it lands. */
+function swallowThisClick() {
+  swallowClick = true;
+  setTimeout(() => {
+    swallowClick = false;
+  }, 0);
+}
+
+// A new press is a press of its own: whatever a called-off drag left to
+// swallow was never released here, and must not take this one's click.
+window.addEventListener(
+  'mousedown',
+  () => {
+    swallowNextRelease = false;
+  },
+  true
+);
+
 window.addEventListener(
   'mouseup',
   (e) => {
+    // Only the button that pressed lets go of the row.
+    if (e.button !== 0) return;
+    if (swallowNextRelease) {
+      swallowNextRelease = false;
+      swallowThisClick();
+    }
     const drag = rowDrag;
     rowDrag = null;
     if (!drag?.ghost) return;
     const chip = e.target?.closest?.('#rack-rail .rack-chip') ?? drag.over;
     endRowDrag(drag);
-    // The click that follows this release is the drag's, wherever it lands.
-    swallowClick = true;
-    setTimeout(() => {
-      swallowClick = false;
-    }, 0);
+    swallowThisClick();
     if (chip) putRowOnRack(Number(chip.dataset.n), drag.id);
   },
   true
@@ -1741,8 +1769,12 @@ window.addEventListener(
 function cancelRowDrag() {
   const drag = rowDrag;
   rowDrag = null;
-  if (drag?.ghost) endRowDrag(drag);
-  return Boolean(drag?.ghost);
+  if (!drag?.ghost) return false;
+  endRowDrag(drag);
+  // The button may still be down: its release's click is the drag's too,
+  // or WebKit hands it to the row and pastes what was just called off.
+  swallowNextRelease = true;
+  return true;
 }
 window.addEventListener('blur', cancelRowDrag);
 

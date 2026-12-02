@@ -110,9 +110,19 @@ test('panel: a row dragged onto a folder goes on that rack', async (t) => {
     win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     assert.equal(ghost(), null, 'Esc');
     assert.equal(panel.classList.contains('is-dragging-row'), false);
+    const pastes = fake.invokeCount('paste_item');
     mouse(chip(2), 'mouseup', 300, 500);
+    // WebKit sends the release's click, in the same turn, to the row.
+    click(dom, row('a'));
     await flush(6);
     assert.equal(fake.invokeCount('put_on_rack'), puts, 'what follows Esc drops nothing');
+    assert.equal(fake.invokeCount('paste_item'), pastes, 'a drag called off is no click either');
+    // The next press is a press of its own, and its click pastes.
+    mouse(row('b'), 'mousedown', 100, 140);
+    mouse(row('b'), 'mouseup', 100, 140);
+    click(dom, row('b'));
+    await flush(6);
+    assert.equal(fake.invokeCount('paste_item'), pastes + 1);
 
     mouse(row('a'), 'mousedown', 100, 100);
     mouse(row('a'), 'mousemove', 140, 160);
@@ -121,6 +131,31 @@ test('panel: a row dragged onto a folder goes on that rack', async (t) => {
     await flush(6);
     assert.equal(fake.invokeCount('put_on_rack'), puts, 'dropped on nothing');
     assert.equal(ghost(), null);
+  });
+
+  await t.test('a release the page never heard of ends the drag; another button does not drop', async () => {
+    const puts = fake.invokeCount('put_on_rack');
+    mouse(row('a'), 'mousedown', 100, 100);
+    mouse(row('a'), 'mousemove', 140, 160);
+    assert.ok(ghost());
+    // The pointer comes back with no button down: the release was elsewhere.
+    mouse(chip(2), 'mousemove', 300, 500, { buttons: 0 });
+    assert.equal(ghost(), null);
+    assert.equal(panel.classList.contains('is-dragging-row'), false);
+    mouse(chip(2), 'mousemove', 320, 520);
+    assert.equal(ghost(), null, 'no drag without a press');
+
+    mouse(row('a'), 'mousedown', 100, 100);
+    mouse(row('a'), 'mousemove', 140, 160);
+    mouse(chip(2), 'mousemove', 300, 500);
+    mouse(chip(2), 'mouseup', 300, 500, { button: 2, buttons: 1 });
+    await flush(6);
+    assert.equal(fake.invokeCount('put_on_rack'), puts, 'a right button lets go of nothing');
+    assert.ok(ghost(), 'the drag goes on');
+    mouse(chip(2), 'mouseup', 300, 500);
+    await flush(6);
+    assert.deepEqual(fake.invocationArgs('put_on_rack').at(-1), { n: 2, id: 'a' });
+    assert.equal(fake.invokeCount('put_on_rack'), puts + 1);
   });
 
   await t.test('no racks, no drag', async () => {
