@@ -734,6 +734,77 @@ pub fn send_cmd_v() -> bool {
     post_cmd_v()
 }
 
+const KEY_V: u16 = 9; // kVK_ANSI_V
+const KEY_COMMAND: u16 = 55; // kVK_Command
+
+/// What one event of the paste keystroke is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StrokeKind {
+    /// A modifier key going down or up (`flagsChanged`).
+    Modifier,
+    KeyDown,
+    KeyUp,
+}
+
+/// One event of the paste keystroke, in the order it is posted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stroke {
+    kind: StrokeKind,
+    key: u16,
+    /// The event says ⌘ is held. Its flags are set outright, never taken from
+    /// the keys the user may still be holding (⌥ from ⌥⏎), so no event says
+    /// any other modifier is held.
+    command: bool,
+    /// How long to wait after posting it.
+    pause_ms: u64,
+}
+
+impl Stroke {
+    /// The key goes down. ⌘ is the only modifier a stroke presses, so the
+    /// modifier goes down exactly when the event says ⌘ is held.
+    fn is_press(self) -> bool {
+        match self.kind {
+            StrokeKind::KeyDown => true,
+            StrokeKind::KeyUp => false,
+            StrokeKind::Modifier => self.command,
+        }
+    }
+}
+
+/// ⌘V as a hand presses it: ⌘ down, V down and up, ⌘ up.
+///
+/// The ⌘ events are what the system keeps its modifier state from. Without
+/// them both V events carry ⌘, and macOS goes on saying ⌘ is held after the
+/// paste (`CGEventSourceFlagsState`) until the next modifier event — measured
+/// live in Raff-lab ت-٤, where the lab's next step refused 6/6 for keys still
+/// held, and 0 of 105 pastes left ⌘ held once ⌘ went down and up of its own.
+const CMD_V: [Stroke; 4] = [
+    Stroke {
+        kind: StrokeKind::Modifier,
+        key: KEY_COMMAND,
+        command: true,
+        pause_ms: 6,
+    },
+    Stroke {
+        kind: StrokeKind::KeyDown,
+        key: KEY_V,
+        command: true,
+        pause_ms: 25,
+    },
+    Stroke {
+        kind: StrokeKind::KeyUp,
+        key: KEY_V,
+        command: true,
+        pause_ms: 0,
+    },
+    Stroke {
+        kind: StrokeKind::Modifier,
+        key: KEY_COMMAND,
+        command: false,
+        pause_ms: 0,
+    },
+];
+
 /// Tests never press keys in another app: the press is only counted.
 #[cfg(test)]
 fn post_cmd_v() -> bool {
@@ -743,24 +814,37 @@ fn post_cmd_v() -> bool {
 
 #[cfg(not(test))]
 fn post_cmd_v() -> bool {
-    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation};
+    use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
-    const KEY_V: u16 = 9; // kVK_ANSI_V
     let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
         return false;
     };
-    let (Ok(down), Ok(up)) = (
-        CGEvent::new_keyboard_event(source.clone(), KEY_V, true),
-        CGEvent::new_keyboard_event(source, KEY_V, false),
-    ) else {
-        return false;
-    };
-    down.set_flags(CGEventFlags::CGEventFlagCommand);
-    up.set_flags(CGEventFlags::CGEventFlagCommand);
-    down.post(CGEventTapLocation::HID);
-    std::thread::sleep(std::time::Duration::from_millis(25));
-    up.post(CGEventTapLocation::HID);
+    // Every event is made before any is posted: a ⌘ pressed and then never
+    // released, because a later event could not be made, is the very fault
+    // the sequence is shaped to avoid.
+    let mut events = Vec::with_capacity(CMD_V.len());
+    for stroke in CMD_V {
+        let Ok(event) = CGEvent::new_keyboard_event(source.clone(), stroke.key, stroke.is_press())
+        else {
+            return false;
+        };
+        if stroke.kind == StrokeKind::Modifier {
+            event.set_type(CGEventType::FlagsChanged);
+        }
+        event.set_flags(if stroke.command {
+            CGEventFlags::CGEventFlagCommand
+        } else {
+            CGEventFlags::CGEventFlagNull
+        });
+        events.push((event, stroke.pause_ms));
+    }
+    for (event, pause_ms) in events {
+        event.post(CGEventTapLocation::HID);
+        if pause_ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(pause_ms));
+        }
+    }
     true
 }
 
@@ -1295,5 +1379,86 @@ mod tests {
             );
             assert!(script.ends_with(tail), "reopen_settings={reopen}: {script}");
         }
+    }
+
+    /// Raff-lab ت-٤, measured live: ⌘V posted as two V events that carry ⌘,
+    /// with no ⌘ key of its own, left macOS saying ⌘ was held after the paste
+    /// (`CGEventSourceFlagsState`), until the next modifier event. The modifier
+    /// state is what the last event posted said, so the last must say none.
+    #[test]
+    fn the_paste_keystroke_leaves_command_released() {
+        let mut held = false;
+        let mut held_as_v_goes_down = None;
+        for stroke in CMD_V {
+            held = stroke.command;
+            if stroke.kind == StrokeKind::KeyDown && stroke.key == KEY_V {
+                held_as_v_goes_down = Some(held);
+            }
+        }
+        assert_eq!(held_as_v_goes_down, Some(true), "V goes down under ⌘");
+        assert!(!held, "nothing is left held once V is up: {CMD_V:?}");
+    }
+
+    /// As a hand presses it: ⌘ down, V down and up under ⌘, then ⌘ up.
+    #[test]
+    fn the_paste_keystroke_is_pressed_as_a_hand_presses_it() {
+        let shape: Vec<_> = CMD_V
+            .iter()
+            .map(|s| (s.kind, s.key, s.command, s.is_press()))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (StrokeKind::Modifier, KEY_COMMAND, true, true),
+                (StrokeKind::KeyDown, KEY_V, true, true),
+                (StrokeKind::KeyUp, KEY_V, true, false),
+                (StrokeKind::Modifier, KEY_COMMAND, false, false),
+            ]
+        );
+        let pauses: Vec<_> = CMD_V.iter().map(|s| s.pause_ms).collect();
+        assert!(pauses[0] > 0, "⌘ is down before V: {pauses:?}");
+        assert_eq!(pauses[1], 25, "V is held as long as it always was");
+    }
+
+    /// The real press posts that sequence whole — every event made before the
+    /// first is posted — and nothing else in رفّ makes a key event of its own:
+    /// a ⌘C or ⌘V written by hand would bring the held ⌘ back.
+    #[test]
+    fn the_real_press_posts_the_sequence_and_nothing_else_makes_keys() {
+        let src = include_str!("macos.rs");
+        let start = src.find("#[cfg(not(test))]\nfn post_cmd_v()").unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        assert!(body.contains("for stroke in CMD_V"), "{body}");
+        assert!(body.contains("CGEventType::FlagsChanged"), "{body}");
+        let made = body.find("new_keyboard_event").unwrap();
+        let posted = body.find(".post(").unwrap();
+        assert!(
+            made < posted,
+            "every event is made before the first is posted"
+        );
+
+        // Every module, read from the folder so that a new one is looked at
+        // too; the needles are split so this test does not match itself.
+        let makers = [
+            concat!("new_keyboard", "_event("),
+            concat!("CGEventCreate", "KeyboardEvent"),
+            concat!("CGEvent", "Post("),
+        ];
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut modules = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            modules += 1;
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let source = std::fs::read_to_string(&path).unwrap();
+            for maker in makers {
+                let expected = usize::from(name == "macos.rs" && maker == makers[0]);
+                assert_eq!(source.matches(maker).count(), expected, "{name}: {maker}");
+            }
+        }
+        assert!(modules > 10, "the modules were found in {dir}");
     }
 }
