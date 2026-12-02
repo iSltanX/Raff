@@ -206,6 +206,21 @@ test('type is Cairo, Almarai, Inter and JetBrains Mono, one role each', () => {
   assert.match(token(tokens, ':root', '--font-mono'), /^'JetBrains Mono'/u);
 });
 
+// ت١٤٣(٧): `learning.svg` and eight others outlived their last use. An icon
+// in the folder is one the UI draws, and one the build ships.
+test('every icon in the folder is one the UI uses, and the build ships', () => {
+  const icons = read('src/js/icons.js');
+  const pages = [...CSS, ...HTML].map((file) => read(`src/${file}`)).join('\n');
+  const build = read('scripts/build-frontend.mjs');
+  const unused = readdirSync(path.join(project, 'src/assets/icons'))
+    .map((file) => file.replace(/\.svg$/u, ''))
+    .filter((name) => !icons.includes(`asset('${name}')`) && !pages.includes(`assets/icons/${name}.svg`));
+  assert.deepEqual(unused, []);
+  for (const file of readdirSync(path.join(project, 'src/assets/icons'))) {
+    assert.ok(build.includes(`'assets/icons/${file}'`), `${file} is built`);
+  }
+});
+
 test('every icon and brand asset the UI references exists', () => {
   const icons = read('src/js/icons.js');
   for (const [, name] of icons.matchAll(/asset\('([a-z-]+)'\)/gu)) {
