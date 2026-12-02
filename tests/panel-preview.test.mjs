@@ -162,7 +162,8 @@ test('panel: the preview opens with intent, previews only, and closes in order',
     await flush(4);
     assert.equal(isOpen(), true);
     assert.equal(shows(), 'a');
-    assert.match(doc.getElementById('preview-announcer').textContent, /معاينة/u, 'a screen reader hears it opened');
+    // Through the panel's permanent status region (phase 7).
+    assert.match(doc.getElementById('feedback-announcer').textContent, /معاينة/u, 'a screen reader hears it opened');
     key({ key: 'ArrowDown' });
     await flush(2);
     assert.equal(shows(), 'b', 'follows the selection');

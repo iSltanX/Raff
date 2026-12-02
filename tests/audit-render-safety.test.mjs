@@ -42,8 +42,9 @@ test('الحمولة تظهر حرفيًا كنص', () => {
     const title = doc.querySelector(`.row[data-id="p${i}"] .preview-title`);
     assert.equal(title?.textContent, p, `p${i}`);
   });
-  const kind = doc.querySelector('.row[data-id="p0"] .row-kind');
-  assert.match(kind.getAttribute('title'), /<b>App<\/b>/u, 'اسم المصدر في السمة حرفيًا');
+  // المرحلة ٧: المصدر نصٌّ بجوار المحتوى، لا سمةٌ على مربّع النوع.
+  const source = doc.querySelector('.row[data-id="p0"] .row-source');
+  assert.match(source.textContent, /<b>App<\/b>/u, 'اسم المصدر يظهر حرفيًا');
 });
 
 test('النص الطويل جدًا لا يُعلّق اللوحة ولا يُدرج كاملًا مرات عديدة', async () => {

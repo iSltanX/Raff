@@ -37,12 +37,13 @@ test('panel: the Images filter is a keyboard-navigable grid of cards', async (t)
     assert.equal(cards.length, 8);
     for (const card of cards) {
       assert.ok(card.classList.contains('is-card'));
-      assert.equal(card.getAttribute('role'), 'row', 'the same accessible list');
+      assert.equal(card.getAttribute('role'), 'option', 'the same accessible list');
       assert.ok(card.querySelector('.card-media .preview-thumb'), 'the picture');
       assert.ok(card.querySelector('.card-foot .row-time'), 'its time');
       assert.ok(card.querySelector('.card-foot .row-kind'), 'its kind');
       assert.equal(card.querySelector('.row-actions'), null, 'no buttons on a card (Figma Item Card)');
-      assert.equal(card.querySelector('.row-time').closest('[role="gridcell"]') !== null, true, 'its time is in a cell');
+      // A listbox owns options, and an option holds no cells (phase 7).
+      assert.equal(card.querySelector('[role="gridcell"]'), null, 'no cells in an option');
     }
     const pinned = doc.querySelector('#list .row[data-id="pimg"]');
     assert.match(pinned.textContent, /مثبّت/u, 'a pinned picture says so to a screen reader, not only with a flag');

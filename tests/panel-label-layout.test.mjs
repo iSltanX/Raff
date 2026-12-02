@@ -59,7 +59,7 @@ test('the preview row of the two, and the name in the grid', async () => {
   const card = doc.querySelector('.row.is-card[data-id="pic"]');
   assert.ok(card, 'a card');
   assert.equal(card.querySelector('.card-label')?.textContent, 'فاتورة الكهرباء');
-  assert.equal(card.querySelector('.card-label').getAttribute('role'), 'gridcell', 'a cell, like the card’s others');
+  assert.equal(card.querySelector('.card-label').hasAttribute('role'), false, 'part of its option, which holds no cells');
   // Unnamed cards in the same grid row keep their foot level with a named one.
   assert.match(css, /\.card-foot\s*\{[^}]*margin-top:\s*auto/u);
   assert.ok(card.querySelector('.card-foot .row-time')?.textContent.trim(), 'the time stays');

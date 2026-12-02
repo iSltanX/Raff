@@ -17,17 +17,19 @@
           id="search"
           class="search-input"
           type="text"
-          placeholder="ابحث في رفّك…"
+          placeholder="ابحث بالنص أو التطبيق أو اليوم…"
           autocomplete="off"
           autocorrect="off"
           spellcheck="false"
-          aria-label="ابحث في رفّك"
+          aria-label="ابحث في رفّ"
+          aria-describedby="search-hint"
           role="combobox"
           aria-autocomplete="list"
-          aria-haspopup="grid"
+          aria-haspopup="listbox"
           aria-controls="list"
           aria-expanded="false"
         />
+        <span class="sr-only" id="search-hint">الأسهم للتنقّل، وEnter للصق، وCommand مع رقم للصق مباشر. وCommand مع Y للمعاينة، وOption مع P للتثبيت، وCommand مع C للنسخ، وCommand مع Delete للحذف. واكتب «من:» واسم التطبيق، أو «اليوم» أو «أمس».</span>
         <button
           type="button"
           class="search-clear"
@@ -64,8 +66,9 @@
       <button type="button" class="segment" data-filter="pinned" role="tab" aria-selected="false" aria-controls="list" tabindex="-1">مثبّت</button>
     </div>
 
-    <!-- Figma Panel Status Strip 283:402: shown only while رفّ is not saving. -->
-    <div class="capture-strip" id="capture-strip" role="status" hidden>
+    <!-- Figma Panel Status Strip 283:402: shown only while رفّ is not saving.
+         Not a live region: its words are said through the two below. -->
+    <div class="capture-strip" id="capture-strip" hidden>
       <span class="capture-strip-icon" id="capture-strip-icon" aria-hidden="true"></span>
       <span class="capture-strip-text" id="capture-strip-text"></span>
       <button type="button" class="capture-strip-action" id="capture-strip-action"></button>
@@ -73,8 +76,11 @@
 
     <div class="items-list" id="list" role="region" aria-label="حالة عناصر الحافظة" aria-busy="true"></div>
 
+    <!-- The two announcement regions, mounted from the start: status for what
+         happened, alert for what failed. Everything the panel says goes
+         through one of them. -->
     <span class="sr-only" id="feedback-announcer" role="status" aria-live="polite" aria-atomic="true"></span>
-    <span class="sr-only" id="preview-announcer" role="status" aria-live="polite" aria-atomic="true"></span>
+    <span class="sr-only" id="alert-announcer" role="alert" aria-live="assertive" aria-atomic="true"></span>
 
     <div class="panel-feedback" id="panel-feedback" hidden>
       <div class="toast" id="toast" role="group" aria-label="رسالة حالة" hidden>

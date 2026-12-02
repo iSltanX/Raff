@@ -46,18 +46,21 @@ test('row actions and feedback are transactional, accessible, and deterministic'
     axTrusted: true,
   });
 
-  await t.test('interactive rows use valid grid semantics and exact control names', () => {
+  await t.test('rows are options of a listbox; their buttons are the mouse’s, with exact names', () => {
     const list = dom.window.document.getElementById('list');
     const current = row(dom, 'r1');
     assert.equal(dom.window.document.documentElement.dir, 'rtl');
-    assert.equal(dom.window.document.getElementById('search').getAttribute('aria-haspopup'), 'grid');
-    assert.equal(list.getAttribute('role'), 'grid');
-    assert.equal(list.getAttribute('aria-rowcount'), '5');
-    assert.equal(current.getAttribute('role'), 'row');
+    assert.equal(dom.window.document.getElementById('search').getAttribute('aria-haspopup'), 'listbox');
+    assert.equal(list.getAttribute('role'), 'listbox');
+    assert.equal(list.querySelectorAll('[role="option"]').length, 5);
+    assert.equal(current.getAttribute('role'), 'option');
     assert.equal(current.getAttribute('aria-selected'), 'false');
-    assert.equal(current.querySelectorAll(':scope > [role="gridcell"]').length, 3);
+    assert.equal(current.querySelectorAll('[role="gridcell"]').length, 0);
+    // Phase 7: an option holds no control. The hover buttons stay out of the
+    // tab order and the tree; ⌥P, ⌘⌫, ⌥↑↓ and the preview are the keyboard's.
+    assert.equal(current.querySelector('.row-actions').getAttribute('aria-hidden'), 'true');
 
-    assert.equal(pin(dom, 'r1').tabIndex, 0);
+    assert.equal(pin(dom, 'r1').tabIndex, -1);
     assert.equal(pin(dom, 'r1').title, 'تثبيت العنصر');
     assert.equal(pin(dom, 'r1').getAttribute('aria-label'), 'تثبيت العنصر');
     assert.equal(pin(dom, 'r1').getAttribute('aria-pressed'), 'false');
@@ -66,7 +69,7 @@ test('row actions and feedback are transactional, accessible, and deterministic'
     // «إلغاء تثبيت العنصر، مضغوط» would read as the opposite.
     assert.equal(pin(dom, 'p1').getAttribute('aria-label'), 'تثبيت العنصر');
     assert.equal(pin(dom, 'p1').getAttribute('aria-pressed'), 'true');
-    assert.equal(trash(dom, 'r2').tabIndex, 0);
+    assert.equal(trash(dom, 'r2').tabIndex, -1);
     assert.equal(trash(dom, 'r2').title, 'حذف العنصر');
     assert.equal(trash(dom, 'r2').getAttribute('aria-label'), 'حذف العنصر');
 

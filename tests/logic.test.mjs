@@ -68,7 +68,9 @@ test('filterItems matches text and source app, diacritic-insensitive', () => {
 });
 
 test('relativeTimeAr matches identity samples', () => {
-  const now = Date.now();
+  // Noon, local: the day words count calendar days (phase 7), so the samples
+  // below hold at noon whatever hour the suite happens to run.
+  const now = new Date(2026, 11, 2, 12, 0, 0).getTime();
   const min = 60_000;
   assert.equal(relativeTimeAr(now - 10_000, now), 'الآن');
   assert.equal(relativeTimeAr(now - 3 * min, now), 'قبل ٣ د');

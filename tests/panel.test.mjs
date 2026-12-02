@@ -184,14 +184,11 @@ test('panel lifecycle: copy/paste an old item, hide, reopen — the list must su
       0,
       'no section headers exist any more'
     );
-    const kind = dom.window.document.querySelector('.row[data-id="newest"] .row-kind');
-    assert.equal(kind.getAttribute('role'), 'gridcell');
-    assert.equal(kind.getAttribute('aria-label'), 'نوع المحتوى: نص. المصدر: Notes');
-    assert.equal(kind.title, 'نص • المصدر: Notes');
-    assert.ok(
-      kind.querySelector('.content-type-icon .content-type-glyph'),
-      'history rows use the synchronous semantic content-type glyph'
-    );
+    // Phase 7 (report §7.1): no type box; the source is text beside the
+    // content, and the day panels are the only headings.
+    const newest = dom.window.document.querySelector('.row[data-id="newest"]');
+    assert.equal(newest.querySelector('.row-kind'), null, 'no type box');
+    assert.equal(newest.querySelector('.row-meta .row-source').textContent, 'Notes');
     assert.equal(
       dom.window.document.querySelector('.row[data-id="newest"] .source-icon'),
       null,

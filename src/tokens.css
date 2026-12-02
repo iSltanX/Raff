@@ -110,6 +110,9 @@
   --brand-ground: #ced5d5;
   --brand-tone: #acb4b5;
   --focus: #158186;
+  /* Yellow 100 under a search match, nowhere else: oklch(0.93 0.11 100). The
+     match is written in --ink on it, 14.6:1. */
+  --highlight: #f9ea92;
 
   /* Status — one tone per state, wherever the state appears. */
   --success: #007835;
@@ -179,6 +182,8 @@
   --brand-ink: #f8fafa;
   --brand-accent: #62bfc4;
   --focus: #62bfc4;
+  /* oklch(0.45 0.09 100): ink on it 7.0:1. */
+  --highlight: #615608;
 
   --success: #87d297;
   --success-ink: #87d297;

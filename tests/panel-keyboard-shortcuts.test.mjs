@@ -67,25 +67,24 @@ test('panel keyboard contract: navigation, actions, search routing, and native e
   await t.test('idle list starts intentionally unselected and exposes no active descendant', () => {
     const search = dom.window.document.getElementById('search');
     const list = dom.window.document.getElementById('list');
-    const rows = [...list.querySelectorAll('[role="row"]')];
+    const rows = [...list.querySelectorAll('[role="option"]')];
 
     assert.equal(search.getAttribute('role'), 'combobox');
     assert.equal(search.getAttribute('aria-controls'), list.id);
     assert.equal(search.getAttribute('aria-autocomplete'), 'list');
-    // Expanded: the grid has rows to move into, selected or not (audit 021 ج2).
+    // Expanded: the listbox has options to move into, selected or not (audit 021 ج2).
     assert.equal(search.getAttribute('aria-expanded'), 'true');
-    assert.equal(search.getAttribute('aria-haspopup'), 'grid');
-    assert.equal(list.getAttribute('role'), 'grid');
-    assert.equal(list.getAttribute('aria-rowcount'), String(history.length));
+    assert.equal(search.getAttribute('aria-haspopup'), 'listbox');
+    assert.equal(list.getAttribute('role'), 'listbox');
     assert.equal(rows.length, history.length);
     assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, 'row IDs are unique');
     assert.ok(rows.every((row) => row.id), 'every row has an ID');
     assert.ok(
-      rows.every((row) => row.querySelectorAll(':scope > [role="gridcell"]').length === 3),
-      'each interactive row exposes its four semantic cells'
+      rows.every((row) => row.querySelectorAll('[role="gridcell"], button:not([tabindex="-1"])').length === 0),
+      'an option holds no cells and no tab stop (phase 7)'
     );
     assert.equal(search.hasAttribute('aria-activedescendant'), false);
-    assert.equal(list.querySelector('[role="row"][aria-selected="true"]'), null);
+    assert.equal(list.querySelector('[role="option"][aria-selected="true"]'), null);
     assert.deepEqual(
       [...dom.window.document.querySelectorAll('#footer-hint .shortcut-hint')].map((hint) => [
         hint.querySelector('kbd').textContent,
@@ -323,20 +322,27 @@ test('panel keyboard contract: navigation, actions, search routing, and native e
     const cut = press(dom, { key: 'x', code: 'KeyX', metaKey: true });
     const paste = press(dom, { key: 'v', code: 'KeyV', metaKey: true });
     search.setSelectionRange(search.value.length, search.value.length);
-    const hiddenCopy = press(dom, { key: 'c', code: 'KeyC', metaKey: true });
-    const hiddenPin = press(dom, { key: 'p', code: 'KeyP', altKey: true });
-    const hiddenDelete = press(dom, { key: 'Backspace', metaKey: true });
+    const caretDelete = press(dom, { key: 'Backspace', metaKey: true });
     await flush();
 
     assert.equal(copy.defaultPrevented, false, '⌘C remains native while editing search');
     assert.equal(selectAll.defaultPrevented, false, '⌘A remains native while editing search');
     assert.equal(cut.defaultPrevented, false, '⌘X remains native while editing search');
     assert.equal(paste.defaultPrevented, false, '⌘V remains native while editing search');
-    assert.equal(hiddenCopy.defaultPrevented, false, 'collapsed-caret ⌘C stays inert/native in search');
-    assert.equal(hiddenPin.defaultPrevented, false, 'undisclosed ⌥P is disabled in search');
-    assert.equal(hiddenDelete.defaultPrevented, false, 'undisclosed ⌘⌫ is disabled in search');
-    assert.equal(fake.invokeCount('copy_item'), copiesBefore, 'search copy never copies a clipboard row');
+    assert.equal(caretDelete.defaultPrevented, false, '⌘⌫ deletes the typed text while text precedes the caret');
+    assert.equal(fake.invokeCount('copy_item'), copiesBefore, 'copying selected search text never copies a row');
     assert.equal(fake.invokeCount('toggle_pin'), pinsBefore, 'editing shortcuts never pin a row');
+
+    // Phase 7: the row's buttons left the tab order, so in search the keys
+    // the footer shows are the keyboard's way to the item — ⌘C with no text
+    // selected, and ⌥P.
+    const rowCopy = press(dom, { key: 'c', code: 'KeyC', metaKey: true });
+    const rowPin = press(dom, { key: 'p', code: 'KeyP', altKey: true });
+    await flush();
+    assert.equal(rowCopy.defaultPrevented, true);
+    assert.equal(fake.invokeCount('copy_item'), copiesBefore + 1, 'collapsed-caret ⌘C copies the selected result');
+    assert.equal(rowPin.defaultPrevented, true);
+    assert.equal(fake.invokeCount('toggle_pin'), pinsBefore + 1, '⌥P pins the selected result');
 
     setSearch(dom, '');
   });

@@ -17,7 +17,8 @@ test('panel: empty-state art and actions follow their meaning', async (t) => {
 
   await t.test('capture off: the shelf without its card, and «تفعيل الالتقاط»', async () => {
     const view = doc.querySelector('#list .state-view');
-    assert.match(view.textContent, /رفّك فارغ/u);
+    // «الرفّ» names a rack now, so the history is «سجلّك» (report §7.4).
+    assert.match(view.textContent, /سجلّك فارغ/u);
     const art = view.querySelector('.state-art.brand-art');
     assert.ok(art, 'the mark');
     assert.ok(art.classList.contains('is-off'), 'drawn as off');

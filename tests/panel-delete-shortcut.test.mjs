@@ -140,9 +140,14 @@ test('delete shortcut: ⌘⌫ removes the selected item', async (t) => {
     search.value = 'item';
     search.dispatchEvent(new dom.window.Event('input'));
     search.focus();
+    // Phase 7: the row's buttons left the tab order, so search shows the
+    // keys that reach the item. ⌘⌫ stays the field's while text precedes
+    // its caret, as here.
     assert.deepEqual(shortcutPairs(), [
       ['↑↓', 'تنقّل'],
       ['↵', 'اختيار'],
+      ['⌘C', 'نسخ'],
+      ['⌥P', 'تثبيت'],
       ['Esc', 'مسح البحث'],
     ]);
     pressCmdBackspace(dom);

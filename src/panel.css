@@ -2,11 +2,48 @@
    surface with a 1px edge, no material behind it and no shadow under it.
    Figma XCNmucSuAe007qWHnOXQpW «02 · مساحة العمل» and «Components». */
 
+/* Inter for the Latin and the keys inside any run, Almarai for the Arabic
+   (phase 7): unicode-range hands Inter the Latin letters, digits, symbols and
+   the key glyphs only. The space, the no-break space and «» stay Almarai's,
+   so Arabic words keep their own spacing and their own quotes. */
+@font-face {
+  font-family: 'Raff Latin';
+  src: url('fonts/Inter-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-display: block;
+  unicode-range: U+0021-007E, U+00A1-00AA, U+00AC-00BA, U+00BC-00FF, U+2010-2027, U+2030-205E, U+20AC, U+2122, U+2190-2199, U+21B5, U+21E7, U+2212, U+2303, U+2318, U+2325, U+232B, U+238B;
+}
+
+@font-face {
+  font-family: 'Raff Latin';
+  src: url('fonts/Inter-Medium.ttf') format('truetype');
+  font-weight: 500;
+  font-display: block;
+  unicode-range: U+0021-007E, U+00A1-00AA, U+00AC-00BA, U+00BC-00FF, U+2010-2027, U+2030-205E, U+20AC, U+2122, U+2190-2199, U+21B5, U+21E7, U+2212, U+2303, U+2318, U+2325, U+232B, U+238B;
+}
+
+@font-face {
+  font-family: 'Raff Latin';
+  src: url('fonts/Inter-SemiBold.ttf') format('truetype');
+  font-weight: 600 700;
+  font-display: block;
+  unicode-range: U+0021-007E, U+00A1-00AA, U+00AC-00BA, U+00BC-00FF, U+2010-2027, U+2030-205E, U+20AC, U+2122, U+2190-2199, U+21B5, U+21E7, U+2212, U+2303, U+2318, U+2325, U+232B, U+238B;
+}
+
 html,
 body {
   height: 100%;
   overflow: hidden;
   background: transparent;
+  font-family: 'Raff Latin', var(--font-ui);
+}
+
+/* A search match, in the yellow kept for it alone, written in ink — a quiet
+   link path included. */
+mark {
+  border-radius: var(--radius-xs);
+  background: var(--highlight);
+  color: var(--ink);
 }
 
 .panel {
@@ -61,8 +98,10 @@ body {
   user-select: text;
 }
 
+/* --ink-2, not --ink-3: on the field's sunken wash --ink-3 reads at 4.35:1 in
+   Light, under AA (Sultan, decision 6 of phase 7). --ink-3 stays as it is. */
 .search-input::placeholder {
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .search-clear,
@@ -187,7 +226,9 @@ body {
   color: var(--ink-disabled);
 }
 
-.capture-strip[data-tone='warning'] { background: var(--warning-soft); color: var(--warning-ink); }
+/* Paused: the strip keeps its neutral ground and ink, and only its sign is
+   amber — no amber ground (Sultan, decision 5 of phase 7). The sign reads at
+   5.2:1 in Light and 7.1:1 in Dark on that ground. */
 .capture-strip[data-tone='warning'] .capture-strip-icon { color: var(--warning); }
 .capture-strip[data-tone='danger'] { background: var(--danger-soft); color: var(--danger-ink); }
 .capture-strip[data-tone='danger'] .capture-strip-icon { color: var(--danger); }
@@ -206,9 +247,10 @@ body {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-12);
-  min-height: 44px;
+  gap: var(--space-8);
+  min-height: 40px;
   padding: var(--space-4) var(--space-8);
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
 }
 
@@ -216,23 +258,36 @@ body {
   background: var(--bg-hover);
 }
 
+/* Selection is never colour alone: a full teal edge marks the active row. */
 .row.selected {
+  border-color: var(--accent);
   background: var(--bg-selected);
 }
 
-/* Selection is never colour alone: a leading bar marks the active row. */
-.row.selected::after {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  top: 50%;
-  width: 3px;
-  height: 24px;
-  margin-top: -12px;
-  border-radius: 1.5px;
-  background: var(--accent);
+/* Day panels (report §7.1): a 1px line with its name at the start. */
+.day-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  /* Its name starts where the rows' text does: their 8 padding and 1 edge. */
+  padding: var(--space-12) calc(var(--space-8) + 1px) var(--space-4);
+  font-size: var(--text-small);
+  line-height: var(--line-tight);
+  color: var(--ink-3);
 }
 
+.day-head::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.day-group:first-child .day-head {
+  padding-top: var(--space-4);
+}
+
+/* The images grid keeps its kind glyph in the card's foot. */
 .row-kind {
   order: -1;
   position: relative;
@@ -246,52 +301,52 @@ body {
   color: var(--ink-2);
 }
 
-.row.selected .row-kind {
-  background: var(--bg-raised);
-  color: var(--accent-ink);
-}
-
-.content-type-icon {
-  display: grid;
-  place-items: center;
-}
-
+/* ⌘1–9 at the row's end, always shown, quiet (report §7.1): text, not the
+   keycap controls.css draws, or nine boxes would line the list. Held ⌘ turns
+   them teal: the nine the digits reach. */
 .row-index {
-  position: absolute;
-  inset: 0;
-  display: none;
-  width: auto;
+  display: inline;
+  flex: none;
+  min-width: 24px;
   height: auto;
-  border-radius: var(--radius-md);
-  background: var(--accent);
+  padding: 0;
+  background: transparent;
+  text-align: end;
   font-family: var(--font-latin);
-  font-size: var(--text-body);
+  font-size: var(--text-caption);
   font-weight: 500;
-  color: var(--on-accent);
+  line-height: var(--line-tight);
+  color: var(--ink-3);
 }
 
 .panel.show-slots .row-index {
-  display: grid;
+  color: var(--accent-ink);
 }
 
 .row-preview {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: var(--space-12);
+  min-width: 0;
+}
+
+/* The content and, right after it, its source and time. */
+.row-line {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: var(--space-8);
   min-width: 0;
 }
 
 .preview-title {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   font-size: var(--text-body);
   line-height: 20px;
   white-space: nowrap;
   text-overflow: ellipsis;
-  unicode-bidi: plaintext;
-  text-align: right;
 }
 
 .preview-title.is-latin,
@@ -299,9 +354,13 @@ body {
   font-family: var(--font-latin);
 }
 
+/* A link is its domain, in ink; what follows it is quieter. */
 .preview-title.is-link {
-  color: var(--accent-ink);
-  direction: ltr;
+  color: var(--ink);
+}
+
+.link-rest {
+  color: var(--ink-3);
 }
 
 .preview-title.is-code {
@@ -310,20 +369,32 @@ body {
   color: var(--ink-2);
 }
 
-.row-time {
+.row-meta {
   flex: none;
-  /* Same width as the two row actions that replace it on hover/selection. */
-  min-width: 56px;
-  text-align: left;
-  font-size: var(--text-caption);
+  max-width: 50%;
+  overflow: hidden;
+  font-size: var(--text-small);
+  line-height: var(--line-tight);
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--ink-3);
-  transition: opacity var(--t-fast) var(--ease);
 }
 
-/* Links read in the lighter clay on the dark panel (Figma text/link). The
-   panel is opaque now, so time and links are read on --bg-glass itself. */
-:root[data-appearance='dark'] .preview-title.is-link {
-  color: var(--accent-hover);
+.row-time {
+  color: var(--ink-3);
+}
+
+/* Pinned, marked in place: a small teal pin before the source. */
+.row-pin-mark {
+  display: inline-block;
+  margin-inline-end: var(--space-4);
+  vertical-align: -1px;
+  color: var(--accent-ink);
+}
+
+.row-pin-mark .icon {
+  width: 11px;
+  height: 11px;
 }
 
 .preview-thumb {
@@ -370,6 +441,15 @@ body {
   min-width: 0;
 }
 
+/* A picture's size beside its thumbnail: «صورة ١٢٠٠×٨٠٠». */
+.image-size {
+  overflow: hidden;
+  font-size: var(--text-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
 /* A file that is gone, or a picture too large to preview, says so where the
    picture would be. */
 .preview-missing {
@@ -384,36 +464,57 @@ body {
   display: inline;
 }
 
-.row[data-type='image'] .row-preview {
-  justify-content: space-between;
+.row[data-type='image'] .row-line {
+  align-items: center;
 }
 
-/* Actions float over the time slot; a resting row reserves no space. */
+/* The mouse's buttons float over the row's end on hover; a resting row
+   reserves no space for them, and a selected row keeps its time. They sit
+   on the row's own hover tone, so what is under them does not show through. */
 .row-actions {
   position: absolute;
-  inset-inline-end: 8px;
+  inset-inline-end: 4px;
   display: flex;
   gap: 2px;
+  padding-inline-start: var(--space-4);
+  border-radius: var(--radius-md);
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-glass);
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--t-fast) var(--ease);
 }
 
-.row.has-reorder .row-time {
-  min-width: 118px;
+.row.selected .row-actions {
+  background: var(--bg-selected);
 }
 
 .row:hover .row-actions,
-.row.selected .row-actions,
 .row:focus-within .row-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
+/* The buttons cover the ⌘ slot (24 + its 8 gap) and some of the line: the
+   line gives that much room up, so its text ends in «…» and its source and
+   time stay whole, never cut mid-word. Two buttons: 4 + 2 × 28 + 2 + 4 from
+   the edge = 66, less the slot's 33 = 28 (on the grid). Four in «مثبّت»: 126,
+   so 88. */
+.row:hover .row-preview,
+.row:focus-within .row-preview {
+  padding-inline-end: 28px;
+}
+
+.row.has-reorder:hover .row-preview,
+.row.has-reorder:focus-within .row-preview {
+  padding-inline-end: 88px;
+}
+
+/* On the hover tone --ink-3 reads at 4.47:1 in Light, under AA: the line's
+   quiet parts take --ink-2 there. */
+.row:hover .row-meta,
 .row:hover .row-time,
-.row.selected .row-time,
-.row:focus-within .row-time {
-  opacity: 0;
+.row:hover .link-rest {
+  color: var(--ink-2);
 }
 
 .row-action {
@@ -445,7 +546,7 @@ body {
   color: var(--accent-ink);
 }
 
-/* Pinned: a ringed badge on the kind well's outer corner. */
+/* A pinned picture: a ringed badge on its card's corner. */
 .row-pin-flag {
   position: absolute;
   inset-inline-start: 33px;
@@ -506,8 +607,9 @@ body {
   color: var(--danger);
 }
 
+/* The art keeps its neutral tile and only its sign is amber, as the paused
+   strip: no amber ground (Sultan, decision 5 of phase 7). */
 .state-view.is-unreadable .state-art {
-  background: var(--warning-soft);
   color: var(--warning);
 }
 
@@ -528,7 +630,8 @@ body {
 }
 
 .state-title {
-  font-family: var(--font-heading);
+  /* A searched Latin word in «لا نتائج تطابق «…»» is Inter, as everywhere. */
+  font-family: 'Raff Latin', var(--font-heading);
   font-size: var(--text-title);
   font-weight: 600;
   line-height: var(--line-title);
@@ -556,12 +659,8 @@ body {
   display: flex;
   align-items: center;
   gap: var(--space-12);
-  height: 44px;
+  height: 40px;
   padding: 0 var(--space-8);
-}
-
-.skeleton-kind {
-  order: -1;
 }
 
 .skeleton-preview {
@@ -575,12 +674,6 @@ body {
   border-radius: var(--radius-xs);
   background: var(--bg-sunken);
   animation: skeleton 1.2s var(--ease) infinite alternate;
-}
-
-.skeleton-kind-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
 }
 
 .skeleton-line-primary {
@@ -688,7 +781,6 @@ body {
 .panel-footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-12);
   height: 40px;
   padding: 0 var(--space-16);
@@ -696,11 +788,13 @@ body {
 }
 
 .footer-mark {
-  /* The pixel master at one unit a point: 26 × 16. */
+  /* The pixel master at one unit a point: 26 × 16. At the footer's end, after
+     the legend; whatever joins the footer later sits between the two. */
   width: 26px;
   height: 16px;
   flex: none;
   order: 2;
+  margin-inline-start: auto;
 }
 
 .footer-mark .mark-base,
@@ -722,10 +816,12 @@ body {
 
 .footer-shortcuts {
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: var(--space-12);
   min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
 }
 
 .shortcut-hint {
@@ -733,7 +829,8 @@ body {
   align-items: center;
   gap: var(--space-4);
   flex: none;
-  font-size: var(--text-caption);
+  /* Arabic text is 12 at the least (report §6.3; Sultan, decision 4). */
+  font-size: var(--text-small);
   color: var(--ink-3);
 }
 
@@ -767,15 +864,11 @@ body {
   background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-raised);
 }
 
-/* Selected: the clay wash and a 2px clay edge (border + ring, no blur). */
+/* Selected: the teal wash and a 2px teal edge (border + ring, no blur). */
 .row.is-card.selected {
   border-color: var(--accent);
   background: var(--bg-selected);
   box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.row.is-card.selected::after {
-  display: none;
 }
 
 .card-media {
@@ -794,9 +887,12 @@ body {
 }
 
 .card-media .row-index {
+  position: absolute;
   inset: var(--space-4) auto auto var(--space-4);
-  width: 24px;
-  height: 24px;
+  min-width: 0;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-xs);
+  background: var(--bg-raised);
 }
 
 .card-foot {
@@ -829,11 +925,8 @@ body {
   color: var(--accent-ink);
 }
 
-.card-foot .row-time,
-.row.is-card:hover .row-time,
-.row.is-card.selected .row-time {
-  min-width: 0;
-  opacity: 1;
+.card-foot .row-time {
+  font-size: var(--text-small);
 }
 
 .row.is-card .row-pin-flag {
@@ -1028,7 +1121,7 @@ html[data-preview='right'] .preview-pane {
   min-width: 0;
 }
 
-.row-text > .preview-title {
+.row-text > .row-line {
   flex: none;
 }
 
@@ -1036,7 +1129,7 @@ html[data-preview='right'] .preview-pane {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   font-weight: 700;
   color: var(--ink-2);
 }

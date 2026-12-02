@@ -26,9 +26,9 @@ test('panel: incremental updates', async (t) => {
 
   await t.test('moving the selection keeps the very same row nodes', async () => {
     doc.getElementById('search').blur();
-    const firstRow = doc.querySelector('.row[role="row"]');
+    const firstRow = doc.querySelector('.row[role="option"]');
     assert.ok(firstRow, 'the list is painted');
-    const rowCount = doc.querySelectorAll('.row[role="row"]').length;
+    const rowCount = doc.querySelectorAll('.row[role="option"]').length;
 
     press(dom, 'ArrowDown');
     await flush(2);
@@ -40,7 +40,7 @@ test('panel: incremental updates', async (t) => {
       'the node that was there is still in the document — not rebuilt'
     );
     assert.equal(
-      doc.querySelectorAll('.row[role="row"]').length,
+      doc.querySelectorAll('.row[role="option"]').length,
       rowCount,
       'and no row was added or removed'
     );
@@ -49,7 +49,7 @@ test('panel: incremental updates', async (t) => {
       'false',
       'the selection moved off the first row'
     );
-    const selected = doc.querySelectorAll('.row.selected[role="row"]');
+    const selected = doc.querySelectorAll('.row.selected[role="option"]');
     assert.equal(selected.length, 1, 'exactly one row carries the selection');
     assert.equal(selected[0].getAttribute('aria-selected'), 'true');
     assert.equal(
