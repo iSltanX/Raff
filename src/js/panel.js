@@ -1477,9 +1477,12 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   chip.classList.toggle('is-empty', !item);
   chip.classList.toggle('is-target', target);
   chip.classList.toggle('is-away', Boolean(away));
+  // A kind's word on the front leaves room for the number alone, and no
+  // icon (RA-004): the whole name is in the tooltip and the said name.
+  chip.classList.toggle('has-tag', Boolean(kindWords?.face));
   setRackKind(chip.querySelector('.rack-kind'), item, locked);
   // Many racks: their numbers only on the front, the rest in the name.
-  setText(chip.querySelector('.rack-name'), compact ? arabicDigits(n) : rackName(n));
+  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? arabicDigits(n) : rackName(n));
   // The key that does what can be done now (ت١١٢): with a row selected, the
   // one that puts it here; else a full rack's paste, an empty rack's copy.
   setText(chip.querySelector('.rack-key'), target || !item ? copyKeys : pasteKeys);

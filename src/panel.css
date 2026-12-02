@@ -936,6 +936,12 @@ mark {
   height: 16px;
 }
 
+/* RA-004: with a kind's word on the front, the word says enough; its room
+   goes to the rack's number. */
+.rack-chip.has-tag .rack-kind {
+  display: none;
+}
+
 .rack-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -953,7 +959,7 @@ mark {
   padding: 0 var(--space-4);
   border: 1px solid var(--line-input);
   border-radius: var(--radius-full);
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   line-height: 16px;
   color: var(--ink-2);
   white-space: nowrap;

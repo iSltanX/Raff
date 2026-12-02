@@ -80,6 +80,23 @@ test('panel: racks of kinds', async (t) => {
     assert.doesNotMatch(block, /shadow|#[0-9a-f]{3,6}\b|rgb|gradient/iu);
   });
 
+  // RA-004: the word, the icon and the key left the name no room («ال…»).
+  await t.test('مع الوسم: الرقم وحده على الوجه، ولا أيقونة، والوسم 12', async () => {
+    const name = (n) => chip(n).querySelector('.rack-name').textContent;
+    assert.equal(name(2), '٢');
+    assert.equal(name(3), '٣');
+    assert.equal(name(1), 'الرفّ ١', 'a plain rack keeps its whole name');
+    assert.equal(chip(2).classList.contains('has-tag'), true);
+    assert.equal(chip(1).classList.contains('has-tag'), false);
+    assert.match(said(2), /^الرفّ ٢، /u, 'the whole name is still said');
+    const { readFileSync } = await import('node:fs');
+    const css = readFileSync(new URL('../src/panel.css', import.meta.url), 'utf8');
+    assert.match(css, /\.rack-chip\.has-tag \.rack-kind\s*\{[^}]*display:\s*none;/u);
+    // ت١٠٣: the panel's smallest Arabic text is 12.
+    const block = css.match(/\.rack-tag\s*\{[^}]*\}/u)?.[0] ?? '';
+    assert.match(block, /font-size:\s*var\(--text-small\);/u);
+  });
+
   await t.test('أكثر من ثلاثة رفوف: العدد وحده في الطابور، ولا كلمة للمؤقت', async () => {
     fake.respond('get_racks', () => ({
       enabled: true,
