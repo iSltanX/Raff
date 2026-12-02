@@ -335,6 +335,7 @@ fn main() {
             racks::get_racks,
             racks::put_on_rack,
             racks::clear_rack,
+            rack_session::paste_from_rack,
             hotkeys::check_hotkey,
         ])
         .on_window_event(|window, event| {

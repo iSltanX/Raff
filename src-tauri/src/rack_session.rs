@@ -398,6 +398,11 @@ pub enum Why {
     RestoreFailed,
 }
 
+/// The rack asked for holds nothing (`paste_from_rack`, المرحلة ١٢).
+pub const RACK_EMPTY: &str = "raff/rack-empty";
+/// The racks need Accessibility, and it is not granted (ت١١١).
+pub const NEEDS_ACCESSIBILITY: &str = "raff/needs-accessibility";
+
 /// Western digits → Arabic-Indic, as the interface writes numbers.
 pub fn arabic_number(n: u8) -> String {
     n.to_string()
@@ -447,6 +452,19 @@ impl Why {
             Why::Concealed => "المحتوى سرّي، فلم يُحفظ على الرفّ.".into(),
             Why::WriteFailed => "تعذّرت الكتابة على الحافظة. أعد المحاولة.".into(),
             Why::RestoreFailed => "تعذّرت إعادة حافظتك كما كانت، فبقي عليها محتوى الرفّ.".into(),
+        }
+    }
+
+    /// The code a page words it by (`paste_from_rack`): the four the panel
+    /// asks about before anything moves, and «تعذّر اللصق» for the rest.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Why::RacksOff => crate::racks::RACKS_OFF,
+            Why::NoSuchRack(_) => crate::racks::NO_SUCH_RACK,
+            Why::Empty(_) => RACK_EMPTY,
+            Why::NoAccessibility => NEEDS_ACCESSIBILITY,
+            Why::ClipboardOff => crate::commands::err::CLIPBOARD_OFF,
+            _ => crate::commands::err::PASTE_FAILED,
         }
     }
 
@@ -892,7 +910,24 @@ impl<P: Platform> Engine<P> {
     // ─── Paste ───────────────────────────────────────────────────────────
 
     pub fn paste(self: &Arc<Self>, n: u8, press: Press) -> Result<Done, Why> {
-        let outcome = self.paste_inner(n, &press);
+        self.paste_with(n, press, false)
+    }
+
+    /// What a paste from rack `n` would be refused for, asked before
+    /// anything moves — the panel hides itself only once this passes, and
+    /// words the refusal itself: nothing is said or touched here. In the
+    /// order the panel expects (المرحلة ١٢).
+    pub fn check_paste(&self, n: u8) -> Result<(), Why> {
+        Self::rack_ok(&self.platform.rules(), n)?;
+        if !self.platform.racks().holds(n) {
+            return Err(Why::Empty(n));
+        }
+        self.trusted()
+    }
+
+    /// A paste from rack `n`, its text alone when `plain` («لصق كنص عادي»).
+    pub fn paste_with(self: &Arc<Self>, n: u8, press: Press, plain: bool) -> Result<Done, Why> {
+        let outcome = self.paste_inner(n, &press, plain);
         match &outcome {
             Ok(Done::Panel) => self.emit(Event::PanelKey { paste: true, n }),
             Ok(_) => {}
@@ -908,7 +943,7 @@ impl<P: Platform> Engine<P> {
         outcome
     }
 
-    fn paste_inner(self: &Arc<Self>, n: u8, press: &Press) -> Result<Done, Why> {
+    fn paste_inner(self: &Arc<Self>, n: u8, press: &Press, plain: bool) -> Result<Done, Why> {
         let rules = self.platform.rules();
         Self::rack_ok(&rules, n)?;
         if self.platform.panel_shown() {
@@ -917,7 +952,11 @@ impl<P: Platform> Engine<P> {
         // An empty rack is refused first, before anything is asked or touched.
         let content = self.platform.racks().get(n).ok_or(Why::Empty(n))?;
         let glimpse = content.glimpse(GLIMPSE);
-        let item = Wiped(content.to_item());
+        let item = Wiped(if plain {
+            content.to_plain_item()
+        } else {
+            content.to_item()
+        });
         drop(content);
         let bytes: usize = item.0.iter().map(|(_, d)| d.len()).sum();
         self.trusted()?;
@@ -1236,6 +1275,71 @@ pub fn start(paste: bool, n: u8, key: Option<u16>) {
     }
 }
 
+/// The panel's paste from a rack (المرحلة ١٢): a chip clicked, or a rack's
+/// paste shortcut pressed with the panel shown. As a rack's shortcut does,
+/// with the panel out of the way first: the refusals are asked before it
+/// moves, then the panel hides, the app it was opened over takes the front
+/// again, and the engine pastes there. `true` once pasted; `false` when
+/// there is no app to paste into (the panel was opened over رفّ itself).
+#[tauri::command(async)]
+pub async fn paste_from_rack(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    n: u8,
+    plain: bool,
+) -> Result<bool, String> {
+    crate::access::require(&window, "paste_from_rack")?;
+    use tauri::Manager;
+    let engine = ENGINE
+        .get()
+        .cloned()
+        .ok_or(crate::commands::err::PASTE_FAILED)?;
+    engine
+        .check_paste(n)
+        .map_err(|why| why.code().to_string())?;
+    let own = std::process::id() as i32;
+    let target = {
+        let state = app.state::<crate::AppState>();
+        let pid = *crate::lock_previous_app(&state.previous_app);
+        pid
+    }
+    .filter(|pid| *pid > 0 && *pid != own);
+    let (tell, done) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    crate::macos::dispatch_to_main(move || {
+        crate::panel::hide(&handle);
+        if let Some(pid) = target {
+            crate::macos::activate_app(pid);
+        }
+        let _ = tell.send(());
+    });
+    let Some(pid) = target else {
+        return Ok(false);
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = done.recv_timeout(Duration::from_secs(2));
+        // As the panel's own paste waits for the app to take the front.
+        std::thread::sleep(PANEL_ACTIVATE_DELAY);
+        let press = Press {
+            at: Instant::now(),
+            key: None,
+            front: crate::macos::frontmost_app(),
+        };
+        if press.front.pid != pid {
+            return Ok(false);
+        }
+        objc2::rc::autoreleasepool(|_| engine.paste_with(n, press, plain))
+            .map(|done| done == Done::Pasted)
+            .map_err(|why| why.code().to_string())
+    })
+    .await
+    .map_err(|_| crate::commands::err::PASTE_FAILED.to_string())?
+}
+
+/// How long the app the panel was opened over is given to take the front
+/// before ⌘V (paste.rs waits as long).
+const PANEL_ACTIVATE_DELAY: Duration = Duration::from_millis(150);
+
 /// At quit: nothing pending stays on the clipboard.
 pub fn flush() {
     if let Some(engine) = ENGINE.get() {
@@ -1445,6 +1549,8 @@ mod tests {
         held: AtomicBool,
         selection: Mutex<Option<(String, bool)>>,
         pasted: Mutex<Vec<String>>,
+        /// The types on the clipboard at each ⌘V.
+        pasted_types: Mutex<Vec<Vec<String>>>,
         /// The user copies this right after ⌘V: during the wait to restore.
         user_copy_after_paste: Mutex<Option<String>>,
         rules: Mutex<Rules>,
@@ -1469,6 +1575,7 @@ mod tests {
                 held: AtomicBool::new(false),
                 selection: Mutex::new(None),
                 pasted: Mutex::new(Vec::new()),
+                pasted_types: Mutex::new(Vec::new()),
                 user_copy_after_paste: Mutex::new(None),
                 rules: Mutex::new(Rules::default()),
                 shrink_on_copy: AtomicBool::new(false),
@@ -1532,6 +1639,7 @@ mod tests {
                 }
                 KEY_V => {
                     lock(&self.pasted).push(text(&self.pb()).unwrap_or_default());
+                    lock(&self.pasted_types).push(types(&self.pb()));
                     if let Some(user) = lock(&self.user_copy_after_paste).take() {
                         write_raw(&self.pb(), &[vec![(TEXT.into(), user.into_bytes())]]);
                     }
@@ -2121,6 +2229,70 @@ mod tests {
         assert_eq!(phase, Ok(Phase::Awaiting), "the session answers at once");
         assert!(r.e.wait_restores(Duration::from_secs(2)));
         assert_eq!(r.clip().as_deref(), Some("RAFF-USER-33"));
+    }
+
+    // ─── The panel's paste from a rack (المرحلة ١٢) ──────────────────────
+
+    /// Clicking a rack's chip in the panel asks before anything moves: the
+    /// panel words the refusals, in this order, and nothing is touched.
+    #[test]
+    fn a_paste_the_panel_asks_for_is_refused_in_order_before_anything_moves() {
+        let r = rig(quick());
+        let c = r.user("RAFF-USER-40");
+        r.e.platform.trusted.store(false, Ordering::SeqCst);
+        r.e.platform.rules(|rules| rules.enabled = false);
+        assert_eq!(r.e.check_paste(1), Err(Why::RacksOff));
+        r.e.platform.rules(|rules| *rules = Rules::default());
+        assert_eq!(r.e.check_paste(4), Err(Why::NoSuchRack(4)));
+        assert_eq!(r.e.check_paste(1), Err(Why::Empty(1)));
+        r.put(1, "RAFF-RACK-40");
+        assert_eq!(r.e.check_paste(1), Err(Why::NoAccessibility));
+        r.e.platform.trusted.store(true, Ordering::SeqCst);
+        assert_eq!(r.e.check_paste(1), Ok(()));
+        assert_eq!(r.cmds(), 0);
+        assert_eq!(r.p.board.changeCount(), c, "nothing touched");
+        assert!(
+            lock(&r.events).is_empty(),
+            "nothing said: the panel says it"
+        );
+        // The codes the panel words.
+        assert_eq!(Why::RacksOff.code(), crate::racks::RACKS_OFF);
+        assert_eq!(Why::NoSuchRack(4).code(), crate::racks::NO_SUCH_RACK);
+        assert_eq!(Why::Empty(1).code(), RACK_EMPTY);
+        assert_eq!(Why::NoAccessibility.code(), NEEDS_ACCESSIBILITY);
+        assert_eq!(Why::Busy.code(), crate::commands::err::PASTE_FAILED);
+    }
+
+    /// «الصق كنص عادي» from a rack: the text alone goes to the app.
+    #[test]
+    fn a_plain_paste_from_a_rack_writes_the_text_alone() {
+        let r = rig(quick());
+        r.user("RAFF-USER-41");
+        let read = pb::Read {
+            item: vec![
+                (TEXT.into(), b"RAFF-RACK-41".to_vec()),
+                (pb::HTML.into(), b"<b>RAFF-RACK-41</b>".to_vec()),
+            ],
+            concealed: false,
+        };
+        r.e.platform
+            .racks
+            .put(
+                1,
+                RackContent::from_pasteboard(&read, &FrontApp::default(), 1).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(r.e.paste_with(1, r.press(), true), Ok(Done::Pasted));
+        assert_eq!(r.e.paste_with(1, r.press(), false), Ok(Done::Pasted));
+        assert!(r.e.wait_restores(Duration::from_secs(2)));
+        let seen = lock(&r.e.platform.pasted_types).clone();
+        assert!(
+            !seen[0].iter().any(|t| t == pb::HTML),
+            "plain: {:?}",
+            seen[0]
+        );
+        assert!(seen[1].iter().any(|t| t == pb::HTML), "rich: {:?}", seen[1]);
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-41"));
     }
 
     /// The criterion's shape in-process: 200 cycles of copies and pastes,

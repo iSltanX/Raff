@@ -120,6 +120,17 @@ impl RackContent {
         item
     }
 
+    /// «لصق كنص عادي» from the rack: the text alone, or the picture.
+    pub fn to_plain_item(&self) -> crate::pb_snapshot::Item {
+        match &self.png {
+            Some(png) => vec![(crate::pb_snapshot::PNG.into(), png.clone())],
+            None => vec![(
+                crate::pb_snapshot::TEXT.into(),
+                self.text.as_bytes().to_vec(),
+            )],
+        }
+    }
+
     /// What the HUD and VoiceOver say of it: at most `max` characters of the
     /// text, on one line, or that it is a picture.
     pub fn glimpse(&self, max: usize) -> String {
