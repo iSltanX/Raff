@@ -1105,7 +1105,7 @@ impl<P: Platform> Engine<P> {
     }
 
     fn paste_inner(self: &Arc<Self>, n: u8, press: &Press, plain: bool) -> Result<Done, Why> {
-        let rules = self.platform.rules();
+        let mut rules = self.platform.rules();
         Self::rack_ok(&rules, n)?;
         if self.platform.panel_shown() {
             return Ok(Done::Panel);
@@ -1113,7 +1113,12 @@ impl<P: Platform> Engine<P> {
         // An empty rack is refused first, before anything is asked or touched.
         let locked = self.platform.racks().kind_of(n) == RackKind::Locked;
         let (entry, content) = if locked {
-            self.open_locked(n)?
+            let opened = self.open_locked(n)?;
+            // The owner may have taken a while: the settings are the ones of
+            // now, not of the press (review ٨).
+            rules = self.platform.rules();
+            Self::rack_ok(&rules, n)?;
+            opened
         } else {
             self.platform.racks().get_first(n).ok_or(Why::Empty(n))?
         };
@@ -2996,5 +3001,30 @@ mod tests {
         r.e.platform.select("RAFF-NO-SE", false);
         assert_eq!(r.e.copy(1, r.press()), Err(Why::LockUnavailable));
         assert!(!r.e.platform.racks.holds(1));
+    }
+
+    /// Review ٨: the rules are read again once the owner answered — a
+    /// setting saved while the dialog was up is the one the paste follows.
+    #[test]
+    fn a_locked_paste_follows_the_rules_as_they_are_after_the_dialog() {
+        let fake = FakeEnclave::new();
+        let r = locked_rig(&fake, quick());
+        r.put(1, LOCKED_SECRET);
+        r.user("RAFF-USER-R");
+        let e = r.e.clone();
+        fake.during_next_dialog(move || e.platform.rules(|rules| rules.restore = false));
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert!(r.e.wait_restores(Duration::from_secs(2)));
+        assert_eq!(
+            r.clip().as_deref(),
+            Some(LOCKED_SECRET),
+            "«أعد حافظة النظام» was turned off during the dialog"
+        );
+        // And a rack taken away meanwhile is refused.
+        r.e.platform.rules(|rules| rules.restore = true);
+        r.e.platform.racks.end_locked_session();
+        let e = r.e.clone();
+        fake.during_next_dialog(move || e.platform.rules(|rules| rules.enabled = false));
+        assert_eq!(r.e.paste(1, r.press()), Err(Why::RacksOff));
     }
 }

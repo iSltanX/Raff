@@ -1468,9 +1468,9 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   // A locked rack: «••••» on its sheet and in its tooltip, and to a screen
   // reader «رفّ مقفل» — never a character of what it holds.
   const locked = rack.kind === 'locked' && Boolean(item);
-  const away = locked && rack.sealState && rack.sealState !== 'ok'
-    ? (LOCKED_AWAY[rack.sealState] ?? LOCKED_AWAY.otherDevice)
-    : null;
+  // Only what Rust knows is said: «unchecked» (this Mac's id did not read)
+  // is not «another Mac».
+  const away = locked ? (LOCKED_AWAY[rack.sealState] ?? null) : null;
   const held = item && !locked ? clipText(preview.text, RACK_NAME_CHARS) : '';
   const note = !item && stop ? RACK_COPY_STOPS[stop] : null;
 

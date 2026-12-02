@@ -382,6 +382,14 @@ struct Slot {
     sealed: Option<SealedEntry>,
 }
 
+/// A switch of «اطلب التأكيد قبل الفتح» the owner answered, its items moved
+/// to the other key but not yet kept: `commit_locked_mode` keeps it once the
+/// setting is saved, and dropping it changes nothing (review ١).
+pub struct LockedSwitch {
+    to: Mode,
+    moved: Vec<(usize, String, Sealed)>,
+}
+
 /// What a locked rack holds: sealed, with the id that names it on disk.
 #[derive(Clone)]
 struct SealedEntry {
@@ -1058,7 +1066,68 @@ impl RackStore {
     /// always (ت١٢٩); a cancel changes nothing. On never asks. A rack locked
     /// on another Mac stays as it is: it opens nowhere here.
     pub fn set_locked_mode(&self, to: Mode) -> Result<(), LockError> {
+        let switch = self.prepare_locked_mode(to)?;
+        self.commit_locked_mode(switch);
+        Ok(())
+    }
+
+    /// The first half of a switch: the owner is asked when it needs them,
+    /// and the items are sealed again under `to`'s key — in a `LockedSwitch`,
+    /// not on the racks. Nothing changes until it is committed.
+    pub fn prepare_locked_mode(&self, to: Mode) -> Result<LockedSwitch, LockError> {
         let vault = self.vault.as_ref().ok_or(LockError::Unavailable)?;
+        let movable = self.sealed_items(to);
+        if to == Mode::Confirm && movable.is_empty() {
+            // Nothing to move, and turning it on never asks: no key is made.
+            return Ok(LockedSwitch {
+                to,
+                moved: Vec::new(),
+            });
+        }
+        let items: Vec<Sealed> = movable.iter().map(|(_, _, s)| s.clone()).collect();
+        let moved = vault.reseal(&items, to)?;
+        Ok(LockedSwitch {
+            to,
+            moved: movable
+                .into_iter()
+                .zip(moved)
+                .map(|((i, id, _), sealed)| (i, id, sealed))
+                .collect(),
+        })
+    }
+
+    /// The second half: new seals take `to`'s key, the moved items replace
+    /// theirs if they are still on their racks, and the folder is written.
+    /// What was put on a locked rack meanwhile, under the old key, is moved
+    /// too when the confirmation comes back on — that never asks (review ٥).
+    pub fn commit_locked_mode(&self, switch: LockedSwitch) {
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        vault.set_mode(switch.to);
+        self.replace_sealed(switch.moved);
+        if switch.to == Mode::Confirm {
+            let late = self.sealed_items(Mode::Confirm);
+            if !late.is_empty() {
+                let items: Vec<Sealed> = late.iter().map(|(_, _, s)| s.clone()).collect();
+                match vault.reseal(&items, Mode::Confirm) {
+                    Ok(moved) => self.replace_sealed(
+                        late.into_iter()
+                            .zip(moved)
+                            .map(|((i, id, _), sealed)| (i, id, sealed))
+                            .collect(),
+                    ),
+                    Err(err) => {
+                        eprintln!("raff: a locked rack stayed under the silent key: {err}")
+                    }
+                }
+            }
+        }
+        self.persist();
+    }
+
+    /// The locked racks' items that open here and are not under `to`'s key.
+    fn sealed_items(&self, to: Mode) -> Vec<(usize, String, Sealed)> {
         let held: Vec<(usize, String, Sealed)> = self
             .slots()
             .slots
@@ -1067,31 +1136,24 @@ impl RackStore {
             .filter_map(|(i, slot)| {
                 slot.sealed
                     .as_ref()
+                    .filter(|e| e.sealed.mode != to)
                     .map(|e| (i, e.id.clone(), e.sealed.clone()))
             })
             .collect();
-        let movable: Vec<(usize, String, Sealed)> = held
-            .into_iter()
-            .filter(|(_, _, sealed)| vault.check(sealed).is_ok())
-            .collect();
-        if to == Mode::Confirm && movable.is_empty() {
-            // Nothing to move, and turning it on never asks: no key is made.
-            vault.set_mode(to);
-            return Ok(());
-        }
-        let items: Vec<Sealed> = movable.iter().map(|(_, _, s)| s.clone()).collect();
-        let moved = vault.reseal(&items, to)?;
-        vault.set_mode(to);
-        {
-            let mut inner = self.slots();
-            for ((i, id, _), sealed) in movable.into_iter().zip(moved) {
-                if let Some(entry) = inner.slots[i].sealed.as_mut().filter(|e| e.id == id) {
-                    entry.sealed = sealed;
-                }
+        held.into_iter()
+            .filter(|(_, _, sealed)| self.sealed_state(sealed).is_ok())
+            .collect()
+    }
+
+    /// Puts each moved item in place of the one it was, if that one is still
+    /// on its rack.
+    fn replace_sealed(&self, moved: Vec<(usize, String, Sealed)>) {
+        let mut inner = self.slots();
+        for (i, id, sealed) in moved {
+            if let Some(entry) = inner.slots[i].sealed.as_mut().filter(|e| e.id == id) {
+                entry.sealed = sealed;
             }
         }
-        self.persist();
-        Ok(())
     }
 
     /// Racks 1 to `count`, as a page sees them. A locked rack shows that it
@@ -1127,10 +1189,13 @@ impl RackStore {
         // Outside the racks' lock: the vault has its own.
         for (view, sealed) in views.iter_mut().zip(sealed) {
             if let Some(sealed) = sealed {
+                // Only what raff knows is said: a failure to tell (this
+                // Mac's id did not read) is not «another Mac» (review ٦).
                 view.seal_state = Some(match self.sealed_state(&sealed) {
                     Ok(()) => "ok",
                     Err(LockError::Damaged) => "damaged",
-                    Err(_) => "otherDevice",
+                    Err(LockError::OtherDevice) => "otherDevice",
+                    Err(_) => "unchecked",
                 });
             }
         }
@@ -1339,11 +1404,13 @@ pub fn set_locked_confirm(
     if current == on {
         return Ok(());
     }
-    // The store's lock is not held while the owner is asked.
+    // The store's lock is not held while the owner is asked. The racks move
+    // only once the setting is saved: a save that fails keeps both as they
+    // were (review ١).
     let to = if on { Mode::Confirm } else { Mode::Silent };
-    state
+    let switch = state
         .racks
-        .set_locked_mode(to)
+        .prepare_locked_mode(to)
         .map_err(|err| locked_code(&err).to_string())?;
     {
         let mut store = crate::lock_store(&state.store);
@@ -1353,6 +1420,7 @@ pub fn set_locked_confirm(
             .update_settings_persisted(settings)
             .map_err(|detail| crate::commands::save_failed_code(&detail))?;
     }
+    state.racks.commit_locked_mode(switch);
     let _ = app.emit("raff://changed", ());
     Ok(())
 }
@@ -2402,5 +2470,60 @@ mod tests {
         for bad in [&b""[..], b"RFL", b"RFL1\x09", &bytes[..bytes.len() - 1]] {
             assert!(RackContent::from_sealed_bytes(bad).is_none());
         }
+    }
+
+    /// Review ١: the switch is asked for and prepared, then kept only once
+    /// the setting is saved. One not kept leaves everything as it was.
+    #[test]
+    fn a_switch_prepared_and_not_kept_changes_nothing() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        let before = std::fs::read(dir.join("racks/racks.json")).unwrap();
+        let switch = racks.prepare_locked_mode(Mode::Silent).unwrap();
+        assert_eq!(fake.asked(), [REASON_TURN_OFF]);
+        drop(switch);
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(std::fs::read(dir.join("racks/racks.json")).unwrap(), before);
+        // And the next seal is still under the confirm key.
+        racks.put(1, content("بعده")).unwrap();
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review ٥: what is put on a locked rack while the confirmation is
+    /// being turned back on ends under the confirm key too.
+    #[test]
+    fn an_item_put_while_turning_the_confirmation_on_is_moved_too() {
+        let fake = FakeEnclave::new();
+        let racks = RackStore::new().with_vault(vault(&fake));
+        racks.configure(&kinds(&[RackKind::Locked, RackKind::Locked]));
+        racks.set_locked_mode(Mode::Silent).unwrap();
+        racks.put(1, content("أول")).unwrap();
+        let switch = racks.prepare_locked_mode(Mode::Confirm).unwrap();
+        racks.put(2, content("في أثنائه")).unwrap();
+        assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Silent);
+        racks.commit_locked_mode(switch);
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(fake.asked(), [REASON_TURN_OFF], "turning on asked nothing");
+    }
+
+    /// A keys file that does not read: what was sealed says «جهاز آخر», and
+    /// the next lock makes keys of this Mac's own.
+    #[test]
+    fn a_keys_file_that_does_not_read_reads_as_elsewhere_and_a_new_lock_works() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        std::fs::write(dir.join("racks/locked/keys.json"), b"{not json").unwrap();
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(back.views(1)[0].seal_state, Some("otherDevice"));
+        back.put(1, content("جديد")).unwrap();
+        assert_eq!(back.views(1)[0].seal_state, Some("ok"));
+        assert_eq!(opened(&back, 1).as_deref(), Some("جديد"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

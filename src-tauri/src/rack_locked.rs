@@ -59,12 +59,20 @@ type DeviceFn = Box<dyn Fn() -> Result<DeviceId, Error> + Send + Sync>;
 /// The vault over an `Enclave`: this Mac's (`system`), or the fake.
 pub struct EnclaveVault<E: Enclave + Clone + 'static> {
     enclave: E,
-    /// Reads this Mac's id; asked once, the first time it is needed.
+    /// Reads this Mac's id. Kept once it reads; a failure is not kept, and
+    /// is never «another Mac» (review ٦).
     device: DeviceFn,
-    here: OnceLock<Result<DeviceId, Error>>,
+    here: Mutex<Option<DeviceId>>,
     available: OnceLock<bool>,
-    /// The engine over the keys in use, once there are keys.
+    /// Records read back at launch, until this Mac's id lets them become an
+    /// engine.
+    kept: Mutex<Option<Keyring>>,
+    /// The engine over the keys in use. Held only for a moment: never while
+    /// keys are made, so a lock's `end_session` is never kept waiting
+    /// (review ٢).
     engine: Mutex<Option<Arc<LockedRack<E>>>>,
+    /// New keys are made one pair at a time.
+    making: Mutex<()>,
     mode: Mutex<Mode>,
 }
 
@@ -80,32 +88,57 @@ impl<E: Enclave + Clone + 'static> EnclaveVault<E> {
         EnclaveVault {
             enclave,
             device: Box::new(device),
-            here: OnceLock::new(),
+            here: Mutex::new(None),
             available: OnceLock::new(),
+            kept: Mutex::new(None),
             engine: Mutex::new(None),
+            making: Mutex::new(()),
             mode: Mutex::new(Mode::Confirm),
         }
     }
 
     fn here(&self) -> Result<DeviceId, Error> {
-        self.here.get_or_init(|| (self.device)()).clone()
+        if let Some(here) = *lock(&self.here) {
+            return Ok(here);
+        }
+        let here = (self.device)()?;
+        *lock(&self.here) = Some(here);
+        Ok(here)
     }
 
-    fn engine(&self) -> Option<Arc<LockedRack<E>>> {
-        lock(&self.engine).clone()
+    /// The engine over the keys there are: `Ok(None)` when there are none,
+    /// an error when there are and this Mac's id does not read now.
+    fn engine(&self) -> Result<Option<Arc<LockedRack<E>>>, Error> {
+        if let Some(engine) = lock(&self.engine).clone() {
+            return Ok(Some(engine));
+        }
+        let Some(keys) = lock(&self.kept).clone() else {
+            return Ok(None);
+        };
+        let here = self.here()?;
+        let mut slot = lock(&self.engine);
+        // Another call may have built it, or made new keys, meanwhile.
+        if let Some(engine) = slot.clone() {
+            return Ok(Some(engine));
+        }
+        let engine = Arc::new(LockedRack::new(self.enclave.clone(), keys, here));
+        *slot = Some(Arc::clone(&engine));
+        lock(&self.kept).take();
+        Ok(Some(engine))
     }
 
     /// The engine, with keys that may be used here: the kept ones when they
-    /// pass the check, new ones when there are none or they do not.
+    /// pass the check, new ones when there are none or they do not — never
+    /// over an id that did not read.
     ///
-    /// New keys are made under the engine's lock, so two seals at once make
-    /// one pair. The engine they replace cannot reach the Secure Enclave
-    /// meanwhile: its records fail `verify` before any call.
+    /// One pair is made at a time (`making`), outside the engine's lock. The
+    /// engine they replace cannot reach the Secure Enclave meanwhile: its
+    /// records fail `verify` before any call.
     fn usable(&self) -> Result<Arc<LockedRack<E>>, Error> {
-        let mut slot = lock(&self.engine);
-        if let Some(engine) = slot.as_ref() {
+        let _one_pair = lock(&self.making);
+        if let Some(engine) = self.engine()? {
             match engine.check() {
-                Ok(()) => return Ok(Arc::clone(engine)),
+                Ok(()) => return Ok(engine),
                 Err(Error::Damaged | Error::OtherDevice) => {
                     eprintln!("raff: the locked racks' keys are not this Mac's; new ones are made");
                 }
@@ -116,7 +149,8 @@ impl<E: Enclave + Clone + 'static> EnclaveVault<E> {
             return Err(Error::Unavailable);
         }
         let engine = Arc::new(LockedRack::create(self.enclave.clone(), self.here()?)?);
-        *slot = Some(Arc::clone(&engine));
+        *lock(&self.engine) = Some(Arc::clone(&engine));
+        lock(&self.kept).take();
         Ok(engine)
     }
 }
@@ -127,20 +161,15 @@ impl<E: Enclave + Clone + 'static> Vault for EnclaveVault<E> {
     }
 
     fn keyring(&self) -> Option<Keyring> {
-        self.engine().map(|engine| engine.keys().clone())
+        lock(&self.engine)
+            .as_ref()
+            .map(|engine| engine.keys().clone())
+            .or_else(|| lock(&self.kept).clone())
     }
 
     fn install(&self, keys: Keyring) {
-        // Without this Mac's id the records cannot be used; every use then
-        // says why.
-        let here = match self.here() {
-            Ok(here) => here,
-            Err(err) => {
-                eprintln!("raff: this Mac's id did not read ({err}); the locked racks stay shut");
-                return;
-            }
-        };
-        *lock(&self.engine) = Some(Arc::new(LockedRack::new(self.enclave.clone(), keys, here)));
+        *lock(&self.engine) = None;
+        *lock(&self.kept) = Some(keys);
     }
 
     fn mode(&self) -> Mode {
@@ -157,7 +186,7 @@ impl<E: Enclave + Clone + 'static> Vault for EnclaveVault<E> {
     }
 
     fn check(&self, sealed: &Sealed) -> Result<(), Error> {
-        let Some(engine) = self.engine() else {
+        let Some(engine) = self.engine()? else {
             // No keys at all: whatever this is was sealed elsewhere.
             return Err(Error::OtherDevice);
         };
@@ -174,7 +203,7 @@ impl<E: Enclave + Clone + 'static> Vault for EnclaveVault<E> {
     }
 
     fn open(&self, sealed: &Sealed) -> Result<Secret, Error> {
-        let engine = self.engine().ok_or(Error::OtherDevice)?;
+        let engine = self.engine()?.ok_or(Error::OtherDevice)?;
         engine.open(sealed)
     }
 
@@ -183,7 +212,10 @@ impl<E: Enclave + Clone + 'static> Vault for EnclaveVault<E> {
     }
 
     fn end_session(&self) {
-        if let Some(engine) = self.engine() {
+        // The engine's lock alone, for a moment: never the one keys are made
+        // under.
+        let engine = lock(&self.engine).clone();
+        if let Some(engine) = engine {
             engine.end_session();
         }
     }
@@ -320,5 +352,88 @@ mod tests {
             [REASON_TURN_OFF],
             "a silent item opens unasked"
         );
+    }
+
+    /// Review ٦: one failed read of this Mac's id is not kept, and is never
+    /// «another Mac»: the kept keys are not replaced over it, and the next
+    /// use reads the id again.
+    #[test]
+    fn a_mac_id_that_does_not_read_once_is_not_another_mac() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let fake = FakeEnclave::new();
+        let first = vault(&fake);
+        let sealed = first.seal(b"RAFF-13B-ID").unwrap();
+        let keys = first.keyring().unwrap();
+        fake.forget_calls();
+        let here = fake.device_id();
+        let fails = Arc::new(AtomicBool::new(true));
+        let flaky = {
+            let fails = fails.clone();
+            move || {
+                if fails.swap(false, Ordering::SeqCst) {
+                    Err(Error::Bridge {
+                        code: 99,
+                        message: "IOKit".into(),
+                    })
+                } else {
+                    Ok(here)
+                }
+            }
+        };
+        let v = EnclaveVault::new(fake.clone(), flaky);
+        v.install(keys.clone());
+        assert!(matches!(v.check(&sealed), Err(Error::Bridge { .. })));
+        assert_eq!(v.check(&sealed), Ok(()), "read again, and it is this Mac");
+        assert_eq!(v.keyring(), Some(keys), "the kept keys stayed");
+        assert!(!fake.calls().contains(&"create_key"));
+        assert_eq!(v.open(&sealed).unwrap().as_bytes(), b"RAFF-13B-ID");
+    }
+
+    /// A failed id while sealing does not make new keys either.
+    #[test]
+    fn sealing_with_an_id_that_does_not_read_makes_no_new_keys() {
+        let fake = FakeEnclave::new();
+        let first = vault(&fake);
+        first.seal(b"x").unwrap();
+        let keys = first.keyring().unwrap();
+        fake.forget_calls();
+        let v = EnclaveVault::new(fake.clone(), || {
+            Err(Error::Bridge {
+                code: 99,
+                message: "IOKit".into(),
+            })
+        });
+        v.install(keys.clone());
+        assert!(matches!(v.seal(b"y"), Err(Error::Bridge { .. })));
+        assert_eq!(v.keyring(), Some(keys));
+        assert!(fake.calls().is_empty());
+    }
+
+    /// Review ٢: two first seals at once make one pair of keys, and a lock
+    /// while the keys are being made is not held up by it.
+    #[test]
+    fn first_seals_at_once_make_one_pair_and_a_lock_does_not_wait_for_them() {
+        let fake = FakeEnclave::new();
+        fake.sep_takes(std::time::Duration::from_millis(150));
+        let v = vault(&fake);
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let v = v.clone();
+                std::thread::spawn(move || v.seal(b"at once").unwrap())
+            })
+            .collect();
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let t = std::time::Instant::now();
+        v.end_session();
+        let _ = v.keyring();
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(100),
+            "the lock waited {:?} for the keys",
+            t.elapsed()
+        );
+        let sealed: Vec<Sealed> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let made = fake.calls().iter().filter(|c| **c == "create_key").count();
+        assert_eq!(made, 2, "one pair");
+        assert!(sealed.iter().all(|s| v.check(s).is_ok()));
     }
 }
