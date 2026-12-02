@@ -2519,12 +2519,16 @@ const TRANSFORM_GAP = 4;
 /** The transforms that would change this item: what the menu offers. A
  *  long text reaches the panel cut (`PREVIEW_MAX_CHARS`) while Rust turns all
  *  of it, so on a cut one every transform is offered — none is called
- *  unchanged on the strength of a part (review 2026-12-02). */
+ *  unchanged on the strength of a part (review 2026-12-02). A link is never
+ *  offered «بتصحيح التخطيط»: it is copied, not typed on the wrong layout, so
+ *  ⌃⏎ on a link nothing else changes stays ⏎ (Sultan, 2026-12-02). */
 function changingTransforms(id) {
   const item = visible.find((entry) => entry.id === id);
   if (!item || item.type === 'image') return [];
   const cut = [...item.text].length > PREVIEW_TEXT_LIMIT;
-  return TRANSFORMS.filter((t) => cut || transformChanges(t.id, item.text)).map((t) => t.id);
+  return TRANSFORMS.filter((t) => !(t.id === 'layout' && item.type === 'link'))
+    .filter((t) => cut || transformChanges(t.id, item.text))
+    .map((t) => t.id);
 }
 
 const transformEnabled = (index) => transformItems[index]?.getAttribute('aria-disabled') === 'false';
