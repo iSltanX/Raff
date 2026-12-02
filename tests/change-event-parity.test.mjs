@@ -207,6 +207,7 @@ test('the browser mock announces after exactly the commands Rust does', async ()
     get_image: { id: 'r3' },
     search_items: { query: 'رفّ' },
     put_on_rack: { n: 1, id: 'r1' },
+    paste_from_rack: { n: 1, plain: false },
   };
   const order = [...PAGE_COMMANDS].sort(
     (a, b) => (a === 'clear_history') - (b === 'clear_history')
@@ -221,6 +222,8 @@ test('the browser mock announces after exactly the commands Rust does', async ()
     if (command === 'reorder_pinned') {
       args = { ids: (await mockInvoke('get_state')).pinned.map((item) => item.id).reverse() };
     }
+    // A paste needs something on the rack, whatever ran before (clear_rack).
+    if (command === 'paste_from_rack') await mockInvoke('put_on_rack', { n: 1, id: 'r1' });
     events = 0;
     await mockInvoke(command, args);
     await flush();

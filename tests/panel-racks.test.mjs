@@ -167,19 +167,9 @@ test('panel: the racks sit above the footer, and take a row from history', async
     assert.equal(fake.invokeCount('paste_item'), 0);
   });
 
-  await t.test('before the engine is merged, a click says so and calls nothing', async () => {
-    const before = fake.invokeCount('paste_from_rack');
-    click(dom, chip(1));
-    await flush(6);
-    assert.match(toast(), /لم يُفعَّل بعد/u);
-    assert.equal(fake.invokeCount('paste_from_rack'), before);
-  });
-
   await t.test('a click on a chip pastes from it through the engine; ⌥ pastes plain', async () => {
-    // المرحلة ١١ تضيف `pasteFromRack` إلى store.js مع أمرها. هنا يُركَّب كما
-    // سيكون، فتُختبر اللوحة على عقده (ملاحظة phase12-engine-contract.md).
-    const { api } = await import('../src/js/store.js');
-    api.pasteFromRack = (n, plain = false) => win.__TAURI__.core.invoke('paste_from_rack', { n, plain });
+    // Through store.js's own `pasteFromRack` (المرحلة ١١، `5940967`), now that
+    // both phases are merged — no wrapper is put in by hand (ت١٣٠).
     fake.respond('paste_from_rack', () => true);
     click(dom, chip(2));
     await flush(6);

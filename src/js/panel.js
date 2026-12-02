@@ -1024,8 +1024,12 @@ function captureStatus() {
 /**
  * A hotkey saved before its kind was refused (ت٢٢) still opens رفّ — and so
  * takes that command from every app. The panel is what it opens, so the
- * panel says so, after anything about capture itself (ت٣١).
+ * panel says so, after anything about capture itself (ت٣١). ⌘Space and ⌘Tab
+ * (ت١١٧) are macOS's own — Spotlight and the app switcher — so the warning
+ * names macOS for them, not every app.
  */
+const SYSTEM_HOTKEYS = new Set(['super+space', 'super+tab']);
+
 function hotkeyStatus() {
   const accel = state.settings?.hotkey;
   const refusal = accel ? hotkeyRefusal(accel) : null;
@@ -1036,7 +1040,7 @@ function hotkeyStatus() {
     icon: KEYBOARD,
     text:
       refusal === 'shared'
-        ? `اختصار رفّ ${keys} يأخذ هذا الأمر من كل التطبيقات`
+        ? `اختصار رفّ ${keys} يأخذ هذا الأمر من ${SYSTEM_HOTKEYS.has(accel) ? 'macOS' : 'كل التطبيقات'}`
         : `اختصار رفّ ${keys} يأخذ حرفًا من كل كتابة`,
     action: { label: 'تغيير', run: () => api.openSettings() },
     blocking: false,
@@ -1236,12 +1240,11 @@ document.fonts?.ready?.then(() => fitLegend()).catch(() => {});
 // row selected, the folders turn teal and each shows the shortcut that puts
 // the row there (ت١١٢), and that shortcut, pressed in the panel, does.
 //
-// The engine is phase 11's. Until it registers the racks' shortcuts they
-// reach the panel's own keydown; once it does, Rust takes them first and
-// says so with `raff://rack-shortcut` while the panel is up (phase 11's
-// `hud.rs`: `{ kind: 'copy' | 'paste', n }`, and no key sent). The paste
-// itself goes through `api.pasteFromRack`, asked of phase 11 with its
-// command (side-session notes, phase12-engine-contract.md).
+// The engine is phase 11's. Rust registers the racks' shortcuts, takes them
+// first, and says so with `raff://rack-shortcut` while the panel is up
+// (`hud.rs`: `{ kind: 'copy' | 'paste', n }`, and no key sent); a shortcut
+// Rust did not register reaches the panel's own keydown. The paste itself
+// goes through `api.pasteFromRack` (`paste_from_rack` in rack_session.rs).
 
 /** More than this, and the folders show their numbers only. */
 const RACK_CHIPS_WITH_TEXT = 3;
@@ -1587,11 +1590,6 @@ function pasteFromRack(n, plain) {
   }
   if (state.axTrusted === false) {
     offerRackAccess();
-    return;
-  }
-  if (typeof api.pasteFromRack !== 'function') {
-    // Before phase 11 is merged there is no engine to paste with.
-    showToast('اللصق من الرفوف لم يُفعَّل بعد.', PIN_TOAST_MS, 'error');
     return;
   }
   pasting = true;
