@@ -201,9 +201,16 @@ function appendMarked(parent, text, ranges) {
   if (at < text.length) parent.append(document.createTextNode(text.slice(at)));
 }
 
+/** Marks stop where no eye reaches: a row is one line, so what lies past its
+ *  first few hundred characters is never seen, and a short phrase in a long
+ *  text would otherwise make thousands of elements on every keystroke. */
+const MARK_REACH = 400;
+const MARK_MOST = 24;
+
 /** A phrase match, if any, marked in `text` (the search's own fold). */
 function appendText(parent, text, phrase) {
-  appendMarked(parent, text, phrase ? highlightRanges(text, phrase) : []);
+  const ranges = phrase ? highlightRanges(text.slice(0, MARK_REACH), phrase).slice(0, MARK_MOST) : [];
+  appendMarked(parent, text, ranges);
 }
 
 /**
@@ -373,7 +380,7 @@ function buildContent(row, item, phrase) {
     // never its domain.
     title.dir = 'ltr';
     const shown = parts.host + parts.rest;
-    const ranges = phrase ? highlightRanges(shown, phrase) : [];
+    const ranges = phrase ? highlightRanges(shown.slice(0, MARK_REACH), phrase).slice(0, MARK_MOST) : [];
     const host = document.createElement('span');
     host.className = 'link-host';
     appendMarked(host, parts.host, sliceRanges(ranges, 0, parts.host.length));

@@ -98,8 +98,10 @@ mark {
   user-select: text;
 }
 
+/* --ink-2, not --ink-3: on the field's sunken wash --ink-3 reads at 4.35:1 in
+   Light, under AA (Sultan, decision 6 of phase 7). --ink-3 stays as it is. */
 .search-input::placeholder {
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .search-clear,
@@ -224,7 +226,9 @@ mark {
   color: var(--ink-disabled);
 }
 
-.capture-strip[data-tone='warning'] { background: var(--warning-soft); color: var(--warning-ink); }
+/* Paused: the strip keeps its neutral ground and ink, and only its sign is
+   amber — no amber ground (Sultan, decision 5 of phase 7). The sign reads at
+   5.2:1 in Light and 7.1:1 in Dark on that ground. */
 .capture-strip[data-tone='warning'] .capture-strip-icon { color: var(--warning); }
 .capture-strip[data-tone='danger'] { background: var(--danger-soft); color: var(--danger-ink); }
 .capture-strip[data-tone='danger'] .capture-strip-icon { color: var(--danger); }
@@ -603,8 +607,9 @@ mark {
   color: var(--danger);
 }
 
+/* The art keeps its neutral tile and only its sign is amber, as the paused
+   strip: no amber ground (Sultan, decision 5 of phase 7). */
 .state-view.is-unreadable .state-art {
-  background: var(--warning-soft);
   color: var(--warning);
 }
 
@@ -824,7 +829,8 @@ mark {
   align-items: center;
   gap: var(--space-4);
   flex: none;
-  font-size: var(--text-caption);
+  /* Arabic text is 12 at the least (report §6.3; Sultan, decision 4). */
+  font-size: var(--text-small);
   color: var(--ink-3);
 }
 
@@ -920,7 +926,7 @@ mark {
 }
 
 .card-foot .row-time {
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
 }
 
 .row.is-card .row-pin-flag {
@@ -1123,7 +1129,7 @@ html[data-preview='right'] .preview-pane {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   font-weight: 700;
   color: var(--ink-2);
 }

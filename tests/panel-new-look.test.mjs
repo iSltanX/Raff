@@ -116,3 +116,40 @@ test('the line’s quiet text takes --ink-2 on the hover tone, where --ink-3 fal
 test('a day panel’s name starts where the rows’ text does', () => {
   assert.match(rule('.day-head') ?? '', /padding:\s*var\(--space-12\) calc\(var\(--space-8\) \+ 1px\) var\(--space-4\);/u);
 });
+
+// Sultan's decisions 4–6 on phase 7 (2026-12-02, through the coordination
+// session: «نعم، اعتمدها»).
+const rgba = (value) => value.match(/rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/u).slice(1).map(Number);
+const composite = (base, overlay) => {
+  const [r, g, b, a] = rgba(overlay);
+  const under = [1, 3, 5].map((at) => parseInt(base.slice(at, at + 2), 16));
+  return `#${under.map((c, i) => Math.round(c * (1 - a) + [r, g, b][i] * a).toString(16).padStart(2, '0')).join('')}`;
+};
+const sunken = (scope) => composite(token(scope, '--bg-glass'), token(scope, '--bg-sunken'));
+
+test('decision 4: the panel’s smallest Arabic text is 12, the legend, a pinned name and a card’s time', () => {
+  for (const selector of ['.shortcut-hint', '.row-label', '.card-foot .row-time']) {
+    assert.match(rule(selector) ?? '', /font-size:\s*var\(--text-small\);/u, selector);
+  }
+  assert.match(tokens, /--text-small:\s*12px;/u);
+});
+
+test('decision 5: the paused strip stands on a neutral ground, its sign amber, never an amber ground', () => {
+  assert.doesNotMatch(panel, /--warning-soft/u, 'no amber ground anywhere in the panel');
+  assert.match(panel, /\.capture-strip\[data-tone='warning'\] \.capture-strip-icon\s*\{[^}]*color:\s*var\(--warning\);/u);
+  assert.doesNotMatch(panel, /\.capture-strip\[data-tone='warning'\]\s*\{[^}]*background:/u, 'it keeps the strip’s own neutral ground');
+  for (const scope of [LIGHT, DARK]) {
+    const ground = sunken(scope);
+    assert.ok(contrast(token(scope, '--ink'), ground) >= 4.5, `${scope} text on the strip`);
+    assert.ok(contrast(token(scope, '--warning'), ground) >= 3, `${scope} the amber sign on the strip`);
+  }
+});
+
+test('decision 6: the search placeholder is --ink-2, at AA on the field in both appearances', () => {
+  assert.match(rule('.search-input::placeholder') ?? '', /color:\s*var\(--ink-2\);/u);
+  for (const scope of [LIGHT, DARK]) {
+    const ratio = contrast(token(scope, '--ink-2'), sunken(scope));
+    assert.ok(ratio >= 4.5, `${scope}: ${ratio.toFixed(2)}:1`);
+  }
+  assert.equal(token(LIGHT, '--ink-3'), '#666f70', '--ink-3 itself is unchanged');
+});
