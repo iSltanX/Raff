@@ -36,6 +36,8 @@
     { "transform": "hindi-digits", "input": "الصفحة 12 من 30", "expected": "الصفحة ١٢ من ٣٠", "note": "في جملة" },
     { "transform": "hindi-digits", "input": "0551234567", "expected": "٠٥٥١٢٣٤٥٦٧", "note": "رقم هاتف" },
     { "transform": "hindi-digits", "input": "+966 50 123 4567", "expected": "+٩٦٦ ٥٠ ١٢٣ ٤٥٦٧", "note": "رقم دولي" },
+    { "transform": "hindi-digits", "input": "الخطوة 1️⃣ ثم 2️⃣", "expected": "الخطوة 1️⃣ ثم 2️⃣", "note": "رمز مفتاح مركّب يبقى كما هو (RA-019)" },
+    { "transform": "hindi-digits", "input": "1️⃣10 و3⃣ و5", "expected": "1️⃣١٠ و3⃣ و٥", "note": "رمز المفتاح وحده، وما بعده يتحوّل (RA-019)" },
     { "transform": "hindi-digits", "input": "3.5%", "expected": "٣٫٥٪", "note": "الفاصلة العشرية والنسبة" },
     { "transform": "hindi-digits", "input": "50% خصم", "expected": "٥٠٪ خصم", "note": "النسبة" },
     { "transform": "hindi-digits", "input": "1,000,000", "expected": "١٬٠٠٠٬٠٠٠", "note": "فاصل الآلاف" },

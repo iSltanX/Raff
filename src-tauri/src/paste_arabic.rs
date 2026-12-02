@@ -231,8 +231,15 @@ fn hindi_digits(text: &str) -> String {
 
 fn to_hindi(word: &[char], out: &mut String) {
     let digit = |k: usize| word.get(k).is_some_and(|c| c.is_ascii_digit());
+    // A keycap emoji (1️⃣) is a digit, then U+FE0F or U+20E3: it stays whole
+    // (RA-019).
+    let keycap = |k: usize| {
+        word.get(k + 1)
+            .is_some_and(|c| matches!(c, '\u{FE0F}' | '\u{20E3}'))
+    };
     for (k, &c) in word.iter().enumerate() {
         out.push(match c {
+            '0'..='9' if keycap(k) => c,
             '0'..='9' => char::from_u32(0x0660 + (c as u32 - '0' as u32)).unwrap_or(c),
             '.' if k > 0 && digit(k - 1) && digit(k + 1) && points_in_number(word, k) == 1 => {
                 '\u{066B}'
