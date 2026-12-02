@@ -119,6 +119,18 @@ impl Pause {
         *self != Pause::Off
     }
 
+    /// Whether this pause holds capture back now, read without advancing it:
+    /// a one-shot skip is for the next copy alone, and a timed pause that ran
+    /// out holds nothing. A copy to a rack is held back by the same rule
+    /// (ت١٠٧), and so is a read that answered late (`monitor`).
+    pub fn holds_capture(&self) -> bool {
+        match *self {
+            Pause::Off | Pause::SkipNext => false,
+            Pause::Until(None) => true,
+            Pause::Until(Some(until)) => !pause_left(until).is_zero(),
+        }
+    }
+
     /// What the interface may say about the pause: its kind and, for a timed
     /// one, the whole minutes left. A timed pause that has run out is off,
     /// even before the next copy or the expiry timer clears it.
@@ -547,6 +559,27 @@ mod tests {
         let mut elapsed = Pause::Until(Some(SystemTime::now() - Duration::from_secs(1)));
         assert!(!elapsed.consume(), "an elapsed pause stops skipping");
         assert!(!elapsed.is_active(), "and stops calling itself a pause");
+    }
+
+    /// RA-021: what holds capture back holds a copy to a rack back too
+    /// (ت١٠٧), and a late read: one rule for both, read without advancing
+    /// the pause. A one-shot skip is for the next copy alone.
+    #[test]
+    fn a_pause_holds_capture_back_until_it_ends() {
+        let ahead = SystemTime::now() + Duration::from_secs(600);
+        let past = SystemTime::now() - Duration::from_secs(1);
+        for (pause, holds) in [
+            (Pause::Off, false),
+            (Pause::SkipNext, false),
+            (Pause::Until(None), true),
+            (Pause::Until(Some(ahead)), true),
+            (Pause::Until(Some(past)), false),
+        ] {
+            assert_eq!(pause.holds_capture(), holds, "{pause:?}");
+        }
+        let skip = Pause::SkipNext;
+        let _ = skip.holds_capture();
+        assert_eq!(skip, Pause::SkipNext, "not spent by a look");
     }
 
     #[test]

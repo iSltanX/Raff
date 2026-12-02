@@ -520,11 +520,7 @@ fn poll_once(app: &AppHandle, watch: &mut Watch) {
 fn still_capturing(store: &Mutex<Store>, pause: &Mutex<Pause>) -> bool {
     let enabled = crate::lock_store(store).settings.capture_enabled;
     // A skip set meanwhile is for the copy after this one.
-    let paused = match *crate::lock_pause(pause) {
-        Pause::Off | Pause::SkipNext => false,
-        Pause::Until(None) => true,
-        Pause::Until(Some(until)) => !crate::pause_left(until).is_zero(),
-    };
+    let paused = crate::lock_pause(pause).holds_capture();
     enabled && !paused
 }
 

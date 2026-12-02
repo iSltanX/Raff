@@ -143,7 +143,12 @@ test('source: the chord\'s digits are Carbon\'s, registered from the main queue'
   assert.match(start, /dispatch_to_main/u, 'after the plugin\'s handler returns');
   // The guard is set before anything is shown, and no guard means no chord.
   const begin = chord.slice(chord.indexOf('fn begin_now('), chord.indexOf('fn on_layer_key('));
-  assert.ok(begin.indexOf('after(GUARD') < begin.indexOf('chord_prompt('), begin);
+  // RA-021: the guard is `GUARD` itself — an hour in its place, or none,
+  // fails here (`indexOf` gives -1 for a call that is gone).
+  const guard = begin.indexOf('if !after(GUARD, move || on_guard(gen))');
+  assert.ok(guard >= 0, 'the guard is set with GUARD');
+  assert.ok(guard < begin.indexOf('chord_prompt('), begin);
+  assert.match(chord, /pub const GUARD: Duration = Duration::from_millis\(1500\);/u);
   const hotkeys = production('hotkeys.rs');
   assert.match(hotkeys, /const NOT_HANDLED: i32 = -9874;/u, 'every other hot key passed on');
   assert.match(hotkeys, /signature != LAYER_SIGNATURE/u);

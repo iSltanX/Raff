@@ -1401,11 +1401,7 @@ impl Platform for SystemPlatform {
                 store.settings.skip_secrets,
             )
         };
-        let paused = match *crate::lock_pause(&state.pause) {
-            crate::Pause::Off | crate::Pause::SkipNext => false,
-            crate::Pause::Until(None) => true,
-            crate::Pause::Until(Some(until)) => !crate::pause_left(until).is_zero(),
-        };
+        let paused = crate::lock_pause(&state.pause).holds_capture();
         Rules {
             enabled: racks.enabled,
             count: racks.count,
