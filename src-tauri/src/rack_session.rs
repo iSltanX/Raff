@@ -928,8 +928,10 @@ impl<P: Platform> Engine<P> {
         let read = {
             let mut held = self.platform.gate().hold();
             self.drop_stale_inheritance(&mut turn, &board);
-            // Not even read when it will not be given back (review ٨).
-            if rules.restore {
+            // Not even read when it will not be given back (review ٨). A
+            // locked rack's copy is always taken back off the clipboard:
+            // left there, the capture loop would keep it as text (RA-001).
+            if rules.restore || locked {
                 turn.snapshot_or(|| pb::take(&board, &cfg.budget).map_err(Why::Snapshot))?;
             }
             let c0 = board.changeCount();
@@ -2992,6 +2994,36 @@ mod tests {
         // What a password manager marks is still not taken.
         r.e.platform.select("RAFF-MARKED", true);
         assert_eq!(r.e.copy(1, r.press()), Err(Why::Concealed));
+    }
+
+    /// RA-001: with «أعد حافظة النظام» off, what the app in front copied for
+    /// a locked rack is still taken back off the clipboard: left there, the
+    /// capture loop would write it into the history as text.
+    #[test]
+    fn a_copy_to_a_locked_rack_never_stays_on_the_clipboard_even_without_restore() {
+        const SECRET: &str = "RAFF-RA001-LOCKED-COPY-SENTINEL";
+        let fake = FakeEnclave::new();
+        let r = locked_rig(&fake, quick());
+        r.e.platform.rules(|rules| rules.restore = false);
+        r.user("RAFF-USER-RA001");
+        r.e.platform.select(SECRET, false);
+        assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied));
+        assert!(r.e.platform.racks.holds(1), "sealed on the rack");
+        assert!(r.rack_text(1).is_none());
+        assert_eq!(
+            r.clip().as_deref(),
+            Some("RAFF-USER-RA001"),
+            "the user's clipboard given back, the secret gone from it"
+        );
+        assert!(
+            r.poll_sees_own(),
+            "the capture loop sees our restore, reads nothing"
+        );
+        // A rack that is not locked still leaves the copy, as asked.
+        r.e.platform.racks.configure(&RackSettings::default());
+        r.e.platform.select("RAFF-RA001-PLAIN", false);
+        assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied));
+        assert_eq!(r.clip().as_deref(), Some("RAFF-RA001-PLAIN"));
     }
 
     #[test]
