@@ -560,9 +560,12 @@ impl RackStore {
                     continue;
                 };
                 let slot = &mut inner.slots[i];
+                // A locked rack takes only what is sealed (below): text the
+                // index still holds for it is dropped, and written no more
+                // (RA-014).
                 let room = match slot.kind {
-                    RackKind::Temporary => 0,
-                    RackKind::Normal | RackKind::Locked => 1,
+                    RackKind::Temporary | RackKind::Locked => 0,
+                    RackKind::Normal => 1,
                     RackKind::Queue => MAX_QUEUE,
                 };
                 if !slot.items.is_empty() {
@@ -2508,6 +2511,31 @@ mod tests {
         assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
         assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Confirm);
         assert_eq!(fake.asked(), [REASON_TURN_OFF], "turning on asked nothing");
+    }
+
+    /// RA-014: settings.json says «مقفل» while the index still holds rack 1
+    /// as text (a quit between the settings' save and `configure`'s write,
+    /// a held launch, a write that failed). The launch takes none of it, and
+    /// writes none of it back.
+    #[test]
+    fn plain_text_on_disk_never_enters_a_rack_set_to_locked() {
+        const PLAIN: &str = "RAFF-RA014-PLAIN-SENTINEL";
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let plain = RackStore::open(&dir, &RackSettings::default());
+        plain.put(1, content(PLAIN)).unwrap();
+        drop(plain);
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert!(!back.holds(1), "a locked rack holds nothing unsealed");
+        assert!(back.views(1)[0].item.is_none());
+        assert!(
+            nothing_on_disk_reads(&dir, PLAIN),
+            "the launch wrote the text again"
+        );
+        // «من مقفل إلى غيره يُفرَّغ» (ت١٣٩(٢)): nothing old comes back.
+        back.configure(&RackSettings::default());
+        assert_eq!(back.get(1).map(|c| c.text.clone()), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A keys file that does not read: what was sealed says «جهاز آخر», and
