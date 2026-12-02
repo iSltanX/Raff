@@ -712,6 +712,15 @@ impl<P: Platform> Engine<P> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
+        self.session_ended();
+    }
+
+    /// The screen locked, the Mac is going to sleep, another user switched in
+    /// or the user is logging out: a locked paste or a restored password
+    /// waiting on the clipboard for its minute goes now — sleep does not
+    /// count towards that minute (RA-015). Only if nothing was written since,
+    /// as at its time.
+    pub fn session_ended(&self) {
         let pending = std::mem::take(&mut *lock(&self.wipes));
         for count in pending {
             self.clear_if(count);
@@ -1558,6 +1567,21 @@ pub fn paste_from_switcher(n: u8, plain: bool, front: FrontApp) {
         });
     if spawned.is_err() {
         eprintln!("raff: no thread for the switcher's paste; nothing was done");
+    }
+}
+
+/// The session's end (`rack_wipe::on_lock`): what waits to be wiped off the
+/// clipboard goes now, on a thread of its own — the gate may be held by an
+/// operation, and the lock's notice comes on the main thread.
+pub fn session_ended() {
+    let Some(engine) = ENGINE.get().cloned() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("rack-session-ended".into())
+        .spawn(move || objc2::rc::autoreleasepool(|_| engine.session_ended()));
+    if spawned.is_err() {
+        eprintln!("raff: no thread to wipe the clipboard at the lock; left to its time");
     }
 }
 
@@ -2921,6 +2945,28 @@ mod tests {
         r.user("RAFF-USER-AFTER");
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(r.clip().as_deref(), Some("RAFF-USER-AFTER"));
+    }
+
+    /// RA-015: a screen lock, sleep or a switch of user ends the session at
+    /// once — and a locked paste left on the clipboard with it, not a minute
+    /// later (sleep does not count towards that minute). A copy of the
+    /// user's since is theirs, and stays.
+    #[test]
+    fn the_session_ending_wipes_a_locked_paste_left_on_the_clipboard_now() {
+        let fake = FakeEnclave::new();
+        let mut cfg = quick();
+        cfg.wipe_after = Duration::from_secs(30);
+        let r = locked_rig(&fake, cfg);
+        r.put(1, LOCKED_SECRET);
+        r.e.platform.rules(|rules| rules.restore = false);
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert_eq!(r.clip().as_deref(), Some(LOCKED_SECRET));
+        r.e.session_ended();
+        assert_eq!(r.clip(), None, "wiped at the lock");
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        r.user("RAFF-USER-RA015");
+        r.e.session_ended();
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-RA015"));
     }
 
     #[test]

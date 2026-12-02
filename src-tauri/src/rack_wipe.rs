@@ -17,10 +17,12 @@ use crate::locked_rack::LockEvent;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// The locked racks first, so a dialog up closes before anything else; then
-/// the temporary racks, and the windows told if any held something.
+/// what waits to be wiped off the clipboard (RA-015); then the temporary
+/// racks, and the windows told if any held something.
 fn on_lock(app: &AppHandle, event: LockEvent) {
     let state = app.state::<crate::AppState>();
     state.racks.end_locked_session();
+    crate::rack_session::session_ended();
     if state.racks.wipe_temporary() {
         let _ = app.emit("raff://changed", ());
     }
@@ -55,6 +57,7 @@ mod tests {
         let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
         assert!(production.contains("watch_system_lock("));
         assert!(production.contains("end_locked_session()"));
+        assert!(production.contains("rack_session::session_ended()"), "RA-015");
         assert!(production.contains("wipe_temporary()"));
         assert!(production.contains("raff://changed"));
         assert!(
