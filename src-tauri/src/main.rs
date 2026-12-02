@@ -12,6 +12,7 @@ mod commands;
 mod diagnostics;
 mod hotkeys;
 mod hud;
+mod locked_rack;
 mod login_item;
 mod macos;
 mod monitor;
