@@ -543,6 +543,23 @@
                   <span class="label-title" id="racks-count-label" dir="auto">عدد الرفوف</span>
                 </div>
               </div>
+              <!-- المرحلة ١٣: ⌃⌥C أو ⌃⌥V ثم رقم الرفّ، وإمساك ⌃⌥V يفتح المبدّل. -->
+              <div class="row">
+                <button
+                  type="button"
+                  class="switch"
+                  id="chord-toggle"
+                  role="switch"
+                  aria-checked="true"
+                  aria-labelledby="chord-label"
+                  aria-describedby="chord-sub chord-off"
+                ><span class="switch-knob"></span></button>
+                <div class="row-label">
+                  <span class="label-title" id="chord-label" dir="auto">الوتر والمبدّل</span>
+                  <span class="label-sub" id="chord-sub" dir="auto">اضغط <bdi>⌃⌥C</bdi> أو <bdi>⌃⌥V</bdi> ثم رقم الرفّ. وأمسك <bdi>⌃⌥V</bdi> لترى الرفوف وتختار منها.</span>
+                  <span class="label-sub is-status chord-off" id="chord-off" role="status" aria-live="polite" aria-atomic="true" dir="auto" hidden></span>
+                </div>
+              </div>
               <!-- Optional for pasting from the panel («الخصوصية»), needed
                    here: a rack copies and pastes by pressing ⌘C and ⌘V for
                    you (REPORT-2 §٤، ت-٠). -->
@@ -617,6 +634,31 @@
                   <span class="label-sub" id="announce-sub" dir="auto">بعد كل نسخ أو لصق يسمع «على الرفّ ٢» دون ما نُسخ. وبدونه يسمع مطلع المحتوى أيضًا.</span>
                 </div>
               </div>
+              <!-- المرحلة ١٣: ما على الرفوف لا يبقى على القرص إن شاء. -->
+              <div class="row">
+                <button
+                  type="button"
+                  class="checkbox"
+                  id="clear-on-restart-toggle"
+                  role="checkbox"
+                  aria-checked="false"
+                  aria-labelledby="clear-on-restart-label"
+                  aria-describedby="clear-on-restart-sub"
+                ></button>
+                <div class="row-label">
+                  <span class="label-title" id="clear-on-restart-label" dir="auto">أفرغ الرفوف عند إعادة التشغيل</span>
+                  <span class="label-sub" id="clear-on-restart-sub" dir="auto">لا يُحفظ ما عليها على القرص، وتبدأ فارغة كل مرة.</span>
+                </div>
+              </div>
+              <!-- Only while a rack is temporary. -->
+              <div class="row" id="racks-temp-row" hidden>
+                <div class="select-wrap">
+                  <select class="select" id="racks-temp-minutes" aria-labelledby="racks-temp-label"></select>
+                </div>
+                <div class="row-label">
+                  <span class="label-title" id="racks-temp-label" dir="auto">مدة الرفّ المؤقت</span>
+                </div>
+              </div>
               <!-- «بلا استعادة» (ت١١٠): empty until real apps are measured
                    (المرحلة ١٤); built as «التطبيقات المستبعَدة» is. -->
               <div class="row">
@@ -680,7 +722,7 @@
               </div>
             </div>
           </div>
-          <p class="page-note" id="racks-note" dir="auto">ما على الرفوف لا يُحفظ على القرص، وتفرغ حين تُنهي رفّ.</p>
+          <p class="page-note" id="racks-note" dir="auto">تُحفظ الرفوف على جهازك في مجلد لها وحدها، ولا تدخل النسخة الاحتياطية. والرفّ المؤقت لا يُكتب على القرص أبدًا.</p>
         </div>
       </section>
       <section

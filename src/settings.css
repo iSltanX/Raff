@@ -857,3 +857,19 @@ body {
   line-height: var(--line-tight);
   color: var(--ink-3);
 }
+
+/* المرحلة ١٣: a rack's kind, and the line about what it does. */
+.rack-kind-field .select {
+  min-width: 96px;
+}
+
+.rack-kind-note {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--line-tight);
+  color: var(--ink-3);
+}
+
+.chord-off {
+  color: var(--danger-ink);
+}
