@@ -217,6 +217,10 @@ test('a warning callout is flat: an amber edge and words, never an amber ground'
   assert.match(warning, /border:\s*1px solid var\(--warning\);/u);
   assert.doesNotMatch(controls, /--warning-soft/u);
   assert.match(block(controls, ".callout[data-tone='warning'] .callout-title"), /color:\s*var\(--warning-ink\);/u);
+  // And nowhere else in the windows: the report's test badge too.
+  for (const file of CSS) {
+    assert.doesNotMatch(read(`src/${file}`), /background:\s*var\(--warning-soft\)/u, file);
+  }
 });
 
 // ت١٤٣(٧): `learning.svg` and eight others outlived their last use. An icon

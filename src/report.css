@@ -281,9 +281,10 @@ body {
 .test-badge {
   align-self: flex-start;
   margin: 0;
-  padding: var(--space-2) var(--space-12);
+  /* Flat (ت١٤٣(٣)): an amber edge and amber words, never an amber ground. */
+  padding: calc(var(--space-2) - 1px) calc(var(--space-12) - 1px);
+  border: 1px solid var(--warning);
   border-radius: var(--radius-full);
-  background: var(--warning-soft);
   font-size: var(--text-caption);
   font-weight: 700;
   color: var(--warning-ink);
