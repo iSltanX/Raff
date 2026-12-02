@@ -65,6 +65,8 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("paste_from_rack", &["panel"]),
     ("clear_rack", &["panel", "settings"]),
     ("check_hotkey", &["settings"]),
+    // The racks' switcher (المرحلة ١٣): its keys, from its own page alone.
+    ("switcher_key", &["switcher"]),
 ];
 
 /// Commands any window may call: they open a window, open one fixed page in
@@ -213,7 +215,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 7] = [
+        const SOURCES: [&str; 8] = [
             include_str!("commands.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
@@ -221,6 +223,7 @@ mod tests {
             include_str!("racks.rs"),
             include_str!("hotkeys.rs"),
             include_str!("rack_session.rs"),
+            include_str!("switcher.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

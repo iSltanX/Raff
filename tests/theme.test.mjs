@@ -69,7 +69,7 @@ test('a change missed while hidden is caught up on focus', () => {
 
 test('every window loads theme.js before its stylesheets', () => {
   const pages = readdirSync(src).filter((f) => f.endsWith('.html'));
-  assert.equal(pages.length, 7, "the six windows and the racks' HUD");
+  assert.equal(pages.length, 8, "the six windows, the racks' HUD and their switcher");
   for (const page of pages) {
     const html = readFileSync(path.join(src, page), 'utf8');
     const script = html.indexOf('<script src="theme.js"></script>');

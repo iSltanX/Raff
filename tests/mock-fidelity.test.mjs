@@ -57,7 +57,11 @@ test('the racks answer as Rust does: previews in memory, refusals by code', asyn
   const racks = () => mockInvoke('get_racks');
   const first = await racks();
   assert.equal(first.enabled, true);
-  assert.deepEqual(first.racks, [1, 2, 3].map((n) => ({ n, item: null })), 'three, empty');
+  assert.deepEqual(
+    first.racks,
+    [1, 2, 3].map((n) => ({ n, kind: 'normal', queued: 0, expiresAt: null, item: null })),
+    'three, empty',
+  );
   await mockInvoke('put_on_rack', { n: 2, id: 'r2' });
   const { item } = (await racks()).racks[1];
   assert.deepEqual(Object.keys(item).sort(), ['hasImage', 'placedAt', 'sourceApp', 'text', 'type']);
@@ -95,6 +99,45 @@ test('the racks’ engine is played as agreed: a rack pastes, an empty one refus
   await assert.rejects(mockInvoke('paste_from_rack', { n: 1, plain: false }), /raff\/racks-off/u);
   await mockInvoke('update_settings', { settings: { racks: { enabled: true } } });
   assert.equal((await mockInvoke('get_racks')).racks[0].item, null);
+});
+
+// المرحلة ١٣: `RackView` and `RackStore` — a queue appends and refuses when
+// full, pastes its first and lets it go; a temporary rack carries its time;
+// a change of kind moves what is on the rack as `configure` does.
+test('the racks’ kinds are played as Rust plays them', async () => {
+  const racks = async () => (await mockInvoke('get_racks')).racks;
+  const kinds = (list) => mockInvoke('update_settings', { settings: { racks: { kinds: list } } });
+  const settings = (await mockInvoke('get_settings')).settings.racks;
+  assert.deepEqual(settings.kinds, Array(9).fill('normal'));
+  assert.equal(settings.temporaryMinutes, 10);
+  assert.equal(settings.clearOnRestart, false);
+  assert.equal(settings.chord, true);
+  await kinds(['queue', 'temporary']);
+  await mockInvoke('put_on_rack', { n: 1, id: 'r1' });
+  await mockInvoke('put_on_rack', { n: 1, id: 'r2' });
+  let [queue, temporary] = await racks();
+  assert.equal(queue.kind, 'queue');
+  assert.equal(queue.queued, 2);
+  assert.equal(queue.item.type, 'text', 'the first is the head');
+  assert.equal(temporary.expiresAt, null, 'empty: no time');
+  await mockInvoke('put_on_rack', { n: 2, id: 'r2' });
+  temporary = (await racks())[1];
+  assert.equal(temporary.kind, 'temporary');
+  assert.ok(temporary.expiresAt > Date.now() + 9 * 60_000);
+  // A paste from the queue lets go of its first.
+  assert.equal(await mockInvoke('paste_from_rack', { n: 1, plain: false }), true);
+  assert.equal((await racks())[0].queued, 1);
+  // Full: refused by code, nothing dropped.
+  for (let i = 0; i < 25; i += 1) await mockInvoke('put_on_rack', { n: 1, id: 'r1' }).catch(() => {});
+  assert.equal((await racks())[0].queued, 20);
+  await assert.rejects(mockInvoke('put_on_rack', { n: 1, id: 'r1' }), /raff\/queue-full/u);
+  // Queue to normal keeps the first; temporary to anything empties.
+  await kinds(['normal', 'normal']);
+  const after = await racks();
+  assert.equal(after[0].queued, 1);
+  assert.equal(after[1].item, null);
+  await mockInvoke('clear_rack', { n: 1 });
+  await kinds(Array(9).fill('normal'));
 });
 
 test('clear_history empties history and keeps the shelf', async () => {

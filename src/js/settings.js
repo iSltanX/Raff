@@ -38,6 +38,10 @@ function racksOf(from) {
     restoreClipboard: racks.restoreClipboard ?? true,
     noRestoreApps: racks.noRestoreApps ?? [],
     announceNameOnly: racks.announceNameOnly ?? false,
+    chord: racks.chord ?? true,
+    clearOnRestart: racks.clearOnRestart ?? false,
+    kinds: Array.isArray(racks.kinds) ? racks.kinds : [],
+    temporaryMinutes: racks.temporaryMinutes ?? 10,
   };
 }
 
@@ -942,6 +946,22 @@ for (let n = 1; n <= MAX_RACKS; n += 1) {
 }
 
 const rackName = (n) => `الرفّ ${arabicDigits(n)}`;
+/** Rack `n`'s kind as saved: normal where none is. */
+const rackKindOf = (n) => {
+  const kind = racksOf(settings).kinds[n - 1];
+  return kind === 'queue' || kind === 'temporary' ? kind : 'normal';
+};
+const RACK_KIND_LABELS = { normal: 'عادي', queue: 'طابور', temporary: 'مؤقت' };
+const RACK_KIND_NOTES = {
+  queue: 'يُضاف إليه كل ما تنسخه إليه، ويُلصق أوله ثم يُزال.',
+  temporary: 'يفرغ عند قفل الشاشة، وبعد المدة المختارة. ولا يُحفظ على القرص.',
+};
+const TEMPORARY_CHOICES = [
+  [2, 'دقيقتان'],
+  [10, '١٠ دقائق'],
+  [30, '٣٠ دقيقة'],
+  [60, 'ساعة'],
+];
 const KIND_WORDS = {
   paste: { label: 'الصق', action: (n) => `الصق من ${rackName(n)}` },
   copy: { label: 'انسخ', action: (n) => `انسخ إلى ${rackName(n)}` },
@@ -1006,6 +1026,44 @@ function rackCard(n) {
     keys.append(group);
     badges[kind] = badge;
   }
+  // The rack's kind, and a line about what it does (المرحلة ١٣).
+  const kindGroup = document.createElement('div');
+  kindGroup.className = 'rack-key rack-kind-field';
+  const kindName = document.createElement('span');
+  kindName.className = 'rack-key-label';
+  kindName.textContent = 'نوعه';
+  kindName.setAttribute('aria-hidden', 'true'); // the list's own name says it
+  const kindWrap = document.createElement('div');
+  kindWrap.className = 'select-wrap';
+  const kindSelect = document.createElement('select');
+  kindSelect.className = 'select';
+  kindSelect.id = id('kind');
+  kindSelect.setAttribute('aria-label', `نوع ${rackName(n)}`);
+  kindSelect.setAttribute('aria-describedby', id('kind-note'));
+  for (const [value, text] of Object.entries(RACK_KIND_LABELS)) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    kindSelect.append(option);
+  }
+  kindSelect.addEventListener('change', () => {
+    const chosen = kindSelect.value;
+    void save((current) => ({
+      racks: {
+        kinds: Array.from({ length: MAX_RACKS }, (_, i) =>
+          i === n - 1 ? chosen : (racksOf(current).kinds[i] ?? 'normal')
+        ),
+      },
+    }));
+  });
+  kindWrap.append(kindSelect);
+  kindGroup.append(kindName, kindWrap);
+  keys.append(kindGroup);
+  const kindNote = document.createElement('p');
+  kindNote.className = 'rack-kind-note';
+  kindNote.id = id('kind-note');
+  kindNote.dir = 'auto';
+  kindNote.hidden = true;
   // Saved, and not taken at launch: why, in general, and the step.
   const note = document.createElement('p');
   note.className = 'rack-note';
@@ -1021,10 +1079,10 @@ function rackCard(n) {
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   status.setAttribute('aria-atomic', 'true');
-  body.append(keys, note, status);
+  body.append(keys, kindNote, note, status);
 
   card.append(head, body);
-  const parts = { card, clear, preview, note, status, badges };
+  const parts = { card, clear, preview, note, status, badges, kind: kindSelect, kindNote };
   rackCards.set(n, parts);
   return parts;
 }
@@ -1055,7 +1113,9 @@ function drawRackCard(n) {
   showRackKeys(n, 'paste');
   showRackKeys(n, 'copy');
 
-  const item = rackItems?.get(n) ?? null;
+  const rack = rackItems?.get(n) ?? null;
+  const item = rack?.item ?? null;
+  const kind = rackKindOf(n);
   if (!rackItems) {
     parts.preview.replaceChildren('تعذّر عرض ما عليه.');
   } else if (!item) {
@@ -1069,7 +1129,18 @@ function drawRackCard(n) {
     meta.className = 'rack-meta';
     meta.textContent = metaLine({ createdAt: item.placedAt, sourceApp: item.sourceApp ?? '' });
     parts.preview.replaceChildren(text, ' ', meta);
+    // A queue's first, and how many follow it (المرحلة ١٣).
+    if (kind === 'queue' && rack.queued > 1) {
+      const more = document.createElement('span');
+      more.className = 'rack-meta';
+      more.textContent = `وفيه ${arabicDigits(rack.queued)}`;
+      parts.preview.append(' ', more);
+    }
   }
+  if (parts.kind.value !== kind) parts.kind.value = kind;
+  const kindNote = RACK_KIND_NOTES[kind] ?? '';
+  parts.kindNote.hidden = !kindNote;
+  if (parts.kindNote.textContent !== kindNote) parts.kindNote.textContent = kindNote;
   parts.clear.disabled = !item;
 
   const off = ['paste', 'copy'].filter((kind) => rackShortcutsOff.has(`${kind}:${n}`));
@@ -1112,7 +1183,7 @@ async function refreshRackItems(racks) {
   if (!racks.enabled || el('settings-panel-racks').hidden) return;
   try {
     const answer = await api.getRacks();
-    rackItems = new Map((answer?.racks ?? []).map((rack) => [rack.n, rack.item ?? null]));
+    rackItems = new Map((answer?.racks ?? []).map((rack) => [rack.n, rack]));
   } catch (err) {
     console.error('raff: reading the racks failed', err);
     rackItems = null;
@@ -1131,13 +1202,55 @@ async function renderRacks(state) {
   renderRacksPermission(state.axTrusted === true);
   setChecked('restore-toggle', racks.restoreClipboard);
   setChecked('announce-toggle', racks.announceNameOnly);
+  setChecked('chord-toggle', racks.chord);
+  setChecked('clear-on-restart-toggle', racks.clearOnRestart);
+  renderTemporaryMinutes(racks);
   noRestoreApps.render();
 
-  rackShortcutsOff = new Set(
-    (Array.isArray(state.rackShortcutsOff) ? state.rackShortcutsOff : []).map(({ kind, n }) => `${kind}:${n}`)
-  );
+  const off = Array.isArray(state.rackShortcutsOff) ? state.rackShortcutsOff : [];
+  rackShortcutsOff = new Set(off.map(({ kind, n }) => `${kind}:${n}`));
+  renderChordOff(off);
   await refreshRackItems(racks);
   drawRackCards(racks);
+}
+
+/** ⌃⌥V or ⌃⌥C taken by a rack's own shortcut: the chord for that cannot work. */
+function renderChordOff(off) {
+  const lines = [];
+  if (off.some((entry) => entry?.kind === 'chordPaste')) lines.push(['⌃⌥V', ' مأخوذ لاختصار رفّ، فلا يعمل الوتر للّصق.']);
+  if (off.some((entry) => entry?.kind === 'chordCopy')) lines.push(['⌃⌥C', ' مأخوذ لاختصار رفّ، فلا يعمل الوتر للنسخ.']);
+  const note = el('chord-off');
+  note.hidden = lines.length === 0;
+  note.replaceChildren(
+    ...lines.flatMap(([keys, rest], index) => {
+      const bdi = document.createElement('bdi');
+      bdi.textContent = keys;
+      return [...(index ? [' '] : []), bdi, rest];
+    })
+  );
+}
+
+/** The temporary racks' time: its row shows while a rack in use is one. */
+function renderTemporaryMinutes(racks) {
+  const row = el('racks-temp-row');
+  row.hidden = !Array.from({ length: racks.count }, (_, i) => racks.kinds[i]).includes('temporary');
+  const select = el('racks-temp-minutes');
+  const choices = TEMPORARY_CHOICES.some(([minutes]) => minutes === racks.temporaryMinutes)
+    ? TEMPORARY_CHOICES
+    : [...TEMPORARY_CHOICES, [racks.temporaryMinutes, `${arabicDigits(racks.temporaryMinutes)} دقيقة`]];
+  const wanted = choices.map(([minutes, label]) => `${minutes}|${label}`).join(',');
+  if (select.dataset.choices !== wanted) {
+    select.dataset.choices = wanted;
+    select.replaceChildren(
+      ...choices.map(([minutes, label]) => {
+        const option = document.createElement('option');
+        option.value = String(minutes);
+        option.textContent = label;
+        return option;
+      })
+    );
+  }
+  select.value = String(racks.temporaryMinutes);
 }
 
 /** «الرفوف» opened: what is on them now. */
@@ -1173,6 +1286,15 @@ el('restore-toggle').addEventListener('click', () =>
 el('announce-toggle').addEventListener('click', () =>
   save((current) => ({ racks: { announceNameOnly: !racksOf(current).announceNameOnly } }))
 );
+el('chord-toggle').addEventListener('click', () =>
+  save((current) => ({ racks: { chord: !racksOf(current).chord } }))
+);
+el('clear-on-restart-toggle').addEventListener('click', () =>
+  save((current) => ({ racks: { clearOnRestart: !racksOf(current).clearOnRestart } }))
+);
+el('racks-temp-minutes').addEventListener('change', (e) =>
+  save({ racks: { temporaryMinutes: Number(e.target.value) } })
+);
 el('racks-permission-action').addEventListener('click', askForAccessibility);
 el('voiceover-warning-icon').replaceChildren(createIcon(ACCESSIBILITY));
 
@@ -1190,6 +1312,8 @@ function startRackRecording(n, kind) {
 /** Where a duplicate's other half lives, as the refusal names it. */
 function takenBy(target) {
   if (target?.kind === 'panel') return 'لفتح رفّ';
+  if (target?.kind === 'chordPaste') return 'للوتر والمبدّل (⌃⌥V)';
+  if (target?.kind === 'chordCopy') return 'للوتر (⌃⌥C)';
   if (target?.kind === 'copy' || target?.kind === 'paste') return `لـ«${KIND_WORDS[target.kind].action(target.n)}»`;
   return 'لاختصار آخر في رفّ';
 }

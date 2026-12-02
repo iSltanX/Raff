@@ -85,6 +85,21 @@ pub enum Appearance {
 /// The most racks there can be: one per digit (§٧.٣).
 pub const MAX_RACKS: u8 = 9;
 
+/// The most items a queue rack holds (المرحلة ١٣).
+pub const MAX_QUEUE: usize = 20;
+
+/// What a rack is (المرحلة ١٣): a normal one holds one thing; a queue holds up
+/// to `MAX_QUEUE` and pastes them first to last; a temporary one is never
+/// written to disk and empties by itself.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RackKind {
+    #[default]
+    Normal,
+    Queue,
+    Temporary,
+}
+
 /// One rack's two shortcuts, as accelerators (`ctrl+alt+1`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -103,10 +118,9 @@ impl RackShortcuts {
     }
 }
 
-/// «الرفوف» as Settings holds them (م-ر١). What is on them is not here, nor
-/// anywhere on disk: the racks live in memory only (ت١٠٦، `racks.rs`), so
-/// there is no «احفظ الرفوف» either until the disk becomes an option
-/// (المرحلة ١٣).
+/// «الرفوف» as Settings holds them (م-ر١). What is on them is not here: it is
+/// kept apart in `racks/` (المرحلة ١٣، `rack_disk.rs`) unless «أفرغ الرفوف عند
+/// إعادة التشغيل» is on.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RackSettings {
@@ -125,6 +139,16 @@ pub struct RackSettings {
     /// VoiceOver hears the rack's name and not what is on it (§٧.٢،
     /// المرحلة ١١): off, so it hears both, as the HUD shows them.
     pub announce_name_only: bool,
+    /// Rack N's kind at N − 1, up to `MAX_RACKS`; an absent one is normal.
+    pub kinds: Vec<RackKind>,
+    /// Minutes a temporary rack keeps what is put on it: 1…1440, 10.
+    pub temporary_minutes: u16,
+    /// «أفرغ الرفوف عند إعادة التشغيل»: off. On, nothing of the racks is
+    /// written to disk, and the folder is emptied.
+    pub clear_on_restart: bool,
+    /// «الوتر والمبدّل»: ⌃⌥C and ⌃⌥V, then the rack's number; holding ⌃⌥V
+    /// opens the switcher. On.
+    pub chord: bool,
 }
 
 impl Default for RackSettings {
@@ -136,11 +160,24 @@ impl Default for RackSettings {
             restore_clipboard: true,
             no_restore_apps: Vec::new(),
             announce_name_only: false,
+            kinds: vec![RackKind::Normal; usize::from(MAX_RACKS)],
+            temporary_minutes: 10,
+            clear_on_restart: false,
+            chord: true,
         }
     }
 }
 
 impl RackSettings {
+    /// Rack `n`'s kind (from 1); normal where none is stored.
+    pub fn kind_for(&self, n: u8) -> RackKind {
+        usize::from(n)
+            .checked_sub(1)
+            .and_then(|i| self.kinds.get(i))
+            .copied()
+            .unwrap_or_default()
+    }
+
     /// Rack `n`'s shortcuts (from 1), or the defaults where none are stored.
     pub fn shortcuts_for(&self, n: u8) -> RackShortcuts {
         usize::from(n)
@@ -172,6 +209,8 @@ impl RackSettings {
                 .shortcuts
                 .iter()
                 .all(|keys| reads(&keys.copy) && reads(&keys.paste))
+            && self.kinds.len() <= usize::from(MAX_RACKS)
+            && (1..=1440).contains(&self.temporary_minutes)
             && bundle_ids_sound(&self.no_restore_apps);
         if sound {
             Ok(())
@@ -219,6 +258,10 @@ pub struct RackPatch {
     pub restore_clipboard: Option<bool>,
     pub no_restore_apps: Option<Vec<String>>,
     pub announce_name_only: Option<bool>,
+    pub kinds: Option<Vec<RackKind>>,
+    pub temporary_minutes: Option<u16>,
+    pub clear_on_restart: Option<bool>,
+    pub chord: Option<bool>,
 }
 
 impl RackPatch {
@@ -241,6 +284,18 @@ impl RackPatch {
         }
         if let Some(value) = self.announce_name_only {
             next.announce_name_only = value;
+        }
+        if let Some(value) = self.kinds {
+            next.kinds = value;
+        }
+        if let Some(value) = self.temporary_minutes {
+            next.temporary_minutes = value;
+        }
+        if let Some(value) = self.clear_on_restart {
+            next.clear_on_restart = value;
+        }
+        if let Some(value) = self.chord {
+            next.chord = value;
         }
         next
     }
@@ -5173,6 +5228,10 @@ mod tests {
                 restore_clipboard: false,
                 no_restore_apps: vec!["com.microsoft.Excel".into()],
                 announce_name_only: true,
+                kinds: vec![RackKind::Queue, RackKind::Temporary],
+                temporary_minutes: 30,
+                clear_on_restart: true,
+                chord: false,
             },
             settings_recovered: false,
         };
@@ -5267,13 +5326,17 @@ mod tests {
             keys,
             [
                 "announceNameOnly",
+                "chord",
+                "clearOnRestart",
                 "count",
                 "enabled",
+                "kinds",
                 "noRestoreApps",
                 "restoreClipboard",
-                "shortcuts"
+                "shortcuts",
+                "temporaryMinutes"
             ],
-            "nothing that is on a rack, and no «احفظ» before المرحلة ١٣"
+            "nothing that is on a rack"
         );
     }
 
@@ -5342,6 +5405,119 @@ mod tests {
             assert_eq!(s.settings.history_limit, 1000, "{racks}");
             assert!(s.settings.capture_enabled, "{racks}: capture stays on");
             assert!(!s.unreadable_settings, "{racks}");
+        }
+    }
+
+    /// المرحلة ١٣: the racks' kinds, the temporary rack's minutes and
+    /// «أفرغ الرفوف عند إعادة التشغيل».
+    #[test]
+    fn the_racks_kinds_default_to_normal_and_the_new_fields_are_bounded() {
+        let racks = RackSettings::default();
+        assert!(!racks.clear_on_restart, "off: the racks are kept");
+        assert_eq!(racks.temporary_minutes, 10);
+        assert_eq!(racks.kinds, vec![RackKind::Normal; usize::from(MAX_RACKS)]);
+        assert_eq!(racks.kind_for(1), RackKind::Normal);
+        assert_eq!(racks.kind_for(9), RackKind::Normal);
+        let json = serde_json::to_value(RackKind::Queue).unwrap();
+        assert_eq!(json, "queue");
+        assert_eq!(
+            serde_json::to_value(RackKind::Temporary).unwrap(),
+            "temporary"
+        );
+        let with = |edit: &dyn Fn(&mut RackSettings)| {
+            let mut r = racks.clone();
+            edit(&mut r);
+            r.check()
+        };
+        for minutes in [1u16, 10, 1440] {
+            assert_eq!(
+                with(&|r| r.temporary_minutes = minutes),
+                Ok(()),
+                "{minutes}"
+            );
+        }
+        for minutes in [0u16, 1441, u16::MAX] {
+            assert!(
+                with(&|r| r.temporary_minutes = minutes).is_err(),
+                "{minutes}"
+            );
+        }
+        assert!(
+            with(&|r| r.kinds.push(RackKind::Queue)).is_err(),
+            "ten kinds"
+        );
+        assert_eq!(
+            with(&|r| r.kinds = vec![RackKind::Queue]),
+            Ok(()),
+            "the absent are normal"
+        );
+        let mut some = racks.clone();
+        some.kinds = vec![RackKind::Normal, RackKind::Queue];
+        assert_eq!(some.kind_for(2), RackKind::Queue);
+        assert_eq!(some.kind_for(3), RackKind::Normal, "absent: normal");
+    }
+
+    #[test]
+    fn the_chord_is_on_by_default_and_an_old_file_takes_it() {
+        assert!(RackSettings::default().chord);
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(SETTINGS_FILE), r#"{"racks":{"count":4}}"#).unwrap();
+        assert!(Store::load(dir).settings.racks.chord);
+        let patch: RackPatch = serde_json::from_str(r#"{"chord":false}"#).unwrap();
+        assert!(!patch.applied_to(&RackSettings::default()).chord);
+    }
+
+    #[test]
+    fn a_racks_patch_carries_the_kinds_and_the_clearing_option() {
+        let patch: RackPatch = serde_json::from_str(
+            r#"{"kinds":["queue","temporary"],"temporaryMinutes":30,"clearOnRestart":true}"#,
+        )
+        .unwrap();
+        let next = patch.applied_to(&RackSettings::default());
+        assert_eq!(next.kinds, vec![RackKind::Queue, RackKind::Temporary]);
+        assert_eq!(next.temporary_minutes, 30);
+        assert!(next.clear_on_restart);
+        assert_eq!(next.count, 3, "what it does not name stays");
+    }
+
+    #[test]
+    fn a_racks_object_from_before_the_kinds_takes_their_defaults() {
+        for racks in [
+            r#"{"count":4}"#,
+            r#"{"count":4,"kinds":["queue"],"temporaryMinutes":5,"clearOnRestart":true}"#,
+        ] {
+            let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(SETTINGS_FILE), format!(r#"{{"racks":{racks}}}"#)).unwrap();
+            let r = Store::load(dir).settings.racks;
+            assert_eq!(r.count, 4, "{racks}");
+            if racks.contains("kinds") {
+                assert_eq!(r.kind_for(1), RackKind::Queue);
+                assert_eq!(r.temporary_minutes, 5);
+                assert!(r.clear_on_restart);
+            } else {
+                assert_eq!(r.kinds, RackSettings::default().kinds, "{racks}");
+                assert_eq!(r.temporary_minutes, 10);
+                assert!(!r.clear_on_restart);
+            }
+        }
+        // A broken one falls back alone, like the rest of the racks' object.
+        for racks in [
+            r#"{"kinds":["fridge"]}"#,
+            r#"{"temporaryMinutes":0}"#,
+            r#"{"temporaryMinutes":5000}"#,
+        ] {
+            let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(SETTINGS_FILE),
+                format!(r#"{{"historyLimit":1000,"racks":{racks}}}"#),
+            )
+            .unwrap();
+            let s = Store::load(dir);
+            assert_eq!(s.settings.racks, RackSettings::default(), "{racks}");
+            assert_eq!(s.settings.history_limit, 1000, "{racks}");
         }
     }
 

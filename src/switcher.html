@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>رفّ</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="controls.css" />
+  <link rel="stylesheet" href="switcher.css" />
+</head>
+<body>
+  <!-- «مبدّل الرفوف» (REPORT §٧.٢، المرحلة ١٣): ⌃⌥V held, or after the
+       chord's guard. A card for each rack in use, nothing chosen at first;
+       switcher.rs decides, and this page draws what it is told and sends the
+       keys pressed in it. VoiceOver hears its words as announcements. -->
+  <main class="switcher" id="switcher" data-mode="held" hidden>
+    <div class="sw-cards" id="sw-cards" role="listbox" aria-label="الرفوف" tabindex="0"></div>
+    <p class="sw-hint" id="sw-hint" dir="rtl"></p>
+  </main>
+  <script type="module" src="js/switcher.js"></script>
+</body>
+</html>

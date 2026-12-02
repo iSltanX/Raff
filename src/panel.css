@@ -947,6 +947,18 @@ mark {
   text-overflow: ellipsis;
 }
 
+.rack-tag {
+  flex: none;
+  height: 18px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-input);
+  border-radius: var(--radius-full);
+  font-size: var(--text-caption);
+  line-height: 16px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
 .rack-key {
   flex: none;
   height: 18px;
@@ -1016,7 +1028,8 @@ mark {
   border-style: dashed;
 }
 
-.rack-chip.is-target .rack-kind {
+.rack-chip.is-target .rack-kind,
+.rack-chip.is-target .rack-tag {
   color: var(--accent-ink);
 }
 
@@ -1053,6 +1066,12 @@ mark {
 
 .rack-rail.is-compact .rack-name {
   text-align: center;
+}
+
+/* The count alone, beside the number: no frame to spend the width on. */
+.rack-rail.is-compact .rack-tag {
+  padding: 0;
+  border: 0;
 }
 
 .rack-rail.is-compact .rack-sheet {
@@ -1095,7 +1114,9 @@ mark {
 }
 
 .rack-chip.is-drop .rack-name,
-.rack-chip.is-drop .rack-kind {
+.rack-chip.is-drop .rack-kind,
+.rack-chip.is-drop .rack-tag {
+  border-color: currentColor;
   color: var(--on-accent);
 }
 

@@ -550,11 +550,15 @@ mod tests {
             keys,
             [
                 "announceNameOnly",
+                "chord",
+                "clearOnRestart",
                 "count",
                 "enabled",
+                "kinds",
                 "noRestoreApps",
                 "restoreClipboard",
-                "shortcuts"
+                "shortcuts",
+                "temporaryMinutes"
             ]
         );
         let back = parse(&bytes, crate::commands::check_settings).unwrap();

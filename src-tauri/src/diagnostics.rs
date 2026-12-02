@@ -21,7 +21,8 @@ use crate::storage::{Appearance, Settings, Store};
 use crate::Pause;
 
 /// Bumped when a field is added, renamed or removed. 2: `settings.racks`.
-pub const SCHEMA: u32 = 2;
+/// 3: the racks' `chord`, `clearOnRestart` and `kinds` (المرحلة ١٣).
+pub const SCHEMA: u32 = 3;
 /// How many recent outcomes are kept — in memory only, for this session.
 const RECENT_LIMIT: usize = 10;
 
@@ -65,8 +66,8 @@ pub struct SettingsSummary {
 }
 
 /// «الرفوف» by count and switch. Never which keys, never which apps
-/// «بلا استعادة» names, and nothing on a rack: that is in memory only and
-/// not in the store this reads (ت١٠٦).
+/// «بلا استعادة» names, and nothing on a rack: not its text, not even how
+/// many items a queue holds — only how many racks are of each kind.
 #[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RacksSummary {
@@ -75,6 +76,18 @@ pub struct RacksSummary {
     pub shortcuts_are_default: bool,
     pub restore_clipboard: bool,
     pub no_restore_count: usize,
+    pub chord: bool,
+    pub clear_on_restart: bool,
+    pub kinds: KindCounts,
+}
+
+/// How many of the racks in use are of each kind.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KindCounts {
+    pub normal: usize,
+    pub queue: usize,
+    pub temporary: usize,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -205,6 +218,21 @@ pub fn from_parts(
                 shortcuts_are_default: s.racks.shortcuts_are_default(),
                 restore_clipboard: s.racks.restore_clipboard,
                 no_restore_count: s.racks.no_restore_apps.len(),
+                chord: s.racks.chord,
+                clear_on_restart: s.racks.clear_on_restart,
+                kinds: {
+                    use crate::storage::RackKind;
+                    let of = |kind| {
+                        (1..=s.racks.count)
+                            .filter(|n| s.racks.kind_for(*n) == kind)
+                            .count()
+                    };
+                    KindCounts {
+                        normal: of(RackKind::Normal),
+                        queue: of(RackKind::Queue),
+                        temporary: of(RackKind::Temporary),
+                    }
+                },
             },
         },
         counts: Counts {
@@ -300,14 +328,21 @@ mod tests {
         assert_eq!(
             keys(&json["settings"]["racks"]),
             [
+                "chord",
+                "clearOnRestart",
                 "count",
                 "enabled",
+                "kinds",
                 "noRestoreCount",
                 "restoreClipboard",
                 "shortcutsAreDefault"
             ]
         );
-        assert_eq!(json["schema"], 2, "a field was added");
+        assert_eq!(
+            keys(&json["settings"]["racks"]["kinds"]),
+            ["normal", "queue", "temporary"]
+        );
+        assert_eq!(json["schema"], 3, "a field was added");
         assert_eq!(keys(&json["counts"]), ["history", "pinned"]);
         assert_eq!(keys(&json["storage"]), ["unreadableLayer"]);
     }
@@ -379,6 +414,13 @@ mod tests {
         store.settings.racks.restore_clipboard = false;
         store.settings.racks.no_restore_apps = vec!["com.example.vm-host".into()];
         store.settings.racks.shortcuts[0].paste = "ctrl+alt+shift+super+k".into();
+        store.settings.racks.kinds = vec![
+            crate::storage::RackKind::Queue,
+            crate::storage::RackKind::Temporary,
+            crate::storage::RackKind::Queue,
+            crate::storage::RackKind::Temporary,
+        ];
+        store.settings.racks.clear_on_restart = true;
         let d = from_parts(&store, true, Pause::Off, Some(true), vec![], 1);
         let json = serde_json::to_value(&d).unwrap();
         assert_eq!(
@@ -388,7 +430,10 @@ mod tests {
                 "count": 5,
                 "shortcutsAreDefault": false,
                 "restoreClipboard": false,
-                "noRestoreCount": 1
+                "noRestoreCount": 1,
+                "chord": true,
+                "clearOnRestart": true,
+                "kinds": { "normal": 1, "queue": 2, "temporary": 2 }
             })
         );
         let text = json.to_string();

@@ -1,0 +1,177 @@
+// «مبدّل الرفوف» (المرحلة ١٣، switcher.rs). Rust decides — what is chosen,
+// what is pasted — and sends this window alone `raff://switcher`; the page
+// draws it and sends back the keys pressed in it, by name, through the one
+// command it may call: `switcher_key` (`api.switcherKey`).
+
+import { api, on } from './store.js';
+
+const DIGITS = '٠١٢٣٤٥٦٧٨٩';
+
+/** Western digits as the interface writes numbers in its sentences. */
+export const ar = (n) => String(n).replace(/[0-9]/g, (d) => DIGITS[Number(d)]);
+
+const PER_ROW = 5;
+
+/** The line of keys under the cards, as text and keycaps. */
+export const HINTS = {
+  held: [['kbd', 'V'], ' للتنقّل', ['sep'], 'أفلت للّصق', ['sep'], ['kbd', '⇧'], ' لنصّ عادي', ['sep'], ['kbd', 'Esc'], ' للإلغاء'],
+  sticky: ['الرقم أو ', ['kbd', 'V'], ' للاختيار', ['sep'], ['kbd', '⏎'], ' للّصق', ['sep'], ['kbd', 'Esc'], ' للإلغاء'],
+};
+
+function hint(doc, parts) {
+  const out = doc.createDocumentFragment();
+  for (const part of parts) {
+    if (typeof part === 'string') {
+      out.append(part);
+    } else if (part[0] === 'kbd') {
+      const kbd = doc.createElement('kbd');
+      kbd.textContent = part[1];
+      out.append(kbd);
+    } else {
+      const sep = doc.createElement('span');
+      sep.className = 'sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '·';
+      out.append(sep);
+    }
+  }
+  return out;
+}
+
+/** What a rack's kind adds to its card's head. */
+export function kindLabel(rack) {
+  if (rack.kind === 'queue') return rack.queued > 0 ? `طابور ${ar(rack.queued)}` : 'طابور';
+  if (rack.kind === 'temporary') return 'مؤقت';
+  return '';
+}
+
+function card(doc, rack, chosen) {
+  const el = doc.createElement('div');
+  const item = rack.item ?? null;
+  el.className = item ? 'sw-card' : 'sw-card empty';
+  el.id = `sw-${rack.n}`;
+  el.dataset.n = String(rack.n);
+  el.setAttribute('role', 'option');
+  el.setAttribute('aria-selected', String(rack.n === chosen));
+  if (!item) el.setAttribute('aria-disabled', 'true');
+
+  const head = doc.createElement('div');
+  head.className = 'sw-head';
+  const key = doc.createElement('kbd');
+  key.textContent = String(rack.n);
+  const name = doc.createElement('span');
+  name.className = 'sw-name';
+  name.textContent = `الرفّ ${ar(rack.n)}`;
+  head.append(key, name);
+  const kind = kindLabel(rack);
+  if (kind) {
+    const tag = doc.createElement('span');
+    tag.className = 'sw-kind';
+    tag.textContent = kind;
+    head.append(tag);
+  }
+
+  const text = doc.createElement('p');
+  text.className = 'sw-text';
+  text.dir = 'auto';
+  text.textContent = !item ? 'فارغ' : item.hasImage ? 'صورة' : String(item.text ?? '');
+
+  const source = doc.createElement('span');
+  source.className = 'sw-source';
+  source.dir = 'auto';
+  source.textContent = item ? String(item.sourceApp ?? '') : '';
+
+  el.append(head, text, source);
+  return el;
+}
+
+/** Draws `state` — `{ open, mode, chosen, racks }` — into `root`. Closed,
+ * the cards go: what the racks hold does not wait in a hidden window. */
+export function render(root, state) {
+  const doc = root.ownerDocument;
+  const { open = false, mode = 'held', chosen = null, racks = [] } = state ?? {};
+  const list = root.querySelector('#sw-cards');
+  const line = root.querySelector('#sw-hint');
+  list.replaceChildren();
+  line.replaceChildren();
+  root.hidden = !open;
+  if (!open) {
+    list.removeAttribute('aria-activedescendant');
+    return;
+  }
+  root.dataset.mode = mode === 'sticky' ? 'sticky' : 'held';
+  root.style.setProperty('--cols', String(Math.min(Math.max(racks.length, 1), PER_ROW)));
+  for (const rack of racks) list.append(card(doc, rack, chosen));
+  if (chosen != null && racks.some((r) => r.n === chosen)) {
+    list.setAttribute('aria-activedescendant', `sw-${chosen}`);
+  } else {
+    list.removeAttribute('aria-activedescendant');
+  }
+  line.append(hint(doc, HINTS[root.dataset.mode]));
+}
+
+/** A key pressed in the switcher, as the name `switcher_key` takes, or
+ * `null` for one it does not answer. V held down is not V pressed again. */
+export function keyFor(event) {
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code ?? '');
+  if (digit) return { key: 'pick', n: Number(digit[1]), shift: false };
+  switch (event.code) {
+    case 'Escape':
+      return { key: 'cancel', n: null, shift: false };
+    case 'KeyV':
+      return event.repeat ? null : { key: 'next', n: null, shift: false };
+    // Right to left: the next card is to the left.
+    case 'ArrowLeft':
+      return { key: 'next', n: null, shift: false };
+    case 'ArrowRight':
+      return { key: 'previous', n: null, shift: false };
+    case 'Enter':
+    case 'NumpadEnter':
+      return { key: 'confirm', n: null, shift: Boolean(event.shiftKey) };
+    default:
+      return null;
+  }
+}
+
+const DEMO = [
+  { n: 1, kind: 'normal', queued: 1, expiresAt: null, item: { type: 'text', text: 'رقم الحوالة: SA03 8000 0000 6080 1016 7519', sourceApp: 'Notes', placedAt: 0, hasImage: false } },
+  { n: 2, kind: 'queue', queued: 3, expiresAt: null, item: { type: 'link', text: 'https://github.com/iSltanX/Raff', sourceApp: 'Safari', placedAt: 0, hasImage: false } },
+  { n: 3, kind: 'normal', queued: 0, expiresAt: null, item: null },
+  { n: 4, kind: 'temporary', queued: 1, expiresAt: 1, item: { type: 'text', text: 'رمز التحقق ٤٨٢٩١٧', sourceApp: 'Messages', placedAt: 0, hasImage: false } },
+  { n: 5, kind: 'normal', queued: 1, expiresAt: null, item: { type: 'image', text: 'صورة 800×600', sourceApp: 'Preview', placedAt: 0, hasImage: true } },
+];
+
+const root = typeof document === 'undefined' ? null : document.getElementById('switcher');
+if (root) {
+  const preview = !window.__TAURI__;
+  const send = (key) =>
+    key && !preview ? api.switcherKey(key.key, key.n, key.shift).catch(() => {}) : Promise.resolve();
+  document.addEventListener('keydown', (event) => {
+    if (root.hidden) return;
+    // Nothing reaches a field or the page's own scrolling: the keys are the
+    // switcher's while it is open.
+    event.preventDefault();
+    send(keyFor(event));
+  });
+  root.querySelector('#sw-cards').addEventListener('click', (event) => {
+    const el = event.target.closest?.('.sw-card');
+    if (!el || el.classList.contains('empty')) return;
+    const plain = event.shiftKey || event.altKey;
+    // In order: the card chosen, then pasted.
+    send({ key: 'pick', n: Number(el.dataset.n), shift: false }).then(() =>
+      send({ key: 'confirm', n: null, shift: plain }),
+    );
+  });
+  if (!preview) {
+    on('raff://switcher', (event) => {
+      render(root, event.payload);
+      if (!root.hidden) root.querySelector('#sw-cards').focus();
+    });
+  } else {
+    // A browser preview: `?mode=held|sticky&chosen=2&count=5` draws one.
+    const q = new URLSearchParams(location.search);
+    const count = Math.min(Math.max(Number(q.get('count') ?? 5), 1), DEMO.length);
+    const chosen = q.has('chosen') ? Number(q.get('chosen')) : null;
+    render(root, { open: true, mode: q.get('mode') ?? 'held', chosen, racks: DEMO.slice(0, count) });
+  }
+}

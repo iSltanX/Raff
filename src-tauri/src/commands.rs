@@ -674,13 +674,10 @@ fn apply_settings(
         return Err(err);
     }
 
-    // Fewer racks, or racks off: what no window shows, and none can empty,
-    // does not stay in memory.
-    state.racks.keep(if settings.racks.enabled {
-        settings.racks.count
-    } else {
-        0
-    });
+    // The racks' kinds and option, then fewer racks or racks off: what no
+    // window shows, and none can empty, stays neither in memory nor on disk
+    // (`RackStore::configure`, which does what `keep` does).
+    state.racks.configure(&settings.racks);
 
     if settings.follow_system != old.follow_system || settings.appearance != old.appearance {
         sync_appearance(&app);
@@ -1726,7 +1723,7 @@ mod audit_tests {
         let apply = &apply[..apply.find("\n}\n").unwrap()];
         let saved = apply.find("update_settings_persisted").unwrap();
         let kept = apply
-            .find("state.racks.keep(")
+            .find("state.racks.configure(")
             .expect("the racks are trimmed");
         assert!(kept > saved, "only once saved");
     }

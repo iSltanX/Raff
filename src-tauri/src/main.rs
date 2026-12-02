@@ -7,6 +7,7 @@
 mod access;
 mod backup;
 mod bird;
+mod chord;
 mod commands;
 mod diagnostics;
 mod hotkeys;
@@ -18,13 +19,16 @@ mod ocr;
 mod panel;
 mod paste;
 mod pb_snapshot;
+mod rack_disk;
 mod rack_session;
+mod rack_wipe;
 mod racks;
 mod report;
 mod report_image;
 mod secrets;
 mod startup_trace;
 mod storage;
+mod switcher;
 mod tray;
 mod updater;
 
@@ -49,7 +53,7 @@ pub struct AppState {
     pub capture_alive: AtomicBool,
     /// Capture held off on purpose.
     pub pause: Mutex<Pause>,
-    /// «الرفوف», in memory only (ت١٠٦), under a lock of their own.
+    /// «الرفوف», on disk apart from the history (ت١٢٥), under a lock of their own.
     pub racks: racks::RackStore,
 }
 
@@ -337,6 +341,7 @@ fn main() {
             racks::clear_rack,
             rack_session::paste_from_rack,
             hotkeys::check_hotkey,
+            switcher::switcher_key,
         ])
         .on_window_event(|window, event| {
             // Any رفّ window but the panel leaving the screen: closed, or the
@@ -387,7 +392,15 @@ fn main() {
             };
             startup_trace::set_dir(&data_dir);
             startup_trace::mark("app_data_dir_resolved");
-            let store = storage::Store::load(data_dir);
+            let store = storage::Store::load(data_dir.clone());
+            // The racks' own folder beside the history's (المرحلة ١٣).
+            // Defaults standing in for an unreadable `settings.json` do not
+            // cut the racks' folder to their count (review ٣).
+            let racks = racks::RackStore::open_with(
+                &data_dir,
+                &store.settings.racks,
+                store.settings.settings_recovered,
+            );
             startup_trace::mark("storage_loaded");
             let shortcuts = hotkeys::wanted(&store.settings);
             let open_welcome = should_open_welcome(store.settings.first_run_shown);
@@ -407,7 +420,7 @@ fn main() {
                 previous_app: Mutex::new(None),
                 capture_alive: AtomicBool::new(true),
                 pause: Mutex::new(Pause::default()),
-                racks: racks::RackStore::new(),
+                racks,
             });
             app.manage(updater::UpdaterState::new());
             startup_trace::mark("state_managed");
@@ -432,7 +445,15 @@ fn main() {
             // The rack engine and its HUD, before any shortcut can reach them.
             rack_session::init(&handle);
             hud::init(&handle);
+            // The chord and the switcher (المرحلة ١٣), before ⌃⌥C and ⌃⌥V
+            // are registered.
+            chord::init(&handle);
+            switcher::init(&handle);
             startup_trace::mark("rack_engine_ready");
+            // The temporary racks: emptied when they time out, and when the
+            // screen locks, the Mac sleeps or the user switches (ت١٢٥).
+            racks::start_expiry(&handle);
+            rack_wipe::start(&handle);
             hotkeys::init(&handle);
             hotkeys::register_at_launch(&shortcuts);
             startup_trace::mark("hotkey_registered");
@@ -475,7 +496,11 @@ fn main() {
         }
         // Quitting mid-paste must not leave a rack's content, or a restored
         // password waiting to be cleared, on the user's clipboard.
-        tauri::RunEvent::Exit => rack_session::flush(),
+        // Nor a chord's digits taken from every app.
+        tauri::RunEvent::Exit => {
+            chord::release_all();
+            rack_session::flush();
+        }
         _ => {}
     });
 }
@@ -598,6 +623,8 @@ mod tests {
             ("panel.rs", include_str!("panel.rs")),
             ("paste.rs", include_str!("paste.rs")),
             ("racks.rs", include_str!("racks.rs")),
+            ("rack_disk.rs", include_str!("rack_disk.rs")),
+            ("rack_wipe.rs", include_str!("rack_wipe.rs")),
             ("report.rs", include_str!("report.rs")),
             ("report_image.rs", include_str!("report_image.rs")),
             ("startup_trace.rs", include_str!("startup_trace.rs")),

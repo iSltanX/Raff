@@ -1405,7 +1405,11 @@ function buildRackChip(n) {
   const key = document.createElement('kbd');
   key.className = 'rack-key';
   key.dir = 'ltr';
-  front.append(kind, label, key);
+  // The kind of rack, when it is not a plain one (المرحلة ١٣).
+  const tag = document.createElement('span');
+  tag.className = 'rack-tag';
+  tag.hidden = true;
+  front.append(kind, label, tag, key);
   // The name the screen reader says: what a click does, the rack, and what
   // it holds — what the folder shows in pieces, in one sentence.
   const name = document.createElement('span');
@@ -1425,7 +1429,27 @@ function setRackKind(el, item) {
   el.replaceChildren(...(kind ? [createIcon(kind.asset)] : []));
 }
 
-function fillRackChip(chip, { n, item }, { target, compact, stop }) {
+/** What a rack's kind says of it: its face, its name and its tooltip. A queue
+ *  carries its count; a temporary rack its word (المرحلة ١٣). */
+function rackKindWords({ kind, queued }, compact) {
+  if (kind === 'queue') {
+    const count = Number.isInteger(queued) && queued > 0 ? arabicDigits(queued) : '';
+    return {
+      face: compact ? count : `طابور${count ? ` ${count}` : ''}`,
+      said: count ? `طابور فيه ${count}` : 'طابور',
+    };
+  }
+  if (kind === 'temporary') return { face: compact ? '' : 'مؤقت', said: 'مؤقت' };
+  return null;
+}
+
+function fillRackChip(chip, rack, { target, compact, stop }) {
+  const { n, item } = rack;
+  const kindWords = rackKindWords(rack, compact);
+  const tag = chip.querySelector('.rack-tag');
+  setText(tag, kindWords?.face ?? '');
+  tag.hidden = !kindWords?.face;
+  const named = kindWords ? rackKindWords(rack, false) : null;
   const keys = rackShortcuts(n);
   const copyKeys = hotkeyDisplay(keys.copy);
   const pasteKeys = hotkeyDisplay(keys.paste);
@@ -1450,11 +1474,16 @@ function fillRackChip(chip, { n, item }, { target, compact, stop }) {
   const putLine = target ? `. ${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'} بـ ${copyKeys}` : '';
   setText(
     chip.querySelector('.sr-only'),
-    (item ? `الصق من ${rackName(n)}: ${held}` : `${rackName(n)} فارغ${note ? `. ${note}` : ''}`) + putLine
+    (named
+      ? `${rackName(n)}، ${named.said}، ${item ? `الصق: ${held}` : `فارغ${note ? `. ${note}` : ''}`}`
+      : item
+        ? `الصق من ${rackName(n)}: ${held}`
+        : `${rackName(n)} فارغ${note ? `. ${note}` : ''}`) + putLine
   );
   chip.setAttribute('aria-keyshortcuts', ariaKeys(keys.paste));
 
   const lines = [item ? `${rackName(n)}: ${held}` : `${rackName(n)} فارغ`];
+  if (named) lines.push(named.said);
   if (note) lines.push(note);
   if (item) lines.push(`الصق: ${pasteKeys}`);
   if (target) lines.push(`${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'}: ${copyKeys}`);
@@ -1564,6 +1593,13 @@ function rackFailure(err, n) {
     showToast(emptyRackMessage(n), ACCESS_TOAST_MS, 'error');
     // Emptied somewhere the panel did not hear of: show it as it is.
     refresh();
+  } else if (String(err) === 'raff/queue-full') {
+    // The queue's limit is Rust's (`MAX_QUEUE`, 20); the rack is named here.
+    showToast(
+      `طابور ${rackName(n)} ممتلئ (${arabicDigits(20)} عنصرًا). الصق منه أو أفرغه، ثم أعد المحاولة.`,
+      PIN_TOAST_MS,
+      'error'
+    );
   } else if (String(err) === 'raff/needs-accessibility') {
     offerRackAccess();
   } else if (RACK_FAILURES_AFTER_HIDING.has(String(err))) {

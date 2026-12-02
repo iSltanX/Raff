@@ -26,7 +26,7 @@ use tauri_nspanel::{ManagerExt, WebviewWindowExt};
 
 use crate::bird::Cue;
 use crate::macos;
-use crate::rack_session::{arabic_number, Event, Why};
+use crate::rack_session::{arabic_count, arabic_number, Event, Why};
 
 pub const HUD_LABEL: &str = "hud";
 const WIDTH: f64 = 300.0;
@@ -81,18 +81,32 @@ impl HudMessage {
 /// The HUD's words for a rack event, or `None` for one it does not show.
 pub fn message(event: &Event) -> Option<HudMessage> {
     match event {
-        Event::Copied { n, glimpse } => Some(HudMessage {
+        Event::Copied { n, glimpse, left } => Some(HudMessage {
             tone: "ok",
             action: "copy",
             rack: *n,
-            title: format!("على الرفّ {}", arabic_number(*n)),
+            title: match left {
+                Some(count) => format!(
+                    "على الرفّ {}، وفيه {}",
+                    arabic_number(*n),
+                    arabic_count(*count)
+                ),
+                None => format!("على الرفّ {}", arabic_number(*n)),
+            },
             detail: glimpse.clone(),
         }),
-        Event::Pasted { n, glimpse } => Some(HudMessage {
+        Event::Pasted { n, glimpse, left } => Some(HudMessage {
             tone: "ok",
             action: "paste",
             rack: *n,
-            title: format!("من الرفّ {}", arabic_number(*n)),
+            title: match left {
+                Some(count) => format!(
+                    "من الرفّ {}، بقي {}",
+                    arabic_number(*n),
+                    arabic_count(*count)
+                ),
+                None => format!("من الرفّ {}", arabic_number(*n)),
+            },
             detail: glimpse.clone(),
         }),
         Event::Failed { paste, n, why } => Some(HudMessage {
@@ -119,7 +133,13 @@ pub fn on_rack_event(app: &AppHandle, event: Event) {
             // Settings and the panel show what the racks hold.
             let _ = app.emit("raff://changed", ());
         }
-        Event::Pasted { n, .. } => crate::tray::rack_cue(Cue::Paste(*n)),
+        Event::Pasted { n, left, .. } => {
+            crate::tray::rack_cue(Cue::Paste(*n));
+            // A queue gave up an item: what the windows show has changed.
+            if left.is_some() {
+                let _ = app.emit("raff://changed", ());
+            }
+        }
         Event::Failed {
             why: Why::NoAccessibility,
             ..
@@ -202,8 +222,14 @@ pub fn init(app: &AppHandle) {
 
 /// Shows `message` under the glyph for its time.
 fn show(app: &AppHandle, message: HudMessage) {
-    let id = SHOWING.fetch_add(1, Ordering::SeqCst) + 1;
     let duration = message.duration();
+    show_for(app, message, duration);
+}
+
+/// Shows `message` for `duration`: its number, or `None` when it could not
+/// be timed and so was not shown.
+fn show_for(app: &AppHandle, message: HudMessage, duration: Duration) -> Option<u64> {
+    let id = SHOWING.fetch_add(1, Ordering::SeqCst) + 1;
     // The timer first: a HUD with no way to go is not shown at all.
     let handle = app.clone();
     let timer = std::thread::Builder::new()
@@ -214,13 +240,78 @@ fn show(app: &AppHandle, message: HudMessage) {
         });
     if timer.is_err() {
         eprintln!("raff: no thread to time the racks' HUD; not shown");
-        return;
+        return None;
     }
     // The words go to the HUD's window alone; it is shown on the next turn
     // of the main queue, once the page has them.
     let _ = app.emit_to(HUD_LABEL, "raff://hud", &message);
     let handle = app.clone();
     macos::dispatch_to_main(move || present(&handle));
+    Some(id)
+}
+
+// ─── The chord and the switcher (المرحلة ١٣) ─────────────────────────────────
+
+/// The chord's prompt on show, by its number; 0 for none.
+static PROMPT: AtomicU64 = AtomicU64::new(0);
+
+/// What the HUD says while a chord waits for its rack's digit.
+pub fn chord_prompt_message(paste: bool) -> HudMessage {
+    HudMessage {
+        tone: "ok",
+        action: if paste { "paste" } else { "copy" },
+        rack: 0,
+        title: if paste {
+            "الصق من رفّ: اختر رقمه".into()
+        } else {
+            "انسخ إلى رفّ: اختر رقمه".into()
+        },
+        detail: "اضغط رقم الرفّ، أو Esc للإلغاء.".into(),
+    }
+}
+
+/// A chord waits for its digit: its prompt, for as long as the guard.
+pub fn chord_prompt(app: &AppHandle, paste: bool) {
+    let message = chord_prompt_message(paste);
+    // Two sentences, not «title: detail» — the title has its own colon.
+    macos::announce(&format!("{}. {}", message.title, message.detail), false);
+    if let Some(id) = show_for(app, message, crate::chord::GUARD) {
+        PROMPT.store(id, Ordering::SeqCst);
+    }
+}
+
+/// The digit came, or Esc, or the guard: the prompt goes now. Main thread.
+pub fn chord_prompt_done(app: &AppHandle) {
+    let id = PROMPT.swap(0, Ordering::SeqCst);
+    if id != 0 {
+        conceal(app, id);
+    }
+}
+
+/// The chord's keys would not register: said, and nothing is left taken.
+pub fn chord_failed(app: &AppHandle) {
+    let message = HudMessage {
+        tone: "danger",
+        action: "paste",
+        rack: 0,
+        title: "تعذّر بدء الوتر. استعمل اختصار الرفّ، أو قائمة رفّ.".into(),
+        detail: String::new(),
+    };
+    macos::announce(&message.title, true);
+    show(app, message);
+}
+
+/// The switcher has nothing to switch between.
+pub fn racks_empty(app: &AppHandle) {
+    let message = HudMessage {
+        tone: "warning",
+        action: "paste",
+        rack: 0,
+        title: "الرفوف فارغة. انسخ إلى رفّ أولًا، ثم افتح المبدّل.".into(),
+        detail: String::new(),
+    };
+    macos::announce(&message.title, false);
+    show(app, message);
 }
 
 fn present(app: &AppHandle) {
@@ -293,11 +384,25 @@ fn place(ns: *mut AnyObject, anchor: NSRect) {
 mod tests {
     use super::*;
 
+    /// المرحلة ١٣: the chord's prompt says what it waits for and how to
+    /// leave it; all three teeth, since no rack is chosen yet.
+    #[test]
+    fn the_chord_prompt_asks_for_the_racks_digit() {
+        let paste = chord_prompt_message(true);
+        assert_eq!(paste.title, "الصق من رفّ: اختر رقمه");
+        assert_eq!(paste.detail, "اضغط رقم الرفّ، أو Esc للإلغاء.");
+        assert_eq!((paste.tone, paste.action, paste.rack), ("ok", "paste", 0));
+        let copy = chord_prompt_message(false);
+        assert_eq!(copy.title, "انسخ إلى رفّ: اختر رقمه");
+        assert_eq!(copy.action, "copy");
+    }
+
     #[test]
     fn a_copy_says_its_rack_and_its_content_for_a_moment() {
         let m = message(&Event::Copied {
             n: 2,
             glimpse: "مرحبًا".into(),
+            left: None,
         })
         .unwrap();
         assert_eq!(m.title, "على الرفّ ٢");
@@ -309,6 +414,7 @@ mod tests {
         let p = message(&Event::Pasted {
             n: 3,
             glimpse: "x".into(),
+            left: None,
         })
         .unwrap();
         assert_eq!(p.title, "من الرفّ ٣");
