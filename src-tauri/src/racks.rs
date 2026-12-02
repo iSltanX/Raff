@@ -2839,6 +2839,34 @@ mod tests {
                 std::fs::read(&index).unwrap() == before,
                 "{field}: the index was cut"
             );
+            // Review of RA-002: a save of another setting keeps the racks it
+            // could not read as they were, so the next launch holds again.
+            let mut store = store;
+            store.set_launch_at_login_persisted(true).unwrap();
+            let next = crate::storage::Store::load(dir.clone());
+            assert!(
+                next.racks_held_at_launch(),
+                "{field}: held at the next launch too"
+            );
+            drop(RackStore::open_full(
+                &dir,
+                &next.settings.racks,
+                next.racks_held_at_launch(),
+                Some(vault(&fake)),
+            ));
+            assert!(
+                std::fs::read(&index).unwrap() == before,
+                "{field}: cut at the launch after a save"
+            );
+            // The racks set by the user replace it: the next launch is theirs.
+            let mut set = next;
+            let mut settings = set.settings.clone();
+            settings.racks.count = 4;
+            set.update_settings_persisted(settings).unwrap();
+            assert!(
+                !crate::storage::Store::load(dir.clone()).racks_held_at_launch(),
+                "{field}: set here"
+            );
             let again = RackStore::open_full(&dir, &mine, false, Some(vault(&fake)));
             assert!(again.holds(1), "{field}: the locked rack");
             assert_eq!(again.queued(2), 2, "{field}: the queue");

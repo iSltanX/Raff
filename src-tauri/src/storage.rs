@@ -259,15 +259,15 @@ fn racks_from(value: serde_json::Value) -> Option<RackSettings> {
         .filter(|racks| racks.check().is_ok())
 }
 
-/// Whether `settings.json` holds a `racks` object that does not read, so
-/// the defaults stand in for it (RA-002). A file without one — 7.0.3's —
-/// is not that: it has no racks to keep.
-fn racks_did_not_read(path: &Path) -> bool {
+/// The `racks` object `settings.json` holds when it does not read, so the
+/// defaults stand in for it (RA-002). A file without one — 7.0.3's — has
+/// none: it has no racks to keep.
+fn racks_that_did_not_read(path: &Path) -> Option<serde_json::Value> {
     fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|mut value| value.get_mut("racks").map(serde_json::Value::take))
-        .is_some_and(|racks| racks_from(racks).is_none())
+        .filter(|racks| racks_from(racks.clone()).is_none())
 }
 
 /// The changes to `RackSettings` a caller asks for, and only those (H6).
@@ -647,6 +647,9 @@ pub struct Store {
     /// `settings.json` read, but its `racks` did not: their defaults stand in
     /// this launch (`lenient_racks`, RA-002).
     pub unreadable_racks: bool,
+    /// That `racks` object, written back as it was with every save until the
+    /// racks are set here: what does not read is never written over.
+    racks_unread: Option<serde_json::Value>,
     pending_delete: Option<PendingDelete>,
     pending_pin: Option<PendingPin>,
     /// Layers whose learning counters moved and have not been written yet.
@@ -1473,7 +1476,10 @@ impl Store {
         let pending_pin: Option<PendingPin> = load_journal(&dir.join(PENDING_PIN_FILE));
         let unreadable_shelf = !(history_metadata_loaded && pinned_metadata_loaded);
         let unreadable_settings = settings.settings_recovered;
-        let unreadable_racks = settings_loaded && racks_did_not_read(&dir.join(SETTINGS_FILE));
+        let racks_unread = settings_loaded
+            .then(|| racks_that_did_not_read(&dir.join(SETTINGS_FILE)))
+            .flatten();
+        let unreadable_racks = racks_unread.is_some();
         let mut store = Self {
             dir,
             history,
@@ -1483,6 +1489,7 @@ impl Store {
             unreadable_shelf,
             unreadable_settings,
             unreadable_racks,
+            racks_unread,
             pending_delete,
             pending_pin,
             dirty_signals: DirtySignals::default(),
@@ -1596,7 +1603,7 @@ impl Store {
     pub fn mark_first_run_shown_persisted(&mut self) -> Result<(), String> {
         let previous = self.settings.first_run_shown;
         self.settings.first_run_shown = true;
-        if let Err(err) = try_save_json(&self.dir.join(SETTINGS_FILE), &self.settings) {
+        if let Err(err) = self.try_save_settings() {
             self.settings.first_run_shown = previous;
             return Err(err);
         }
@@ -1608,7 +1615,7 @@ impl Store {
     pub fn set_launch_at_login_persisted(&mut self, on: bool) -> Result<(), String> {
         let previous = self.settings.launch_at_login;
         self.settings.launch_at_login = on;
-        if let Err(err) = try_save_json(&self.dir.join(SETTINGS_FILE), &self.settings) {
+        if let Err(err) = self.try_save_settings() {
             self.settings.launch_at_login = previous;
             return Err(err);
         }
@@ -1622,7 +1629,24 @@ impl Store {
         save_json(&self.dir.join(PINNED_FILE), &self.pinned);
     }
     pub fn save_settings(&self) {
-        save_json(&self.dir.join(SETTINGS_FILE), &self.settings);
+        if let Err(err) = self.try_save_settings() {
+            eprintln!("raff: {err}");
+        }
+    }
+
+    /// Writes `settings.json`: the settings, with a `racks` object that did
+    /// not read put back as it was (RA-002).
+    fn try_save_settings(&self) -> Result<(), String> {
+        let path = self.dir.join(SETTINGS_FILE);
+        let kept = self.racks_unread.as_ref().and_then(|racks| {
+            let mut value = serde_json::to_value(&self.settings).ok()?;
+            value.as_object_mut()?.insert("racks".into(), racks.clone());
+            Some(value)
+        });
+        match kept {
+            Some(value) => try_save_json(&path, &value),
+            None => try_save_json(&path, &self.settings),
+        }
     }
 
     /// Atomically advances the settings model and its history-cap side effect
@@ -1640,13 +1664,20 @@ impl Store {
         // «اقرأ النص في الصور» turned off forgets every text it read (IMP-09).
         let forget_ocr = old_settings.ocr_enabled && !settings.ocr_enabled;
         let old_pinned = forget_ocr.then(|| self.pinned.clone());
+        // The racks set here, by the user: the object that did not read is
+        // theirs to replace now (RA-002).
+        let old_racks_unread = self.racks_unread.clone();
+        if settings.racks != old_settings.racks {
+            self.racks_unread = None;
+        }
         self.settings = settings;
         if forget_ocr {
             self.forget_ocr_text();
         }
         let dropped = self.prune_history();
 
-        let writes = try_save_json(&self.dir.join(SETTINGS_FILE), &self.settings)
+        let writes = self
+            .try_save_settings()
             .and_then(|_| try_save_json(&self.dir.join(HISTORY_FILE), &self.history))
             .and_then(|_| {
                 if forget_ocr {
@@ -1658,7 +1689,8 @@ impl Store {
         if let Err(err) = writes {
             self.settings = old_settings;
             self.history = old_history;
-            save_json(&self.dir.join(SETTINGS_FILE), &self.settings);
+            self.racks_unread = old_racks_unread;
+            self.save_settings();
             save_json(&self.dir.join(HISTORY_FILE), &self.history);
             if let Some(pinned) = old_pinned {
                 self.pinned = pinned;
