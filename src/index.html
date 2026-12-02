@@ -29,7 +29,7 @@
           aria-controls="list"
           aria-expanded="false"
         />
-        <span class="sr-only" id="search-hint">الأسهم للتنقّل، وEnter للصق، وCommand مع رقم للصق مباشر. وCommand مع Y للمعاينة، وOption مع P للتثبيت، وCommand مع C للنسخ، وCommand مع Delete للحذف، وControl مع Enter للصق محوَّلًا. واكتب «من:» واسم التطبيق، أو «اليوم» أو «أمس».</span>
+        <span class="sr-only" id="search-hint">الأسهم للتنقّل، وEnter للصق، وCommand مع رقم للصق مباشر. وCommand مع Y للمعاينة، وOption مع P للتثبيت، وCommand مع C للنسخ، وCommand مع Delete للحذف، وControl مع Enter للصق محوَّلًا. واختصار النسخ إلى رفّ يضع المحدَّد عليه. واكتب «من:» واسم التطبيق، أو «اليوم» أو «أمس».</span>
         <button
           type="button"
           class="search-clear"
@@ -103,6 +103,15 @@
         <button type="button" class="toast-btn" id="toast-action" hidden></button>
       </div>
     </div>
+
+    <!-- «الرفوف» (phase 12). Sultan chose them at the panel's foot (shape B,
+         report §7.1), then drew them as folders, each with its content on a
+         sheet standing out of it, «but smaller» (2026-12-02). A band above
+         the footer: one folder per rack. panel.js draws them from
+         `get_racks`; the band is gone while the racks are off. -->
+    <section class="rack-shelf" id="rack-shelf" hidden>
+      <div class="rack-rail" id="rack-rail" role="group" aria-label="الرفوف"></div>
+    </section>
 
     <footer class="panel-footer">
       <span class="footer-mark" aria-hidden="true"><span class="mark-base"></span><span class="mark-card"></span></span>

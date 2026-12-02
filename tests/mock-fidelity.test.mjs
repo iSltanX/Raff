@@ -75,6 +75,28 @@ test('the racks answer as Rust does: previews in memory, refusals by code', asyn
   await mockInvoke('update_settings', { settings: { racks: { count: 3 } } });
 });
 
+// المرحلة ١٢ تحاكي محرّك المرحلة ١١ إلى أن يُضمّ، بالعقد المقترح في
+// phase12-engine-contract.md: `paste_from_rack` يلصق ما على الرفّ، ويرفض
+// الفارغ بالرمز.
+test('the racks’ engine is played as agreed: a rack pastes, an empty one refuses', async () => {
+  await mockInvoke('put_on_rack', { n: 1, id: 'r1' });
+  await mockInvoke('put_on_rack', { n: 3, id: 'r3' });
+  assert.equal(await mockInvoke('paste_from_rack', { n: 1, plain: false }), true);
+  await assert.rejects(mockInvoke('paste_from_rack', { n: 2, plain: false }), /raff\/rack-empty/u);
+  await assert.rejects(mockInvoke('paste_from_rack', { n: 9, plain: true }), /raff\/no-such-rack/u);
+  // As Rust's `RackStore::keep` (ت١١٦): a smaller count empties what is past it.
+  await mockInvoke('update_settings', { settings: { racks: { count: 2 } } });
+  await mockInvoke('update_settings', { settings: { racks: { count: 3 } } });
+  const { racks } = await mockInvoke('get_racks');
+  assert.equal(racks[0].item.text, 'الاجتماع يوم الأحد الساعة ١٠ صباحًا في قاعة الإبداع');
+  assert.equal(racks[2].item, null, 'rack 3 went with the count');
+  // Turned off, they are all emptied.
+  await mockInvoke('update_settings', { settings: { racks: { enabled: false } } });
+  await assert.rejects(mockInvoke('paste_from_rack', { n: 1, plain: false }), /raff\/racks-off/u);
+  await mockInvoke('update_settings', { settings: { racks: { enabled: true } } });
+  assert.equal((await mockInvoke('get_racks')).racks[0].item, null);
+});
+
 test('clear_history empties history and keeps the shelf', async () => {
   await mockInvoke('clear_history');
   const { pinned, history } = await state();

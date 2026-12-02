@@ -92,6 +92,35 @@ const CHANGES = new Set([
 // «الرفوف» (م-ر١), in memory as in Rust, and as previews only (`racks.rs`).
 const MOCK_RACKS = new Map();
 
+// Design review (phase 12): `?racks=demo` starts with two racks filled, as the
+// engine (phase 11) leaves them after ⌃⌥⇧1 and ⌃⌥⇧2 in other apps; `?ax=off`
+// shows the panel without Accessibility.
+if (params.get('racks') === 'demo') {
+  MOCK_RACKS.set(1, {
+    type: 'text',
+    text: 'رقم الحوالة: SA03 8000 0000 6080 1016 7519',
+    sourceApp: 'الملاحظات',
+    placedAt: now - 3 * MIN,
+    hasImage: false,
+  });
+  MOCK_RACKS.set(2, {
+    type: 'link',
+    text: 'https://github.com/iSltanX/Raff/blob/main/PRIVACY.md',
+    sourceApp: 'Safari',
+    placedAt: now - 8 * MIN,
+    hasImage: false,
+  });
+}
+const MOCK_AX_TRUSTED = params.get('ax') !== 'off';
+// `?paste=needed`: macOS asks before every read of the clipboard (phase 4).
+const MOCK_PASTE_PERMISSION_NEEDED = params.get('paste') === 'needed';
+
+/** `RackStore::keep` (ت١١٦): a rack no window shows does not stay. */
+function keepRacks() {
+  const count = SETTINGS.racks.enabled ? SETTINGS.racks.count : 0;
+  for (const n of [...MOCK_RACKS.keys()]) if (n > count) MOCK_RACKS.delete(n);
+}
+
 function countUse(id, counter) {
   if (!SETTINGS.learningEnabled) return;
   const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === id);
@@ -185,13 +214,13 @@ function answer(cmd, args) {
         pinned: PINNED,
         history: RECENT,
         settings: SETTINGS,
-        axTrusted: true,
+        axTrusted: MOCK_AX_TRUSTED,
         version: '6.0.1',
         captureAlive: true,
         capturePause: { kind: MOCK_PAUSE, minutesLeft: MOCK_PAUSE === 'timed' ? 12 : null },
         unreadableLayer: false,
         unreadableSettings: MOCK_UNREADABLE_SETTINGS,
-        pastePermissionNeeded: false,
+        pastePermissionNeeded: MOCK_PASTE_PERMISSION_NEEDED,
       }));
     case 'get_settings':
       return Promise.resolve(structuredClone({
@@ -201,7 +230,7 @@ function answer(cmd, args) {
         unreadableSettings: MOCK_UNREADABLE_SETTINGS,
         captureAlive: true,
         capturePause: { kind: MOCK_PAUSE, minutesLeft: MOCK_PAUSE === 'timed' ? 12 : null },
-        pastePermissionNeeded: false,
+        pastePermissionNeeded: MOCK_PASTE_PERMISSION_NEEDED,
       }));
     case 'resume_capture':
       MOCK_PAUSE = 'off';
@@ -344,6 +373,7 @@ function answer(cmd, args) {
       const { racks, ...rest } = args.settings ?? {};
       Object.assign(SETTINGS, rest);
       if (racks) Object.assign(SETTINGS.racks, racks);
+      keepRacks();
       if (SETTINGS.captureEnabled) MOCK_UNREADABLE_SETTINGS = false;
       return Promise.resolve(null);
     }
@@ -373,6 +403,17 @@ function answer(cmd, args) {
       if (!(args.n >= 1 && args.n <= 9)) return Promise.reject('raff/no-such-rack');
       MOCK_RACKS.delete(args.n);
       return Promise.resolve(null);
+    // The engine (phase 11), played until it is merged, by the contract in
+    // phase12-engine-contract.md: what is on the rack is pasted where the
+    // panel was opened from — here, nowhere — and the panel goes.
+    case 'paste_from_rack':
+      if (!SETTINGS.racks.enabled) return Promise.reject('raff/racks-off');
+      if (!(args.n >= 1 && args.n <= SETTINGS.racks.count)) return Promise.reject('raff/no-such-rack');
+      // Empty before Accessibility, in the panel's order: an empty rack has
+      // nothing to paste, with the permission or without it.
+      if (!MOCK_RACKS.has(args.n)) return Promise.reject('raff/rack-empty');
+      if (!MOCK_AX_TRUSTED) return Promise.reject('raff/needs-accessibility');
+      return Promise.resolve(true);
     // Nothing clashes in the browser: no other shortcuts to meet.
     case 'check_hotkey':
       return Promise.resolve([]);

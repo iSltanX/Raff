@@ -834,6 +834,306 @@ mark {
   color: var(--ink-3);
 }
 
+/* ─── «الرفوف» (phase 12) ─────────────────────────────────────────────────
+   Sultan chose the racks at the panel's foot (shape B, report §7.1), then
+   drew them as folders, each with what it holds on a sheet standing out of
+   it, «but smaller» (2026-12-02). A band above the footer, one folder per
+   rack, all the same width. Flat, as the rest: tone and a 1px line, no
+   shadow, no gradient. The front is quiet grey; with a row selected every
+   front turns teal and carries the key that puts the row there (ت١١٢). An
+   empty rack is drawn in dashes: a sheet and a front still to fill. */
+
+.rack-shelf {
+  flex: none;
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--line);
+}
+
+.rack-rail {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-8);
+}
+
+.rack-chip {
+  position: relative;
+  display: block;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+}
+
+/* The sheet: what is on the rack, standing out of the folder. */
+.rack-sheet {
+  position: absolute;
+  inset-inline: var(--space-8);
+  top: 0;
+  height: 28px;
+  padding: 3px var(--space-4) 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px 6px 0 0;
+  background: var(--bg-raised);
+  font-size: var(--text-small);
+  line-height: var(--line-tight);
+}
+
+.rack-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+/* The front: the kind, the rack's name, its key. The dip at its top edge is
+   the folder's mouth, the sheet showing through it. */
+.rack-front {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  /* A shape, not a shade: a half ellipse cut out of a solid layer (CSP
+     allows `data:` images; the flat contract allows one-colour layers). */
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 12'%3E%3Cellipse cx='20' cy='0' rx='20' ry='6'/%3E%3C/svg%3E") 50% 0 / 40px 12px no-repeat,
+    linear-gradient(#000, #000);
+  -webkit-mask-composite: xor;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 12'%3E%3Cellipse cx='20' cy='0' rx='20' ry='6'/%3E%3C/svg%3E") 50% 0 / 40px 12px no-repeat,
+    linear-gradient(#000, #000);
+  mask-composite: exclude;
+}
+
+.rack-kind {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+}
+
+.rack-kind .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.rack-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: var(--line-tight);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rack-key {
+  flex: none;
+  height: 18px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--bg-raised);
+  font-size: var(--text-caption);
+  color: var(--ink-2);
+}
+
+.rack-chip:hover .rack-front {
+  border-color: var(--line-input);
+}
+
+.rack-chip:active .rack-front {
+  background: var(--bg-pressed);
+}
+
+.rack-chip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Empty: dashes, and a plus where the kind would be. */
+.rack-chip.is-empty .rack-sheet {
+  /* One dashed outline, the front's: two would cross. */
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.rack-chip.is-empty .rack-front {
+  border: 1px dashed var(--line-input);
+  background: transparent;
+  -webkit-mask: none;
+  mask: none;
+}
+
+.rack-chip.is-empty .rack-name {
+  color: var(--ink-2);
+}
+
+.rack-kind.is-empty {
+  position: relative;
+}
+
+.rack-kind.is-empty::before,
+.rack-kind.is-empty::after {
+  content: '';
+  position: absolute;
+  inset: 7px 3px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.rack-kind.is-empty::after {
+  inset: 3px 7px;
+}
+
+/* A row is selected: every folder is where it can go. */
+.rack-chip.is-target .rack-front {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rack-chip.is-target.is-empty .rack-front {
+  border-style: dashed;
+}
+
+.rack-chip.is-target .rack-kind {
+  color: var(--accent-ink);
+}
+
+.rack-chip.is-target .rack-key {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* The folder a row was just put in, lit for a moment. */
+.rack-chip.is-glint .rack-sheet {
+  border-color: var(--accent);
+}
+
+.rack-chip.is-glint .rack-front {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rack-front,
+  .rack-sheet {
+    transition:
+      background-color 420ms var(--ease),
+      border-color 420ms var(--ease);
+  }
+}
+
+/* More racks than three: the number alone on the front, the key in the
+   tooltip and the name. */
+.rack-rail.is-compact .rack-key,
+.rack-rail.is-compact .rack-kind {
+  display: none;
+}
+
+.rack-rail.is-compact .rack-name {
+  text-align: center;
+}
+
+.rack-rail.is-compact .rack-sheet {
+  inset-inline: var(--space-8);
+}
+
+/* A row dragged onto a folder (Sultan, 2026-12-02: «نعم، السحب»): a copy of
+   its words follows the pointer, a sheet like the folders' own, and the
+   folder under it lights whole. */
+.drag-ghost {
+  position: fixed;
+  z-index: 10;
+  max-width: 200px;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  color: var(--ink);
+  font-size: var(--text-small);
+  line-height: var(--line-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.panel.is-dragging-row,
+.panel.is-dragging-row * {
+  cursor: grabbing;
+}
+
+.rack-chip.is-drop .rack-sheet {
+  border-color: var(--accent);
+}
+
+.rack-chip.is-drop .rack-front {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.rack-chip.is-drop .rack-name,
+.rack-chip.is-drop .rack-kind {
+  color: var(--on-accent);
+}
+
+.rack-chip.is-drop .rack-key {
+  background: var(--bg-raised);
+  color: var(--accent-ink);
+}
+
+/* The toasts rise above the band while it is there: its 48 and its 16. */
+.panel.has-racks .panel-feedback {
+  bottom: calc(48px + 65px);
+}
+
+/* No Accessibility: a paste from a rack cannot be pressed (ت١١١). */
+.rack-access {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  align-self: flex-end;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--warning);
+}
+
+.rack-access:hover {
+  background: var(--bg-hover);
+}
+
+.rack-access:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.rack-access .icon {
+  width: 16px;
+  height: 16px;
+}
+
 /* ─── Images: a grid of cards (Figma Item Card 35:301, panel 39:1073) ──── */
 
 .items-list.is-grid {
