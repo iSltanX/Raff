@@ -178,3 +178,29 @@ test('a locked rack: «مقفل» on its card, «••••» kept from VoiceO
   assert.equal(text.getAttribute('aria-hidden'), 'true');
   assert.equal(card.querySelector('.sw-source').textContent, '');
 });
+
+// RA-007: the chosen card's kind and source (`--ink-3`, 11px) read at AA in
+// both appearances, as the panel's selected row does on `--bg-selected`.
+test('the chosen card: its kind and source read at 4.5:1 or more, Light and Dark', () => {
+  const tokens = read('src/tokens.css');
+  const css = read('src/switcher.css');
+  const scope = (name) => tokens.match(new RegExp(`${name.replace(/[[\]]/gu, '\\$&')}\\s*\\{([^}]*)\\}`, 'u'))?.[1] ?? '';
+  const value = (body, name) => body.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6});`, 'u'))?.[1];
+  const luminance = (hex) => {
+    const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const chosen = css.match(/\.sw-card\[aria-selected='true'\]\s*\{([^}]*)\}/u)?.[1] ?? '';
+  const ground = chosen.match(/background:\s*var\((--[\w-]+)\)/u)?.[1];
+  assert.ok(ground, 'the chosen card has a ground of its own');
+  for (const name of [':root', ":root[data-appearance='dark']"]) {
+    const body = scope(name);
+    const ratio = contrast(value(body, '--ink-3'), value(body, ground));
+    assert.ok(ratio >= 4.5, `${name}: --ink-3 on ${ground} is ${ratio.toFixed(2)}:1`);
+  }
+});

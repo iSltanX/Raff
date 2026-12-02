@@ -49,8 +49,11 @@ body {
   border-radius: var(--radius-lg);
 }
 
+/* The panel's selected ground, made for the secondary text to read on it at
+   AA (`tokens.css`); `--accent-soft` is the segment's, and left it at 4.43:1
+   in Light (RA-007). */
 .sw-card[aria-selected='true'] {
-  background: var(--accent-soft);
+  background: var(--bg-selected);
   border: 2px solid var(--accent);
   padding: 7px 9px;
 }
