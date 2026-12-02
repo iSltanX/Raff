@@ -286,21 +286,34 @@ fn paste_steps(n: u8, back: Pose) -> Vec<Step> {
 }
 
 /// `glow(n)`: no motion in space; the rack's tooth alone at full strength.
-fn glow(n: u8) -> Vec<Step> {
-    vec![
-        step(p(), 50.0),
-        step(p().hi(n).dim(0.32), 120.0).hold(420.0),
-        step(p().dim(1.0).hi(0), 160.0),
-    ]
+fn glow(n: u8, rest: Pose, reduce_motion: bool) -> Vec<Step> {
+    at_rest_then(rest, reduce_motion, |q| q.hi(n), p().hi(0))
 }
 
 /// `take(n)`: a paste without motion; the tooth it was taken from dims alone.
-fn take(n: u8) -> Vec<Step> {
-    vec![
-        step(p(), 50.0),
-        step(p().lo(n).dim(0.32), 120.0).hold(420.0),
-        step(p().dim(1.0).lo(0), 160.0),
-    ]
+fn take(n: u8, rest: Pose, reduce_motion: bool) -> Vec<Step> {
+    at_rest_then(rest, reduce_motion, |q| q.lo(n), p().lo(0))
+}
+
+/// The tooth `on` singles out for 120 + 420 ms, then `off` over 160 ms — the
+/// bird come to rest in its mode first: over those 120 ms, or at once at 50
+/// ms under Reduce Motion. From rest nothing moves in space; from a landing
+/// the cue cut short, the landing ends (RA-006).
+fn at_rest_then(
+    rest: Pose,
+    reduce_motion: bool,
+    on: impl Fn(Patch) -> Patch,
+    off: Patch,
+) -> Vec<Step> {
+    let mut steps = vec![step(p(), 50.0)];
+    if reduce_motion {
+        steps.push(step(Patch::all(rest), 0.0));
+        steps.push(step(on(p()).dim(0.32), 120.0).hold(420.0));
+    } else {
+        steps.push(step(on(Patch::all(rest)).dim(0.32), 120.0).hold(420.0));
+    }
+    steps.push(step(off.dim(1.0), 160.0));
+    steps
 }
 
 /// `snap(to)`: the change at once, at 50 ms.
@@ -379,9 +392,10 @@ fn mode_steps(from: &Pose, base: Mode, target: Mode, reduce_motion: bool) -> Vec
 /// - Reduce Motion: a copy glows and a paste takes whatever the mode, and
 ///   modes snap.
 ///
-/// `glow` and `take` touch neither gap, tilt, dx nor rot, so the pose in
-/// space stays as in `from`. `n` is a tooth from 1 to 3; any other number
-/// singles none out.
+/// From rest, `glow` and `take` touch neither gap, tilt, dx nor rot; from a
+/// pose a landing left halfway they bring the bird to rest in its mode, over
+/// the glow's 120 ms or at once under Reduce Motion (RA-006). `n` is a tooth
+/// from 1 to 3; any other number singles none out.
 pub fn plan(from: &Pose, base: Mode, cue: Cue, reduce_motion: bool) -> (Timeline, Mode) {
     let flying = base == Mode::Run && !reduce_motion;
     match cue {
@@ -389,7 +403,7 @@ pub fn plan(from: &Pose, base: Mode, cue: Cue, reduce_motion: bool) -> (Timeline
             let steps = if flying {
                 copy_steps(n, Pose::RUN)
             } else {
-                glow(n)
+                glow(n, base.rest(), reduce_motion)
             };
             (Timeline::new(*from, &steps), base)
         }
@@ -397,7 +411,7 @@ pub fn plan(from: &Pose, base: Mode, cue: Cue, reduce_motion: bool) -> (Timeline
             let steps = if flying {
                 paste_steps(n, Pose::RUN)
             } else {
-                take(n)
+                take(n, base.rest(), reduce_motion)
             };
             (Timeline::new(*from, &steps), base)
         }
@@ -508,19 +522,11 @@ mod tests {
                         if (a0.hi, a0.lo) != (from.hi, from.lo) && from.dim == 1.0 {
                             assert_eq!(render_rgba(&a0, 2), render_rgba(&from, 2));
                         }
+                        // A copy or a paste ends at rest in the mode, from
+                        // a pose a motion left halfway too (RA-006).
                         let expect = match cue {
                             Cue::Mode(m) => m.rest(),
-                            _ if base == Mode::Run && !reduce => Pose::RUN,
-                            Cue::Copy(_) => Pose {
-                                dim: 1.0,
-                                hi: 0,
-                                ..from
-                            },
-                            _ => Pose {
-                                dim: 1.0,
-                                lo: 0,
-                                ..from
-                            },
+                            _ => base.rest(),
                         };
                         assert!(
                             approx(&tl.end(), &expect),
@@ -623,8 +629,39 @@ mod tests {
         }
     }
 
+    /// RA-006 (MO-1): a copy or a paste that cuts a landing short — to
+    /// paused, off or fault — leaves the bird at rest in its mode, its slash
+    /// or its «!» shown; and so does one that comes in the 50 ms before a
+    /// mode's snap under Reduce Motion.
+    #[test]
+    fn a_copy_or_paste_mid_landing_still_ends_at_rest_in_the_mode() {
+        for target in [Mode::Paused, Mode::Off, Mode::Fault] {
+            let (landing, base) = plan(&Pose::RUN, Mode::Run, Cue::Mode(target), false);
+            assert_eq!(base, target);
+            for at in [30.0, 100.0, 250.0] {
+                let from = landing.at(at);
+                for cue in [Cue::Copy(2), Cue::Paste(2)] {
+                    for reduce in [false, true] {
+                        let (tl, mode) = plan(&from, base, cue, reduce);
+                        assert_eq!(mode, target);
+                        assert!(
+                            approx(&tl.end(), &target.rest()),
+                            "{cue:?} {at} ms into {target:?} (reduce {reduce}): {:?}",
+                            tl.end()
+                        );
+                    }
+                }
+            }
+            let (snapping, base) = plan(&Pose::RUN, Mode::Run, Cue::Mode(target), true);
+            let (tl, _) = plan(&snapping.at(20.0), base, Cue::Copy(1), true);
+            assert!(approx(&tl.end(), &target.rest()), "{target:?} snapping");
+        }
+    }
+
     /// Reduce Motion, and a landed bird: a copy or a paste moves nothing in
-    /// space, and modes change at once at 50 ms.
+    /// space, and modes change at once at 50 ms. A pose a motion left
+    /// halfway comes to rest at once at 50 ms under Reduce Motion (RA-006):
+    /// a change, never a motion.
     #[test]
     fn nothing_moves_in_space_when_reduced_or_landed() {
         let mid = run(Cue::Copy(3)).at(170.0);
@@ -643,14 +680,12 @@ mod tests {
                     let mut singled = false;
                     while ms <= tl.total_ms() {
                         let v = tl.at(ms);
-                        assert_eq!(spatial(&v), spatial(&from), "{cue:?} from {base:?} at {ms}");
-                        assert_eq!(
-                            (v.alpha, v.slash, v.badge),
-                            (from.alpha, from.slash, from.badge)
-                        );
+                        let at = if ms < 50.0 { from } else { base.rest() };
+                        assert_eq!(spatial(&v), spatial(&at), "{cue:?} from {base:?} at {ms}");
+                        assert_eq!((v.alpha, v.slash, v.badge), (at.alpha, at.slash, at.badge));
                         match cue {
-                            Cue::Copy(_) => assert_eq!(v.lo, from.lo),
-                            _ => assert_eq!(v.hi, from.hi),
+                            Cue::Copy(_) => assert_eq!(v.lo, at.lo),
+                            _ => assert_eq!(v.hi, at.hi),
                         }
                         singled |= v.dim < 0.5 && (v.hi == n || v.lo == n);
                         ms += 1.0;
