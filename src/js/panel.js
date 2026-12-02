@@ -13,12 +13,13 @@ import {
   arabicDigits,
   dayBucket,
   filterItems,
-  hasTashkeel,
   highlightRanges,
   hotkeyDisplay,
   hotkeyRefusal,
   parseQuery,
   relativeTimeAr,
+  TRANSFORMS,
+  transformChanges,
 } from './logic.js';
 import { createHoverIntent } from './hover-intent.js';
 import {
@@ -127,6 +128,11 @@ let phase = 'loading';
 // nobody can see it, not that its JavaScript stopped: every capture used to
 // rebuild a thousand rows for an audience of no one.
 let isShown = false;
+
+/** «لصق محوَّلًا»: the item the open menu acts on (null while it is closed),
+ *  and its active transform. Up here because `render` asks about it. */
+let transformFor = null;
+let transformActive = -1;
 
 /** Hides the panel and records it, so incoming events stop costing a rebuild. */
 function hidePanel() {
@@ -1238,6 +1244,7 @@ function render() {
   try {
     renderCaptureStrip();
     renderList();
+    syncTransformMenu();
     // The preview shows what is listed: refilled, or closed if it is gone.
     if (previewWant) requestPreview(previewWant);
     restoreListFocus(held);
@@ -1799,11 +1806,11 @@ function chooseClicked(id, plain) {
  * taken. The next paste goes once this one is answered, whatever the answer. */
 let pasting = false;
 
-function paste(id, plain, bare = false) {
+function paste(id, plain, transform = null) {
   if (!id || pasting) return;
   pasting = true;
   api
-    .pasteItem(id, plain, bare)
+    .pasteItem(id, plain, transform)
     .finally(() => {
       pasting = false;
     })
@@ -2190,13 +2197,13 @@ filtersEl.addEventListener('keydown', (e) => {
 
 const previewEl = document.getElementById('preview');
 const previewKindEl = document.getElementById('preview-kind');
-const previewBareEl = previewEl.querySelector('[data-action="bare"]');
+const previewTransformEl = previewEl.querySelector('[data-action="transform"]');
 const previewLabelBtn = previewEl.querySelector('[data-action="label"]');
 const previewBareLabelRow = document.getElementById('preview-bare-label');
 
 /** The row of the two goes when neither is offered. */
 function syncBareLabelRow() {
-  previewBareLabelRow.hidden = previewBareEl.hidden && previewLabelBtn.hidden;
+  previewBareLabelRow.hidden = previewTransformEl.hidden && previewLabelBtn.hidden;
 }
 const previewLabelText = document.getElementById('preview-label-text');
 const labelForm = document.getElementById('preview-label-form');
@@ -2339,8 +2346,8 @@ function fillPreview(item) {
   const sameItem = previewEl.dataset.id === item.id;
   previewEl.dataset.id = item.id;
   previewEl.dataset.type = item.type;
-  // Only where there is something for it to drop.
-  previewBareEl.hidden = !hasSomethingToDrop(item.id);
+  // Only where a transform would change the item.
+  previewTransformEl.hidden = changingTransforms(item.id).length === 0;
   // A name is the shelf's (IMP-07). Another item closes an open field, and
   // the keyboard it had goes back to search.
   // So does the same item no longer pinned (unpinned with the field open).
@@ -2465,11 +2472,189 @@ previewEl.addEventListener('mousedown', (e) => {
   if (!isWritable(e.target)) e.preventDefault();
 });
 
-/** Whether «لصق بلا تشكيل» would change this item: the button's rule. */
-function hasSomethingToDrop(id) {
+// ─── «لصق محوَّلًا» (phase 10; Sultan's decisions of 2026-12-02) ──────────
+// ⌃⏎ (it was «لصق بلا تشكيل») opens seven transforms by the selected row. The
+// numbers are fixed, by the key's place so they work on the Arabic layout
+// too; one that would not change the item stays in its place, dimmed, and
+// the first that would is where ↵ starts — ⌃⏎ ↵ on text with tashkeel is
+// what ⌃⏎ was. With nothing to change, or a picture, ⌃⏎ is ⏎. Rust turns
+// the full text; this only asks logic.js which transforms change the item.
+
+const transformPop = document.getElementById('transform-pop');
+const transformMenu = document.getElementById('transform-menu');
+const transformItems = TRANSFORMS.map((t, index) => {
+  const el = document.createElement('div');
+  el.className = 'transform-item';
+  el.id = `transform-item-${index + 1}`;
+  el.setAttribute('role', 'menuitem');
+  el.setAttribute('aria-keyshortcuts', String(index + 1));
+  el.setAttribute('aria-label', t.label);
+  el.dataset.transform = t.id;
+  const key = document.createElement('bdi');
+  key.className = 'transform-key';
+  key.setAttribute('aria-hidden', 'true');
+  key.textContent = String(index + 1);
+  const label = document.createElement('span');
+  label.className = 'transform-label';
+  label.textContent = t.label;
+  const example = document.createElement('span');
+  example.className = 'transform-example';
+  example.setAttribute('aria-hidden', 'true');
+  if (Array.isArray(t.example)) {
+    const [before, after] = t.example.map((text) => {
+      const part = document.createElement('bdi');
+      part.textContent = text;
+      return part;
+    });
+    example.append(before, ' ← ', after);
+  } else if (t.example) {
+    example.textContent = t.example;
+  }
+  el.append(key, label, example);
+  transformMenu.append(el);
+  return el;
+});
+const TRANSFORM_GAP = 4;
+
+/** The transforms that would change this item: what the menu offers. A
+ *  long text reaches the panel cut (`PREVIEW_MAX_CHARS`) while Rust turns all
+ *  of it, so on a cut one every transform is offered — none is called
+ *  unchanged on the strength of a part (review 2026-12-02). */
+function changingTransforms(id) {
   const item = visible.find((entry) => entry.id === id);
-  return Boolean(item) && item.type !== 'image' && hasTashkeel(item.text);
+  if (!item || item.type === 'image') return [];
+  const cut = [...item.text].length > PREVIEW_TEXT_LIMIT;
+  return TRANSFORMS.filter((t) => cut || transformChanges(t.id, item.text)).map((t) => t.id);
 }
+
+const transformEnabled = (index) => transformItems[index]?.getAttribute('aria-disabled') === 'false';
+
+function setTransformActive(index) {
+  transformActive = index;
+  transformItems.forEach((el, i) => el.classList.toggle('is-active', i === index));
+  if (index >= 0) transformMenu.setAttribute('aria-activedescendant', transformItems[index].id);
+}
+
+/** The next offered transform `step` away, round the ends. */
+function moveTransformActive(step) {
+  const count = transformItems.length;
+  for (let k = 1; k <= count; k += 1) {
+    const index = (((transformActive + step * k) % count) + count) % count;
+    if (transformEnabled(index)) return setTransformActive(index);
+  }
+}
+
+/** Opens the menu for `id`; false when no transform would change it. */
+function openTransformMenu(id) {
+  const changing = new Set(changingTransforms(id));
+  if (changing.size === 0) return false;
+  transformFor = id;
+  previewTransformEl.setAttribute('aria-expanded', 'true');
+  for (const el of transformItems) {
+    el.setAttribute('aria-disabled', String(!changing.has(el.dataset.transform)));
+  }
+  transformPop.hidden = false;
+  placeTransformMenu();
+  setTransformActive(transformItems.findIndex((el) => changing.has(el.dataset.transform)));
+  transformMenu.focus({ preventScroll: true });
+  return true;
+}
+
+function closeTransformMenu({ refocus = true } = {}) {
+  if (transformFor === null) return;
+  transformFor = null;
+  previewTransformEl.setAttribute('aria-expanded', 'false');
+  setTransformActive(-1);
+  transformMenu.removeAttribute('aria-activedescendant');
+  transformPop.hidden = true;
+  if (refocus) searchEl.focus({ preventScroll: true });
+}
+
+function applyTransform(index) {
+  // A paste still answering (DS-001): the menu waits with the choice rather
+  // than closing on a press that would do nothing.
+  if (!transformEnabled(index) || pasting) return;
+  const id = transformFor;
+  const transform = transformItems[index].dataset.transform;
+  closeTransformMenu();
+  paste(id, false, transform);
+}
+
+/** Under the row it acts on, or over it where the list ends first. */
+function placeTransformMenu() {
+  const panelBox = panelEl.getBoundingClientRect();
+  const row = [...listEl.querySelectorAll('.row[data-id]')].find((el) => el.dataset.id === transformFor);
+  const bottom = listEl.getBoundingClientRect().bottom - panelBox.top;
+  const height = transformPop.offsetHeight;
+  let top = bottom - height - TRANSFORM_GAP;
+  if (row) {
+    const box = row.getBoundingClientRect();
+    const below = box.bottom - panelBox.top + TRANSFORM_GAP;
+    top = below + height <= bottom ? below : box.top - panelBox.top - TRANSFORM_GAP - height;
+  }
+  transformPop.style.top = `${Math.max(TRANSFORM_GAP, Math.round(top))}px`;
+}
+
+/** After a render: closed if its item is gone, beside its row again if not. */
+function syncTransformMenu() {
+  if (transformFor === null) return;
+  if (!visible.some((entry) => entry.id === transformFor)) closeTransformMenu();
+  else placeTransformMenu();
+}
+
+/** The menu owns the keyboard while it is open: nothing reaches the list,
+ *  the search or the panel's other keys. A held key is one press. */
+function transformMenuKey(e) {
+  e.preventDefault();
+  switch (e.key) {
+    case 'Escape':
+    case 'Tab':
+      closeTransformMenu();
+      return;
+    case 'ArrowDown':
+      moveTransformActive(1);
+      return;
+    case 'ArrowUp':
+      moveTransformActive(-1);
+      return;
+    case 'Home':
+      setTransformActive(transformItems.findIndex((_, i) => transformEnabled(i)));
+      return;
+    case 'End':
+      setTransformActive(transformItems.findLastIndex((_, i) => transformEnabled(i)));
+      return;
+  }
+  if (e.repeat) return;
+  if (e.key === 'Enter') {
+    applyTransform(transformActive);
+    return;
+  }
+  const digit = /^(?:Digit|Numpad)([1-9])$/u.exec(e.code);
+  if (digit && !e.metaKey && !e.ctrlKey && !e.altKey) applyTransform(Number(digit[1]) - 1);
+}
+
+// The mouse: resting on an item makes it the active one, a click pastes
+// it, and pressing never takes the keyboard from the menu.
+transformMenu.addEventListener('mousedown', (e) => e.preventDefault());
+transformMenu.addEventListener('mousemove', (e) => {
+  const index = transformItems.indexOf(e.target.closest?.('.transform-item'));
+  if (index >= 0 && index !== transformActive && transformEnabled(index)) setTransformActive(index);
+});
+transformMenu.addEventListener('click', (e) => {
+  const index = transformItems.indexOf(e.target.closest?.('.transform-item'));
+  if (index >= 0) applyTransform(index);
+});
+// A press anywhere else closes it, as a menu does — but its own button in
+// the preview toggles it, on the click.
+document.addEventListener(
+  'mousedown',
+  (e) => {
+    if (transformFor === null || transformPop.contains(e.target)) return;
+    if (previewTransformEl.contains(e.target)) return;
+    closeTransformMenu();
+  },
+  true
+);
 
 function openLabelField(id) {
   const item = [...state.pinned, ...state.history].find((entry) => entry.id === id);
@@ -2535,8 +2720,9 @@ previewEl.addEventListener('click', (e) => {
     case 'plain':
       paste(id, true);
       return;
-    case 'bare':
-      paste(id, false, true);
+    case 'transform':
+      if (transformFor === null) openTransformMenu(id);
+      else closeTransformMenu();
       return;
     case 'label':
       openLabelField(id);
@@ -2628,6 +2814,10 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => setQuickSlotsVisible(false));
 
 window.addEventListener('keydown', (e) => {
+  if (transformFor !== null) {
+    transformMenuKey(e);
+    return;
+  }
   if (e.key === 'Meta') {
     setQuickSlotsVisible(true);
     return;
@@ -2795,9 +2985,11 @@ window.addEventListener('keydown', (e) => {
       return;
     case 'Enter':
       e.preventDefault();
-      // ⌥⏎ = لصق كنص عادي، ⌃⏎ = لصق بلا تشكيل (IMP-06) — where there is
-      // something to drop, as the button; elsewhere it is ⏎.
-      if (!e.repeat) paste(selectedId, e.altKey, e.ctrlKey && !e.altKey && hasSomethingToDrop(selectedId));
+      if (e.repeat) return;
+      // ⌥⏎ = لصق كنص عادي. ⌃⏎ = «لصق محوَّلًا» (phase 10) where a transform
+      // would change the item, as the preview's button; elsewhere it is ⏎.
+      if (e.ctrlKey && !e.altKey && openTransformMenu(selectedId)) return;
+      paste(selectedId, e.altKey);
       return;
     case 'Escape':
       e.preventDefault();
@@ -2892,6 +3084,7 @@ on('panel://shown', async () => {
   // The strip says itself again to whoever opens the panel now.
   shownStripText = null;
   resetPreview();
+  closeTransformMenu({ refocus: false });
   setFilter('all');
   setQuickSlotsVisible(false);
   searchEl.focus();
@@ -2907,6 +3100,7 @@ on('panel://shown', async () => {
 on('panel://hidden', () => {
   diag('event:panel-hidden');
   endListPress();
+  closeTransformMenu({ refocus: false });
   isShown = false;
 }).catch((err) => diag('listen:failed', err));
 

@@ -7,14 +7,194 @@ export function arabicDigits(value) {
   return String(value).replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)]);
 }
 
-/** Whether «لصق بلا تشكيل» would change this text: harakat and their kin,
- * the superscript alef, Quranic marks or tatweel — the same set
- * `without_tashkeel` in paste.rs drops. A decomposed hamza or madda is part
- * of its letter, and ۝ ۞ ۩ are symbols, not marks. */
+// ─── «لصق محوَّلًا» (phase 10, Sultan's decisions of 2026-12-02) ──────────
+
+/** The seven ⌃⏎ offers, in the menu's order: a transform's number in the
+ * menu is its place here. Rust turns the full text at paste time
+ * (paste_arabic.rs); the panel only asks which of them would change an item
+ * (`transformChanges`). Both sides are held to
+ * tests/fixtures/arabic-transforms-vectors.json. `example` is shown beside
+ * the name: a before and after, a phrase, or nothing. */
+export const TRANSFORMS = [
+  { id: 'tashkeel', label: 'بلا تشكيل', example: ['مُحَمَّد', 'محمد'] },
+  { id: 'tatweel', label: 'بلا تطويل', example: ['الســلام', 'السلام'] },
+  { id: 'latin-digits', label: 'بأرقام لاتينية', example: ['١٢٣', '123'] },
+  { id: 'hindi-digits', label: 'بأرقام هندية', example: ['123', '١٢٣'] },
+  { id: 'bidi-marks', label: 'بلا علامات الاتجاه الخفية', example: null },
+  { id: 'steady', label: 'بترتيب لا ينقلب', example: 'في سطر إنجليزي' },
+  { id: 'layout', label: 'بتصحيح التخطيط', example: ['hgsghl', 'السلام'] },
+];
+
+const within = (ranges) => (ch) => {
+  const cp = ch.codePointAt(0);
+  return ranges.some(([lo, hi]) => cp >= lo && cp <= hi);
+};
+// The same ranges as paste_arabic.rs, character for character.
+const isArabicLetter = within([
+  [0x0620, 0x063f], [0x0641, 0x064a], [0x066e, 0x066f], [0x0671, 0x06d3],
+  [0x06d5, 0x06d5], [0x06ee, 0x06ef], [0x06fa, 0x06fc], [0x06ff, 0x06ff],
+  [0x0750, 0x077f], [0x08a0, 0x08c9], [0xfb50, 0xfd3d], [0xfd50, 0xfdc7],
+  [0xfdf0, 0xfdfb], [0xfe80, 0xfefc],
+]);
+// What «بلا تشكيل» drops besides tatweel. The combining madda and hamzas
+// stay (in decomposed text they spell أ إ آ), as do ۝ ۞ ۩ and the small
+// waw and yeh.
+const isTashkeel = within([
+  [0x064b, 0x0652], [0x0656, 0x065e], [0x0670, 0x0670], [0x06d6, 0x06dc],
+  [0x06df, 0x06e4], [0x06e7, 0x06e8], [0x06ea, 0x06ed],
+]);
+// The letters Apple's Arabic keyboard layouts type: what «بتصحيح التخطيط»
+// can turn back into a key (پ, say, has none).
+const isKeyedArabicLetter = within([[0x0621, 0x063a], [0x0641, 0x064a]]);
+const isKeptMark = within([[0x0610, 0x061a], [0x0653, 0x0655], [0x065f, 0x065f]]);
+const isBidiMark = within([[0x061c, 0x061c], [0x200e, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069]]);
+const isHebrewLetter = within([[0x05d0, 0x05ea], [0x05ef, 0x05f2], [0xfb1d, 0xfb1d], [0xfb1f, 0xfb28], [0xfb2a, 0xfb4f]]);
+const inRtlBlock = within([[0x0590, 0x08ff], [0xfb1d, 0xfdff], [0xfe70, 0xfeff]]);
+const TATWEEL = 'ـ';
+const WHITE = /\p{White_Space}/u;
+const ALPHABETIC = /\p{Alphabetic}/u;
+const LATIN_LETTER = /[A-Za-z]/;
+const DIGIT = /[0-9]/;
+const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/u;
+
+/** Which tatweels join two letters: only those go. One that ends a word
+ * stays, as in «هـ» and «صـ», and so does one on its own. */
+function joiningTatweels(chars) {
+  const passes = (c) => c === TATWEEL || isTashkeel(c) || isKeptMark(c);
+  const afterLetter = new Array(chars.length).fill(false);
+  let letter = false;
+  chars.forEach((c, i) => {
+    afterLetter[i] = letter;
+    if (!passes(c)) letter = isArabicLetter(c);
+  });
+  const joining = new Array(chars.length).fill(false);
+  letter = false;
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    if (chars[i] === TATWEEL) joining[i] = afterLetter[i] && letter;
+    if (!passes(chars[i])) letter = isArabicLetter(chars[i]);
+  }
+  return joining;
+}
+
+function withoutTashkeel(text) {
+  const chars = Array.from(text);
+  const joining = joiningTatweels(chars);
+  return chars.filter((c, i) => !joining[i] && !isTashkeel(c)).join('');
+}
+
+function withoutTatweel(text) {
+  const chars = Array.from(text);
+  const joining = joiningTatweels(chars);
+  return chars.filter((_, i) => !joining[i]).join('');
+}
+
+function latinDigits(text) {
+  return Array.from(text, (c) => {
+    const cp = c.codePointAt(0);
+    if (cp >= 0x0660 && cp <= 0x0669) return String(cp - 0x0660);
+    if (cp >= 0x06f0 && cp <= 0x06f9) return String(cp - 0x06f0);
+    return { '٫': '.', '٬': ',', '٪': '%' }[c] ?? c;
+  }).join('');
+}
+
+/** How many points the number around `at` has: digits, points and commas. */
+function pointsInNumber(word, at) {
+  const part = (c) => DIGIT.test(c) || c === '.' || c === ',';
+  let start = at;
+  while (start > 0 && part(word[start - 1])) start -= 1;
+  let end = at;
+  while (end < word.length && part(word[end])) end += 1;
+  return word.slice(start, end).filter((c) => c === '.').length;
+}
+
+function toHindi(word) {
+  const digit = (k) => k >= 0 && k < word.length && DIGIT.test(word[k]);
+  return word
+    .map((c, k) => {
+      if (DIGIT.test(c)) return ARABIC_DIGITS[Number(c)];
+      if (c === '.' && digit(k - 1) && digit(k + 1) && pointsInNumber(word, k) === 1) return '٫';
+      if (c === ',' && digit(k - 1) && digit(k + 1) && digit(k + 2) && digit(k + 3) && !digit(k + 4)) return '٬';
+      if (c === '%' && digit(k - 1)) return '٪';
+      return c;
+    })
+    .join('');
+}
+
+/** A word with a Latin letter stays (H2O, a link, an address), and so does a
+ * number right after a Latin word of two letters or more across spaces alone
+ * («iPhone 15», Sultan, 2026-12-02). */
+function hindiDigits(text) {
+  const chars = Array.from(text);
+  let out = '';
+  let afterLatinWord = false;
+  let i = 0;
+  while (i < chars.length) {
+    if (WHITE.test(chars[i])) {
+      if (LINE_BREAK.test(chars[i])) afterLatinWord = false;
+      out += chars[i];
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < chars.length && !WHITE.test(chars[i])) i += 1;
+    const word = chars.slice(start, i);
+    const latin = word.filter((c) => LATIN_LETTER.test(c)).length;
+    out += latin > 0 || (afterLatinWord && DIGIT.test(word[0])) ? word.join('') : toHindi(word);
+    afterLatinWord = latin >= 2 && LATIN_LETTER.test(word[word.length - 1]);
+  }
+  return out;
+}
+
+const RLM = '‏';
+const LRM = '‎';
+const RLI = '⁧';
+const LRI = '⁦';
+const PDI = '⁩';
+
+/** A line with Arabic in it, between a mark and an isolate of the direction
+ * most of its letters read in (Arabic wins a tie). */
+function steadyLine(line) {
+  const end = line.endsWith('\r') ? '\r' : '';
+  const body = end ? line.slice(0, -1) : line;
+  const wrapped =
+    (body.startsWith(RLM + RLI) || body.startsWith(LRM + LRI)) && body.endsWith(PDI);
+  const chars = Array.from(body);
+  if (wrapped || !chars.some(isArabicLetter)) return line;
+  const rtl = chars.filter((c) => isArabicLetter(c) || isHebrewLetter(c)).length;
+  const ltr = chars.filter((c) => ALPHABETIC.test(c) && !inRtlBlock(c)).length;
+  return rtl >= ltr ? `${RLM}${RLI}${body}${PDI}${end}` : `${LRM}${LRI}${body}${PDI}${end}`;
+}
+
+const TURN = {
+  tashkeel: withoutTashkeel,
+  tatweel: withoutTatweel,
+  'latin-digits': latinDigits,
+  'hindi-digits': hindiDigits,
+  'bidi-marks': (text) => Array.from(text).filter((c) => !isBidiMark(c)).join(''),
+  steady: (text) => text.split('\n').map(steadyLine).join('\n'),
+};
+
+/** The text a transform turns `text` into, as Rust pastes it; `null` for an
+ * unknown id and for «بتصحيح التخطيط», whose key tables live in the system. */
+export function transformText(id, text) {
+  const turn = TURN[id];
+  return turn ? turn(String(text ?? '')) : null;
+}
+
+/** Whether a transform would change this text: what the menu offers.
+ * «بتصحيح التخطيط» is offered wherever there is a letter a keyboard layout
+ * types: a Latin one, or an Arabic one Apple's Arabic layouts have a key for. */
+export function transformChanges(id, text) {
+  const value = String(text ?? '');
+  if (id === 'layout') return Array.from(value).some((c) => LATIN_LETTER.test(c) || isKeyedArabicLetter(c));
+  const turned = transformText(id, value);
+  return turned !== null && turned !== value;
+}
+
+/** Whether «بلا تشكيل» would change this text: harakat and their kin, the
+ * superscript alef, Quranic marks, or a tatweel between two letters. */
 export function hasTashkeel(text) {
-  return /[\u064B-\u0652\u0656-\u065E\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED\u0640]/u.test(
-    String(text ?? '')
-  );
+  return transformChanges('tashkeel', text);
 }
 
 const ARABIC_MONTHS = [

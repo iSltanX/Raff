@@ -14,6 +14,15 @@ use tauri_nspanel::ManagerExt;
 use crate::storage::{ItemKind, Usage};
 use crate::{macos, panel, AppState};
 
+// Beside this file, not under paste/: the source contracts in tests/ read
+// src-tauri/src one level deep.
+#[path = "paste_arabic.rs"]
+mod arabic;
+#[path = "paste_keyboard.rs"]
+mod keyboard;
+
+pub use arabic::Transform;
+
 /// How long we give macOS to move focus back before synthesizing ⌘V.
 const ACTIVATE_DELAY_MS: u64 = 150;
 /// How long a paste may take to start before it is called off.
@@ -29,35 +38,9 @@ pub enum Form {
     Rich,
     /// «لصق كنص عادي»: the text alone.
     Plain,
-    /// «الصق بلا تشكيل» (IMP-06): the text alone, without its harakat and
-    /// tatweel. The stored item is not changed.
-    Bare,
-}
-
-/// The text without what «بلا تشكيل» drops — combining marks only: the
-/// harakat (U+064B–U+0652) and their relatives (U+0656–U+065E), the
-/// superscript alef (U+0670), the Quranic annotation marks (U+06D6–U+06DC,
-/// U+06DF–U+06E4, U+06E7–U+06E8, U+06EA–U+06ED) and tatweel (U+0640).
-///
-/// The combining madda and hamzas (U+0653–U+0655, U+065F) stay: in
-/// decomposed text they are how أ إ آ are spelled. So do the Quranic signs
-/// that are symbols (۝ ۞ ۩) and the small waw and yeh. Letters, digits,
-/// punctuation and every other script pass unchanged. `hasTashkeel` in
-/// logic.js draws the same line.
-pub fn without_tashkeel(text: &str) -> String {
-    text.chars()
-        .filter(|c| {
-            !matches!(c,
-                '\u{064B}'..='\u{0652}'
-                    | '\u{0656}'..='\u{065E}'
-                    | '\u{0670}'
-                    | '\u{06D6}'..='\u{06DC}'
-                    | '\u{06DF}'..='\u{06E4}'
-                    | '\u{06E7}'..='\u{06E8}'
-                    | '\u{06EA}'..='\u{06ED}'
-                    | '\u{0640}')
-        })
-        .collect()
+    /// «لصق محوَّلًا» (phase 10; «الصق بلا تشكيل», IMP-06, is its first): the
+    /// text alone, turned by one transform. The stored item is not changed.
+    Transformed(Transform),
 }
 
 /// Writes an item to the pasteboard in `form`. Returns false when the id is
@@ -66,6 +49,12 @@ pub fn without_tashkeel(text: &str) -> String {
 /// Blocking: it reads the image file and may wait for a poll to finish its
 /// read (`OwnWrites`), so it is only called from commands off the main thread.
 pub fn write_item_to_clipboard(app: &AppHandle, id: &str, form: Form) -> bool {
+    write_item(app, id, form, None)
+}
+
+/// `write_item_to_clipboard`, with the keyboard tables «بتصحيح التخطيط»
+/// needs, read before the store is locked (`keyboard::current_map`).
+fn write_item(app: &AppHandle, id: &str, form: Form, layout: Option<&keyboard::LayoutMap>) -> bool {
     let state = app.state::<AppState>();
     let (kind, text, html, rtf, image) = {
         let store = crate::lock_store(&state.store);
@@ -76,8 +65,14 @@ pub fn write_item_to_clipboard(app: &AppHandle, id: &str, form: Form) -> bool {
             .image_file
             .as_ref()
             .and_then(|f| crate::storage::image_path(&store.images_dir(), f));
-        if form == Form::Bare {
-            (item.kind, without_tashkeel(&item.text), None, None, image)
+        if let Form::Transformed(t) = form {
+            (
+                item.kind,
+                arabic::apply(t, &item.text, layout),
+                None,
+                None,
+                image,
+            )
         } else if form == Form::Plain {
             (item.kind, item.text.clone(), None, None, image)
         } else {
@@ -147,7 +142,13 @@ pub async fn paste_item(app: &AppHandle, id: &str, form: Form) -> Result<PasteOu
     if macos::clipboard_inert() {
         return Err(crate::commands::err::CLIPBOARD_OFF.into());
     }
-    if !write_item_to_clipboard(app, id, form) {
+    // The tables are read now, with nothing locked: they are read on the
+    // main thread, which may itself be waiting for the store.
+    let layout = match form {
+        Form::Transformed(Transform::Layout) => Some(layout_tables().await?),
+        _ => None,
+    };
+    if !write_item(app, id, form, layout.as_ref()) {
         crate::startup_trace::mark("PASTE write_item_to_clipboard FAILED (unknown id)");
         return Err(crate::commands::err::NOT_FOUND.into());
     }
@@ -441,6 +442,16 @@ fn bump_paste_signals(app: &AppHandle, id: &str) {
 fn paste_failed(detail: impl std::fmt::Display) -> String {
     eprintln!("raff: paste failed: {detail}");
     crate::commands::err::PASTE_FAILED.to_string()
+}
+
+/// The keyboard tables «بتصحيح التخطيط» needs, waited for off the async
+/// runtime: the main thread reads them (`keyboard::current_map`), and may
+/// take up to its patience to.
+async fn layout_tables() -> Result<keyboard::LayoutMap, String> {
+    tauri::async_runtime::spawn_blocking(keyboard::current_map)
+        .await
+        .map_err(paste_failed)?
+        .map_err(paste_failed)
 }
 
 pub fn bump_copy_signals(app: &AppHandle, id: &str) {
@@ -751,46 +762,6 @@ mod tests {
         assert_eq!(
             json(PasteOutcome::TargetTaken),
             serde_json::json!("targetTaken")
-        );
-    }
-
-    /// IMP-06: harakat, tatweel and their kin go; the words stay.
-    #[test]
-    fn bare_text_keeps_the_letters_and_drops_the_tashkeel() {
-        assert_eq!(without_tashkeel("مُحَمَّدٌ"), "محمد");
-        assert_eq!(without_tashkeel("الســـلام عليكم"), "السلام عليكم");
-        assert_eq!(without_tashkeel("رَحْمَٰن"), "رحمن", "the superscript alef too");
-        assert_eq!(
-            without_tashkeel("صَلَّى ٱللَّهُ ۖ"),
-            "صلى ٱلله ",
-            "the Quranic marks too"
-        );
-        let untouched = "Rust 1.96، والأرقام ١٢٣، و«علامات» — ok?";
-        assert_eq!(without_tashkeel(untouched), untouched);
-        assert_eq!(
-            without_tashkeel("إِنَّ أُمَّ آمِنَةٍ"),
-            "إن أم آمنة",
-            "hamza and madda are letters"
-        );
-    }
-
-    /// Review 2026-10-22: decomposed text (NFD, as macOS file names and some
-    /// tools give it) spells أ إ آ as alef plus a combining hamza or madda —
-    /// part of the letter, not tashkeel. And the Quranic signs that are
-    /// symbols, not marks (۝ ۞ ۩), and the small waw and yeh, stay.
-    #[test]
-    fn bare_text_keeps_decomposed_hamza_and_quranic_symbols() {
-        let decomposed = "\u{0627}\u{0654}\u{064F}\u{0645} \u{0627}\u{0655}\u{0650}\u{0646} \u{0627}\u{0653}\u{0645}\u{0646} \u{0621}\u{065F}";
-        assert_eq!(
-            without_tashkeel(decomposed),
-            "\u{0627}\u{0654}\u{0645} \u{0627}\u{0655}\u{0646} \u{0627}\u{0653}\u{0645}\u{0646} \u{0621}\u{065F}"
-        );
-        let signs = "\u{06DD}١ \u{06DE} \u{06E9} \u{06E5}\u{06E6}";
-        assert_eq!(without_tashkeel(signs), signs);
-        assert_eq!(
-            without_tashkeel("\u{06D6}\u{06DC}\u{06DF}\u{06E4}\u{06E7}\u{06E8}\u{06EA}\u{06ED}"),
-            "",
-            "the marks still go"
         );
     }
 
