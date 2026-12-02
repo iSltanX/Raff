@@ -205,6 +205,26 @@ test('panel: the racks sit above the footer, and take a row from history', async
     assert.match(toast(), /الرفّ ١ فارغ/u);
   });
 
+  // As phase 11 answers (`5940967`): `false` when there is no app to paste
+  // into; a paste that fails after the panel went is the HUD's to say.
+  await t.test('no app to paste into is said; a failure after the panel went is the HUD’s', async () => {
+    fake.respond('paste_from_rack', () => false);
+    click(dom, chip(1));
+    await flush(6);
+    assert.match(toast(), /لم يُلصق من الرفّ ١/u);
+    assert.match(toast(), /لا تطبيق/u);
+    for (const code of ['raff/paste-failed', 'raff/clipboard-off']) {
+      fake.emit('panel://shown');
+      await flush(10);
+      const said = toast();
+      const shown = doc.getElementById('toast').hidden;
+      fake.respond('paste_from_rack', () => Promise.reject(code));
+      click(dom, chip(2));
+      await flush(6);
+      assert.equal(doc.getElementById('toast').hidden === shown && toast() === said, true, `${code}: not said twice`);
+    }
+  });
+
   await t.test('a shortcut of one’s own works in the panel, before the panel’s own key', async () => {
     const own = structuredClone(SETTINGS);
     own.racks.shortcuts[0] = { copy: 'ctrl+alt+shift+1', paste: 'super+y' };

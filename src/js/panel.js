@@ -1563,10 +1563,18 @@ function rackFailure(err, n) {
     refresh();
   } else if (String(err) === 'raff/needs-accessibility') {
     offerRackAccess();
+  } else if (RACK_FAILURES_AFTER_HIDING.has(String(err))) {
+    // Failed after the panel went: the HUD says it (phase 11). Said here
+    // too, it would be said twice — the second time by a hidden panel, and
+    // «on the clipboard», which the engine has put back.
+    diag('rack-paste:failed-after-hiding', err);
   } else {
     showToast(errorMessage(err), PIN_TOAST_MS, 'error');
   }
 }
+
+/** What a paste from a rack fails with once the panel has gone (phase 11). */
+const RACK_FAILURES_AFTER_HIDING = new Set(['raff/paste-failed', 'raff/clipboard-off']);
 
 /** «الصق من الرفّ ن»: a chip's click or the paste shortcut, through the
  *  engine. One paste at a time, the history's included (DS-001). */
@@ -1593,14 +1601,11 @@ function pasteFromRack(n, plain) {
       pasting = false;
     })
     .then((pasted) => {
-      // Pasted: Rust hides the panel. Otherwise say what is known, and not
-      // that it waits on the clipboard: the engine puts the clipboard back.
+      // Pasted: Rust hides the panel. `false` (phase 11, `5940967`): no app
+      // to paste into — the panel was over رفّ itself, or the app in front
+      // changed. Not «on the clipboard»: the engine puts the clipboard back.
       if (pasted === true) return;
-      if (pasted === 'copiedOverRaff') {
-        showToast(`لم يُلصق من ${rackName(n)} لأن رفّ كان في المقدمة.`, ACCESS_TOAST_MS, 'error');
-      } else {
-        showToast(`لم يُلصق من ${rackName(n)}. أعد المحاولة.`, PIN_TOAST_MS, 'error');
-      }
+      showToast(`لم يُلصق من ${rackName(n)}: لا تطبيق يُلصق فيه الآن.`, ACCESS_TOAST_MS, 'error');
     })
     .catch((err) => rackFailure(err, n));
 }
