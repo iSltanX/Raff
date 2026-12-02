@@ -87,6 +87,8 @@ const CHANGES = new Set([
   'resume_capture',
   'put_on_rack',
   'clear_rack',
+  'seal_onto_rack',
+  'set_locked_confirm',
 ]);
 
 // «الرفوف» (م-ر١), as previews only (`racks.rs`): rack n → its items, first
@@ -142,14 +144,24 @@ function reconfigureRacks(before) {
     const kind = rackKind(n);
     if (was === kind) continue;
     const items = MOCK_RACKS.get(n) ?? [];
-    if (was === 'queue' && kind === 'normal') MOCK_RACKS.set(n, items.slice(0, 1));
-    else if (was === 'temporary') {
+    if (was === 'temporary' || was === 'locked') {
+      // A temporary rack never reaches the disk; a locked one would take its
+      // owner to open: both are emptied (المرحلة ١٣ب).
       MOCK_RACKS.delete(n);
       MOCK_EXPIRES.delete(n);
-    } else if (kind === 'temporary' && items.length) {
+    } else if (kind === 'locked') {
+      // Sealed as it stands, a queue's first alone: «••••» from here on.
+      if (items.length) MOCK_RACKS.set(n, [lockedItem(items[0].placedAt)]);
+    } else if (was === 'queue' && kind === 'normal') MOCK_RACKS.set(n, items.slice(0, 1));
+    else if (kind === 'temporary' && items.length) {
       MOCK_EXPIRES.set(n, Date.now() + SETTINGS.racks.temporaryMinutes * 60_000);
     }
   }
+}
+
+/** What `RackStore::views` shows of a locked rack's content: «••••» alone. */
+function lockedItem(placedAt = Date.now()) {
+  return { type: 'text', text: '••••', sourceApp: '', placedAt, hasImage: false };
 }
 
 /** `RackStore::expire_due`: a temporary rack past its time is empty. */
@@ -202,8 +214,15 @@ const SETTINGS = {
     kinds: Array.from({ length: 9 }, () => 'normal'),
     temporaryMinutes: 10,
     clearOnRestart: false,
+    // المرحلة ١٣ب: «اطلب التأكيد قبل الفتح».
+    lockedConfirm: true,
   },
 };
+
+// Design review (المرحلة ١٣ب): `?locked=none` is a Mac with no Secure Enclave;
+// `?away=N` says rack N was locked on another Mac.
+const MOCK_LOCKED_AVAILABLE = params.get('locked') !== 'none';
+const MOCK_AWAY = new Set((params.get('away') ?? '').split(',').filter(Boolean).map(Number));
 
 // Design review (المرحلة ١٣): `?kinds=temporary,queue` gives racks 1, 2, …
 // those kinds from the start, with what `?racks=demo` put on them.
@@ -213,15 +232,16 @@ if (params.get('kinds')) {
     .split(',')
     .slice(0, 9)
     .forEach((kind, i) => {
-      if (['normal', 'queue', 'temporary'].includes(kind)) SETTINGS.racks.kinds[i] = kind;
+      if (['normal', 'queue', 'temporary', 'locked'].includes(kind)) SETTINGS.racks.kinds[i] = kind;
     });
   for (const [n, items] of MOCK_RACKS) {
     if (rackKind(n) === 'temporary' && items.length) MOCK_EXPIRES.set(n, now + SETTINGS.racks.temporaryMinutes * 60_000);
+    if (rackKind(n) === 'locked' && items.length) MOCK_RACKS.set(n, [lockedItem(items[0].placedAt)]);
   }
 }
 
 const MOCK_DIAGNOSTICS = {
-  schema: 3,
+  schema: 4,
   build: 'debug',
   accessibility: 'granted',
   capture: { enabled: true, alive: true, paused: 'off' },
@@ -242,7 +262,8 @@ const MOCK_DIAGNOSTICS = {
       noRestoreCount: 0,
       chord: true,
       clearOnRestart: false,
-      kinds: { normal: 3, queue: 0, temporary: 0 },
+      lockedConfirm: true,
+      kinds: { normal: 3, queue: 0, temporary: 0, locked: 0 },
     },
   },
   counts: { history: 7, pinned: 1 },
@@ -457,14 +478,17 @@ function answer(cmd, args) {
         enabled: SETTINGS.racks.enabled,
         racks: Array.from({ length: SETTINGS.racks.count }, (_, i) => {
           const items = MOCK_RACKS.get(i + 1) ?? [];
+          const kind = rackKind(i + 1);
           return {
             n: i + 1,
-            kind: rackKind(i + 1),
+            kind,
             queued: items.length,
             expiresAt: items.length ? (MOCK_EXPIRES.get(i + 1) ?? null) : null,
             item: items[0] ?? null,
+            sealState: kind === 'locked' && items.length ? (MOCK_AWAY.has(i + 1) ? 'otherDevice' : 'ok') : null,
           };
         }),
+        lockedAvailable: MOCK_LOCKED_AVAILABLE,
       }));
     case 'put_on_rack': {
       const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
@@ -479,7 +503,11 @@ function answer(cmd, args) {
         hasImage: entry.type === 'image',
       };
       const kind = rackKind(args.n);
-      if (kind === 'queue') {
+      if (kind === 'locked') {
+        if (!MOCK_LOCKED_AVAILABLE) return Promise.reject('raff/locked-unavailable');
+        MOCK_RACKS.set(args.n, [lockedItem()]);
+        MOCK_AWAY.delete(args.n);
+      } else if (kind === 'queue') {
         // Added at the end; a full queue refuses, nothing is dropped.
         const items = MOCK_RACKS.get(args.n) ?? [];
         if (items.length >= MOCK_MAX_QUEUE) return Promise.reject('raff/queue-full');
@@ -496,6 +524,23 @@ function answer(cmd, args) {
       if (!(args.n >= 1 && args.n <= 9)) return Promise.reject('raff/no-such-rack');
       MOCK_RACKS.delete(args.n);
       MOCK_EXPIRES.delete(args.n);
+      MOCK_AWAY.delete(args.n);
+      return Promise.resolve(null);
+    // المرحلة ١٣ب: the secret field, sealed onto a locked rack; nothing of
+    // its text is kept, here as in Rust.
+    case 'seal_onto_rack':
+      if (!SETTINGS.racks.enabled) return Promise.reject('raff/racks-off');
+      if (!(args.n >= 1 && args.n <= SETTINGS.racks.count)) return Promise.reject('raff/no-such-rack');
+      if (rackKind(args.n) !== 'locked') return Promise.reject('raff/not-locked');
+      if (!String(args.text ?? '').trim()) return Promise.reject('raff/secret-invalid');
+      if (!MOCK_LOCKED_AVAILABLE) return Promise.reject('raff/locked-unavailable');
+      MOCK_RACKS.set(args.n, [lockedItem()]);
+      MOCK_AWAY.delete(args.n);
+      return Promise.resolve(null);
+    // Turning it off asks the owner in Rust; `?confirm=cancel` plays a decline.
+    case 'set_locked_confirm':
+      if (!args.on && params.get('confirm') === 'cancel') return Promise.reject('raff/locked-cancelled');
+      SETTINGS.racks.lockedConfirm = Boolean(args.on);
       return Promise.resolve(null);
     // The engine (phase 11), played until it is merged, by the contract in
     // phase12-engine-contract.md: what is on the rack is pasted where the
@@ -507,6 +552,7 @@ function answer(cmd, args) {
       // nothing to paste, with the permission or without it.
       expireRacks();
       if (!(MOCK_RACKS.get(args.n)?.length > 0)) return Promise.reject('raff/rack-empty');
+      if (rackKind(args.n) === 'locked' && MOCK_AWAY.has(args.n)) return Promise.reject('raff/locked-elsewhere');
       if (!MOCK_AX_TRUSTED) return Promise.reject('raff/needs-accessibility');
       // A queue lets go of its first once it is pasted.
       if (rackKind(args.n) === 'queue') MOCK_RACKS.get(args.n).shift();

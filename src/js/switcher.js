@@ -42,6 +42,7 @@ function hint(doc, parts) {
 export function kindLabel(rack) {
   if (rack.kind === 'queue') return rack.queued > 0 ? `طابور ${ar(rack.queued)}` : 'طابور';
   if (rack.kind === 'temporary') return 'مؤقت';
+  if (rack.kind === 'locked') return 'مقفل';
   return '';
 }
 
@@ -74,7 +75,10 @@ function card(doc, rack, chosen) {
   const text = doc.createElement('p');
   text.className = 'sw-text';
   text.dir = 'auto';
+  // A locked rack's text is «••••» from Rust; VoiceOver hears the card's
+  // name from Rust too («رفّ مقفل»), never the dots.
   text.textContent = !item ? 'فارغ' : item.hasImage ? 'صورة' : String(item.text ?? '');
+  if (rack.kind === 'locked') text.setAttribute('aria-hidden', 'true');
 
   const source = doc.createElement('span');
   source.className = 'sw-source';
@@ -139,6 +143,8 @@ const DEMO = [
   { n: 3, kind: 'normal', queued: 0, expiresAt: null, item: null },
   { n: 4, kind: 'temporary', queued: 1, expiresAt: 1, item: { type: 'text', text: 'رمز التحقق ٤٨٢٩١٧', sourceApp: 'Messages', placedAt: 0, hasImage: false } },
   { n: 5, kind: 'normal', queued: 1, expiresAt: null, item: { type: 'image', text: 'صورة 800×600', sourceApp: 'Preview', placedAt: 0, hasImage: true } },
+  // `?count=6`: a locked rack (المرحلة ١٣ب), as Rust sends it.
+  { n: 6, kind: 'locked', queued: 1, expiresAt: null, sealState: 'ok', item: { type: 'text', text: '••••', sourceApp: '', placedAt: 0, hasImage: false } },
 ];
 
 const root = typeof document === 'undefined' ? null : document.getElementById('switcher');

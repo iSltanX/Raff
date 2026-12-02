@@ -659,6 +659,24 @@
                   <span class="label-title" id="racks-temp-label" dir="auto">مدة الرفّ المؤقت</span>
                 </div>
               </div>
+              <!-- المرحلة ١٣ب: only while a rack in use is locked. Turning it
+                   off asks the owner (ت١٢٩), so it has a command of its own. -->
+              <div class="row" id="locked-confirm-row" hidden>
+                <button
+                  type="button"
+                  class="checkbox"
+                  id="locked-confirm-toggle"
+                  role="checkbox"
+                  aria-checked="true"
+                  aria-labelledby="locked-confirm-label"
+                  aria-describedby="locked-confirm-sub locked-confirm-status"
+                ></button>
+                <div class="row-label">
+                  <span class="label-title" id="locked-confirm-label" dir="auto">اطلب التأكيد قبل الفتح</span>
+                  <span class="label-sub" id="locked-confirm-sub" dir="auto">يُطلب تأكيدك مرة واحدة حتى تُقفل الشاشة أو ينام الجهاز. وبدونه يُلصق المقفل بلا سؤال، ويبقى مشفّرًا.</span>
+                  <span class="label-sub is-status" id="locked-confirm-status" role="status" aria-live="polite" aria-atomic="true" dir="auto"></span>
+                </div>
+              </div>
               <!-- «بلا استعادة» (ت١١٠): empty until real apps are measured
                    (المرحلة ١٤); built as «التطبيقات المستبعَدة» is. -->
               <div class="row">
@@ -722,7 +740,7 @@
               </div>
             </div>
           </div>
-          <p class="page-note" id="racks-note" dir="auto">تُحفظ الرفوف على جهازك في مجلد لها وحدها، ولا تدخل النسخة الاحتياطية. والرفّ المؤقت لا يُكتب على القرص أبدًا.</p>
+          <p class="page-note" id="racks-note" dir="auto">تُحفظ الرفوف على جهازك في مجلد لها وحدها، ولا تدخل النسخة الاحتياطية. والرفّ المؤقت لا يُكتب على القرص أبدًا، والمقفل يُكتب مشفّرًا لا يُفتح إلا على هذا الجهاز.</p>
         </div>
       </section>
       <section

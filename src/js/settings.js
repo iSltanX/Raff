@@ -15,7 +15,7 @@ import {
   rackShortcutList,
   settingsFromBackup,
 } from './logic.js';
-import { ACCESSIBILITY, ALERT, CAPTURE_OFF, CLEAR, KEYBOARD, PAUSE, createIcon } from './icons.js';
+import { ACCESSIBILITY, ALERT, CAPTURE_OFF, CLEAR, KEYBOARD, LOCK, PAUSE, createIcon } from './icons.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -42,6 +42,7 @@ function racksOf(from) {
     clearOnRestart: racks.clearOnRestart ?? false,
     kinds: Array.isArray(racks.kinds) ? racks.kinds : [],
     temporaryMinutes: racks.temporaryMinutes ?? 10,
+    lockedConfirm: racks.lockedConfirm ?? true,
   };
 }
 
@@ -935,6 +936,9 @@ const racksCount = el('racks-count');
 const rackCards = new Map();
 /** What the racks hold, from the last `get_racks`; null when it failed. */
 let rackItems = new Map();
+/** Whether this Mac can hold a locked rack (`get_racks`, المرحلة ١٣ب): only
+ *  then is «مقفل» offered. */
+let rackLockedAvailable = false;
 /** Rack shortcuts saved but not registered at launch, as `kind:n`. */
 let rackShortcutsOff = new Set();
 
@@ -949,12 +953,25 @@ const rackName = (n) => `الرفّ ${arabicDigits(n)}`;
 /** Rack `n`'s kind as saved: normal where none is. */
 const rackKindOf = (n) => {
   const kind = racksOf(settings).kinds[n - 1];
-  return kind === 'queue' || kind === 'temporary' ? kind : 'normal';
+  return kind === 'queue' || kind === 'temporary' || kind === 'locked' ? kind : 'normal';
 };
 const RACK_KIND_LABELS = { normal: 'عادي', queue: 'طابور', temporary: 'مؤقت' };
+const LOCKED_LABEL = 'مقفل';
 const RACK_KIND_NOTES = {
   queue: 'يُضاف إليه كل ما تنسخه إليه، ويُلصق أوله ثم يُزال.',
   temporary: 'يفرغ عند قفل الشاشة، وبعد المدة المختارة. ولا يُحفظ على القرص.',
+  locked: 'يُحفظ مشفّرًا، ولا يُفتح إلا على هذا الجهاز. ويفرغ إن غيّرت نوعه.',
+};
+/** A locked rack that cannot open here: why, as Rust decides it (`sealState`). */
+const LOCKED_AWAY = {
+  otherDevice: 'قُفل هذا الرفّ على جهاز آخر، فلا يُفتح هنا. أفرغه لتقفل عليه من جديد.',
+  damaged: 'تلف ما على هذا الرفّ المقفل، فلا يُفتح. أفرغه لتقفل عليه من جديد.',
+};
+/** What the secret field's «اقفل» meets, in words. */
+const SEAL_REFUSALS = {
+  'raff/not-locked': 'لم يعد هذا الرفّ مقفلًا، فلم يُحفظ شيء.',
+  'raff/secret-invalid': 'السرّ فارغ، أو أطول مما يُحفظ.',
+  'raff/locked-unavailable': 'لا يدعم هذا الجهاز الرفّ المقفل، فلم يُحفظ شيء.',
 };
 const TEMPORARY_CHOICES = [
   [2, 'دقيقتان'],
@@ -1064,6 +1081,39 @@ function rackCard(n) {
   kindNote.id = id('kind-note');
   kindNote.dir = 'auto';
   kindNote.hidden = true;
+  // A locked rack's secret field (المرحلة ١٣ب): typed or pasted, sealed by
+  // «اقفل», and gone from the field at once. Shown while the rack is locked.
+  const secretRow = document.createElement('div');
+  secretRow.className = 'rack-secret';
+  secretRow.hidden = true;
+  const secret = document.createElement('input');
+  secret.type = 'password';
+  secret.className = 'text-input rack-secret-input';
+  secret.id = id('secret');
+  secret.dir = 'auto';
+  secret.spellcheck = false;
+  secret.setAttribute('autocomplete', 'off');
+  secret.setAttribute('placeholder', 'اكتب سرًّا أو الصقه');
+  secret.setAttribute('aria-label', `سرّ يُقفل على ${rackName(n)}`);
+  secret.setAttribute('aria-describedby', id('status'));
+  const seal = document.createElement('button');
+  seal.type = 'button';
+  seal.className = 'push-btn';
+  seal.id = id('seal');
+  seal.textContent = 'اقفل';
+  seal.setAttribute('aria-label', `اقفل على ${rackName(n)}`);
+  seal.disabled = true;
+  secret.addEventListener('input', () => {
+    seal.disabled = !secret.value;
+  });
+  secret.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      void sealSecret(n);
+    }
+  });
+  seal.addEventListener('click', () => void sealSecret(n));
+  secretRow.append(secret, seal);
   // Saved, and not taken at launch: why, in general, and the step.
   const note = document.createElement('p');
   note.className = 'rack-note';
@@ -1079,10 +1129,22 @@ function rackCard(n) {
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   status.setAttribute('aria-atomic', 'true');
-  body.append(keys, kindNote, note, status);
+  body.append(keys, kindNote, secretRow, note, status);
 
   card.append(head, body);
-  const parts = { card, clear, preview, note, status, badges, kind: kindSelect, kindNote };
+  const parts = {
+    card,
+    clear,
+    preview,
+    note,
+    status,
+    badges,
+    kind: kindSelect,
+    kindNote,
+    secretRow,
+    secret,
+    seal,
+  };
   rackCards.set(n, parts);
   return parts;
 }
@@ -1120,6 +1182,21 @@ function drawRackCard(n) {
     parts.preview.replaceChildren('تعذّر عرض ما عليه.');
   } else if (!item) {
     parts.preview.replaceChildren('فارغ');
+  } else if (kind === 'locked') {
+    // «••••» and a lock to the eye, «رفّ مقفل» to VoiceOver: never a
+    // character of what it holds, nor where it came from.
+    const dots = document.createElement('span');
+    dots.className = 'rack-text';
+    dots.setAttribute('aria-hidden', 'true');
+    dots.textContent = '••••';
+    const said = document.createElement('span');
+    said.className = 'sr-only';
+    said.textContent = 'رفّ مقفل';
+    const away = LOCKED_AWAY[rack.sealState] ?? null;
+    const meta = document.createElement('span');
+    meta.className = away ? 'rack-meta rack-away' : 'rack-meta';
+    meta.textContent = away ?? metaLine({ createdAt: item.placedAt, sourceApp: '' });
+    parts.preview.replaceChildren(createIcon(LOCK, 'rack-lock'), dots, said, ' ', meta);
   } else {
     const text = document.createElement('span');
     text.className = 'rack-text';
@@ -1137,7 +1214,22 @@ function drawRackCard(n) {
       parts.preview.append(' ', more);
     }
   }
+  // «مقفل» only where this Mac can hold one — or where a rack already is.
+  const lockedOption = parts.kind.querySelector('option[value="locked"]');
+  if ((rackLockedAvailable || kind === 'locked') && !lockedOption) {
+    const option = document.createElement('option');
+    option.value = 'locked';
+    option.textContent = LOCKED_LABEL;
+    parts.kind.append(option);
+  } else if (!rackLockedAvailable && kind !== 'locked' && lockedOption) {
+    lockedOption.remove();
+  }
   if (parts.kind.value !== kind) parts.kind.value = kind;
+  parts.secretRow.hidden = kind !== 'locked';
+  if (kind !== 'locked' && parts.secret.value) {
+    parts.secret.value = '';
+    parts.seal.disabled = true;
+  }
   const kindNote = RACK_KIND_NOTES[kind] ?? '';
   parts.kindNote.hidden = !kindNote;
   if (parts.kindNote.textContent !== kindNote) parts.kindNote.textContent = kindNote;
@@ -1184,6 +1276,7 @@ async function refreshRackItems(racks) {
   try {
     const answer = await api.getRacks();
     rackItems = new Map((answer?.racks ?? []).map((rack) => [rack.n, rack]));
+    rackLockedAvailable = answer?.lockedAvailable === true;
   } catch (err) {
     console.error('raff: reading the racks failed', err);
     rackItems = null;
@@ -1205,6 +1298,7 @@ async function renderRacks(state) {
   setChecked('chord-toggle', racks.chord);
   setChecked('clear-on-restart-toggle', racks.clearOnRestart);
   renderTemporaryMinutes(racks);
+  renderLockedConfirm(racks);
   noRestoreApps.render();
 
   const off = Array.isArray(state.rackShortcutsOff) ? state.rackShortcutsOff : [];
@@ -1252,6 +1346,62 @@ function renderTemporaryMinutes(racks) {
   }
   select.value = String(racks.temporaryMinutes);
 }
+
+/** «اطلب التأكيد قبل الفتح»: its row shows while a rack in use is locked. */
+function renderLockedConfirm(racks) {
+  el('locked-confirm-row').hidden = !Array.from({ length: racks.count }, (_, i) => racks.kinds[i]).includes(
+    'locked'
+  );
+  if (!switchingLockedConfirm) setChecked('locked-confirm-toggle', racks.lockedConfirm);
+}
+
+/** The secret field's text, sealed onto rack `n`. Out of the field before
+ *  anything is asked, refused or not: the page keeps none of it. */
+async function sealSecret(n) {
+  const parts = rackCards.get(n);
+  if (!parts || !parts.secret.value) return;
+  const text = parts.secret.value;
+  parts.secret.value = '';
+  parts.seal.disabled = true;
+  try {
+    await api.sealOntoRack(n, text);
+  } catch (err) {
+    console.error('raff: sealing onto a rack failed');
+    showRackStatus(n, SEAL_REFUSALS[String(err)] ?? `تعذّر القفل على ${rackName(n)}. حاول مرة أخرى.`, 'error');
+    return;
+  }
+  showRackStatus(n, `قُفل على ${rackName(n)}.`);
+}
+
+/** «اطلب التأكيد قبل الفتح» changes through its own command: turning it off
+ *  asks the owner, and a decline leaves it on. */
+let switchingLockedConfirm = false;
+el('locked-confirm-toggle').addEventListener('click', async () => {
+  if (switchingLockedConfirm) return;
+  const on = racksOf(settings).lockedConfirm;
+  const status = el('locked-confirm-status');
+  switchingLockedConfirm = true;
+  status.classList.remove('error');
+  status.textContent = on ? 'ينتظر تأكيدك…' : '';
+  try {
+    await api.setLockedConfirm(!on);
+    settings = withPatch(settings, { racks: { lockedConfirm: !on } });
+    setChecked('locked-confirm-toggle', !on);
+    status.textContent = '';
+  } catch (err) {
+    const code = String(err);
+    status.classList.toggle('error', code !== 'raff/locked-cancelled');
+    status.textContent =
+      code === 'raff/locked-cancelled'
+        ? 'أُلغي التأكيد، فبقي الخيار كما كان.'
+        : code === 'raff/locked-not-confirmed'
+          ? 'لم يُتحقَّق منك، فبقي الخيار كما كان.'
+          : 'تعذّر تغيير الخيار. حاول مرة أخرى.';
+    setChecked('locked-confirm-toggle', on);
+  } finally {
+    switchingLockedConfirm = false;
+  }
+});
 
 /** «الرفوف» opened: what is on them now. */
 async function showRackContents() {

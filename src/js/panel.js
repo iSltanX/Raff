@@ -39,6 +39,7 @@ import {
   CAPTURE_OFF,
   KEYBOARD,
   COPY,
+  LOCK,
   contentTypeIcon,
   createIcon,
 } from './icons.js';
@@ -1419,9 +1420,11 @@ function buildRackChip(n) {
 }
 
 /** The kind's icon on the folder's front; an empty rack's is a plus, drawn
- *  in CSS (`.rack-kind.is-empty`). Replaced only when the kind changes. */
-function setRackKind(el, item) {
-  const kind = item ? contentTypeIcon(item.type) : null;
+ *  in CSS (`.rack-kind.is-empty`), and a locked rack's a lock: what is in it
+ *  is not told, not even its type (المرحلة ١٣ب). Replaced only when it
+ *  changes. */
+function setRackKind(el, item, locked = false) {
+  const kind = item ? (locked ? { asset: LOCK } : contentTypeIcon(item.type)) : null;
   const want = kind ? kind.asset : 'empty';
   if (el.dataset.kind === want) return;
   el.dataset.kind = want;
@@ -1440,8 +1443,16 @@ function rackKindWords({ kind, queued }, compact) {
     };
   }
   if (kind === 'temporary') return { face: compact ? '' : 'مؤقت', said: 'مؤقت' };
+  if (kind === 'locked') return { face: compact ? '' : 'مقفل', said: 'رفّ مقفل' };
   return null;
 }
+
+/** A locked rack that cannot open here (المرحلة ١٣ب): why, in its words.
+ *  Decided by Rust without the Secure Enclave (`sealState`). */
+const LOCKED_AWAY = Object.freeze({
+  otherDevice: 'قُفل هذا الرفّ على جهاز آخر، فلا يُفتح هنا.',
+  damaged: 'تلف ما على هذا الرفّ المقفل، فلا يُفتح.',
+});
 
 function fillRackChip(chip, rack, { target, compact, stop }) {
   const { n, item } = rack;
@@ -1454,12 +1465,19 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   const copyKeys = hotkeyDisplay(keys.copy);
   const pasteKeys = hotkeyDisplay(keys.paste);
   const preview = rackPreview(item);
-  const held = item ? clipText(preview.text, RACK_NAME_CHARS) : '';
+  // A locked rack: «••••» on its sheet and in its tooltip, and to a screen
+  // reader «رفّ مقفل» — never a character of what it holds.
+  const locked = rack.kind === 'locked' && Boolean(item);
+  const away = locked && rack.sealState && rack.sealState !== 'ok'
+    ? (LOCKED_AWAY[rack.sealState] ?? LOCKED_AWAY.otherDevice)
+    : null;
+  const held = item && !locked ? clipText(preview.text, RACK_NAME_CHARS) : '';
   const note = !item && stop ? RACK_COPY_STOPS[stop] : null;
 
   chip.classList.toggle('is-empty', !item);
   chip.classList.toggle('is-target', target);
-  setRackKind(chip.querySelector('.rack-kind'), item);
+  chip.classList.toggle('is-away', Boolean(away));
+  setRackKind(chip.querySelector('.rack-kind'), item, locked);
   // Many racks: their numbers only on the front, the rest in the name.
   setText(chip.querySelector('.rack-name'), compact ? arabicDigits(n) : rackName(n));
   // The key that does what can be done now (ت١١٢): with a row selected, the
@@ -1474,16 +1492,19 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   const putLine = target ? `. ${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'} بـ ${copyKeys}` : '';
   setText(
     chip.querySelector('.sr-only'),
-    (named
-      ? `${rackName(n)}، ${named.said}، ${item ? `الصق: ${held}` : `فارغ${note ? `. ${note}` : ''}`}`
-      : item
-        ? `الصق من ${rackName(n)}: ${held}`
-        : `${rackName(n)} فارغ${note ? `. ${note}` : ''}`) + putLine
+    (locked
+      ? `${rackName(n)}، ${named.said}${away ? `. ${away}` : '، الصق منه'}`
+      : named
+        ? `${rackName(n)}، ${named.said}، ${item ? `الصق: ${held}` : `فارغ${note ? `. ${note}` : ''}`}`
+        : item
+          ? `الصق من ${rackName(n)}: ${held}`
+          : `${rackName(n)} فارغ${note ? `. ${note}` : ''}`) + putLine
   );
   chip.setAttribute('aria-keyshortcuts', ariaKeys(keys.paste));
 
-  const lines = [item ? `${rackName(n)}: ${held}` : `${rackName(n)} فارغ`];
+  const lines = [item ? `${rackName(n)}: ${locked ? preview.text : held}` : `${rackName(n)} فارغ`];
   if (named) lines.push(named.said);
+  if (away) lines.push(away);
   if (note) lines.push(note);
   if (item) lines.push(`الصق: ${pasteKeys}`);
   if (target) lines.push(`${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'}: ${copyKeys}`);
@@ -1602,6 +1623,22 @@ function rackFailure(err, n) {
     );
   } else if (String(err) === 'raff/needs-accessibility') {
     offerRackAccess();
+  } else if (LOCKED_REFUSALS[String(err)]) {
+    // A locked rack that cannot open here (المرحلة ١٣ب): said before the
+    // panel moves, with «أفرغ», the one way out.
+    showToast(LOCKED_REFUSALS[String(err)](n), ACCESS_TOAST_MS, 'error', {
+      label: 'أفرغ',
+      onClick: () => {
+        api
+          .clearRack(n)
+          .then(() => refresh())
+          .catch((clearErr) => showToast(errorMessage(clearErr), PIN_TOAST_MS, 'error'));
+      },
+    });
+  } else if (String(err) === 'raff/locked-unavailable') {
+    showToast('لا يدعم هذا الجهاز الرفّ المقفل، فلم يوضع عليه شيء.', PIN_TOAST_MS, 'error');
+  } else if (String(err) === 'raff/lock-failed') {
+    showToast(`تعذّر قفل ما وضعته على ${rackName(n)}. أعد المحاولة.`, PIN_TOAST_MS, 'error');
   } else if (RACK_FAILURES_AFTER_HIDING.has(String(err))) {
     // Failed after the panel went: the HUD says it (phase 11). Said here
     // too, it would be said twice — the second time by a hidden panel, and
@@ -1612,8 +1649,20 @@ function rackFailure(err, n) {
   }
 }
 
-/** What a paste from a rack fails with once the panel has gone (phase 11). */
-const RACK_FAILURES_AFTER_HIDING = new Set(['raff/paste-failed', 'raff/clipboard-off']);
+/** What a paste from a rack fails with once the panel has gone (phase 11);
+ *  a locked rack's confirmation, declined or failed, is asked after it too. */
+const RACK_FAILURES_AFTER_HIDING = new Set([
+  'raff/paste-failed',
+  'raff/clipboard-off',
+  'raff/locked-cancelled',
+  'raff/locked-not-confirmed',
+]);
+
+/** A locked rack refused before the panel moves, in words with its name. */
+const LOCKED_REFUSALS = Object.freeze({
+  'raff/locked-elsewhere': (n) => `قُفل ${rackName(n)} على جهاز آخر، فلا يُفتح هنا.`,
+  'raff/locked-damaged': (n) => `تلف ما على ${rackName(n)} المقفل، فلا يُفتح.`,
+});
 
 /** «الصق من الرفّ ن»: a chip's click or the paste shortcut, through the
  *  engine. One paste at a time, the history's included (DS-001). */

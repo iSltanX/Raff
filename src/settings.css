@@ -873,3 +873,32 @@ body {
 .chord-off {
   color: var(--danger-ink);
 }
+
+/* المرحلة ١٣ب: a locked rack's lock, its secret field and why it does not
+   open here. Flat, in the card's own tones. */
+.rack-lock {
+  width: 12px;
+  height: 12px;
+  margin-inline-end: var(--space-4);
+  vertical-align: -1px;
+  color: var(--ink-2);
+}
+
+.rack-secret {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.rack-secret[hidden] {
+  display: none;
+}
+
+.rack-secret-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.rack-away {
+  color: var(--danger-ink);
+}

@@ -106,7 +106,9 @@ test('the list read from Rust is the one this suite expects', () => {
       'put_on_rack',
       'reorder_pinned',
       'resume_capture',
+      'seal_onto_rack',
       'set_label',
+      'set_locked_confirm',
       'toggle_pin',
       'undo_delete',
       'update_settings',
@@ -128,6 +130,9 @@ const ARGS = {
   get_image: { id: 'h1' },
   put_on_rack: { n: 1, id: 'h1' },
   clear_rack: { n: 1 },
+  // المرحلة ١٣ب: rack 1 is made a locked one first (below, for the mock).
+  seal_onto_rack: { n: 1, text: 'سرّ' },
+  set_locked_confirm: { on: false },
   report_prepare: { kind: 'problem', category: 'other', description: 'وصف' },
 };
 
@@ -224,11 +229,20 @@ test('the browser mock announces after exactly the commands Rust does', async ()
     }
     // A paste needs something on the rack, whatever ran before (clear_rack).
     if (command === 'paste_from_rack') await mockInvoke('put_on_rack', { n: 1, id: 'r1' });
+    // The secret field seals onto a locked rack alone.
+    if (command === 'seal_onto_rack') {
+      await mockInvoke('update_settings', { settings: { racks: { kinds: ['locked'] } } });
+      await flush();
+    }
     events = 0;
     await mockInvoke(command, args);
     await flush();
     const expected = ANNOUNCED.has(command) ? 1 : 0;
     if (events !== expected) wrong.push(`${command}: ${events} (Rust: ${expected})`);
+    if (command === 'seal_onto_rack') {
+      await mockInvoke('update_settings', { settings: { racks: { kinds: ['normal'] } } });
+      await flush();
+    }
   }
   assert.deepEqual(wrong, []);
 });

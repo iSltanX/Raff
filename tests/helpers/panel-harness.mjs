@@ -68,6 +68,8 @@ const ANNOUNCES = new Set([
   'resume_capture',
   'put_on_rack',
   'clear_rack',
+  'seal_onto_rack',
+  'set_locked_confirm',
 ]);
 
 export function emptyState() {
