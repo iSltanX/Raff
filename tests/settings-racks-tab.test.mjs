@@ -344,8 +344,18 @@ test('settings: the «الرفوف» tab', async (t) => {
     const sent = saves().at(-1).racks.shortcuts;
     assert.deepEqual(sent.slice(0, 3), [1, 2, 3].map((n) => ({ paste: `alt+super+${n}`, copy: `alt+shift+super+${n}` })));
     assert.deepEqual(sent.slice(3), nine().slice(3), 'racks not in use keep theirs');
-    assert.equal(box.hidden, true, 'no rack in use is on ⌃⌥ now');
     assert.equal(byId('rack-2-paste').textContent, '⌥⌘2');
+    // ت١٤٣(١): the chord and the switcher are still on ⌃⌥ while they are on.
+    assert.equal(box.hidden, false, 'the chord is still on ⌃⌥');
+    assert.equal(byId('voiceover-keys-text').hidden, true, 'no rack in use is on ⌃⌥ now');
+    assert.equal(byId('voiceover-apply').hidden, true);
+    assert.equal(byId('voiceover-chord-text').hidden, false);
+    assert.match(byId('voiceover-chord-text').textContent, /«الوتر والمبدّل»/u);
+    await click('chord-toggle');
+    assert.deepEqual(saves().at(-1), { racks: { chord: false } });
+    assert.equal(box.hidden, true, 'nothing of the racks is on ⌃⌥ now');
+    await click('chord-toggle');
+    assert.equal(box.hidden, false);
   });
 
   await t.test('«أعد حافظة النظام كما كانت» is on, and says what it does', async () => {

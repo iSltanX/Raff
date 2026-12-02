@@ -1291,7 +1291,14 @@ async function renderRacks(state) {
   for (const id of ['racks-permission', 'racks-cards', 'racks-clipboard', 'racks-note']) {
     el(id).hidden = !racks.enabled;
   }
-  el('voiceover-warning').hidden = !(racks.enabled && state.voiceOver === true && racksUseControlOption(racks));
+  // ⌃⌥ is VoiceOver's modifier: the racks' own keys on it, and the chord and
+  // the switcher (⌃⌥C, ⌃⌥V) while they are on (ت١٤٣(١)).
+  const keysOnControlOption = racksUseControlOption(racks);
+  const chordOn = racks.chord !== false;
+  el('voiceover-warning').hidden = !(racks.enabled && state.voiceOver === true && (keysOnControlOption || chordOn));
+  el('voiceover-keys-text').hidden = !keysOnControlOption;
+  el('voiceover-apply').hidden = !keysOnControlOption;
+  el('voiceover-chord-text').hidden = !chordOn;
   renderRacksPermission(state.axTrusted === true);
   setChecked('restore-toggle', racks.restoreClipboard);
   setChecked('announce-toggle', racks.announceNameOnly);
