@@ -307,16 +307,18 @@ pub async fn paste_item(
     app: AppHandle,
     id: String,
     plain: bool,
-    bare: Option<bool>,
+    transform: Option<String>,
 ) -> Result<paste::PasteOutcome, String> {
     crate::access::require(&window, "paste_item")?;
     let began = std::time::Instant::now();
-    let form = if bare == Some(true) {
-        paste::Form::Bare
-    } else if plain {
-        paste::Form::Plain
-    } else {
-        paste::Form::Rich
+    // «لصق محوَّلًا» (phase 10): one of the seven ids logic.js offers. An id
+    // nobody offers is refused, not pasted as something else.
+    let form = match transform.as_deref() {
+        Some(id) => paste::Form::Transformed(
+            paste::Transform::from_id(id).ok_or_else(|| err::PASTE_FAILED.to_string())?,
+        ),
+        None if plain => paste::Form::Plain,
+        None => paste::Form::Rich,
     };
     let result = paste::paste_item(&app, &id, form).await;
     let outcome = match result {

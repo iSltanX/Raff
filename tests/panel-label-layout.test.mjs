@@ -1,5 +1,6 @@
 // Sultan's decisions (2026-10-22):
-//   - «لصق بلا تشكيل» and «تسمية» share one row of the preview (option ب);
+//   - «لصق بلا تشكيل» (now «لصق محوَّلًا…», phase 10) and «تسمية» share one
+//     row of the preview (option ب);
 //     either alone fills it, and the row goes when neither applies.
 //   - In the pictures grid a pinned picture's name shows on its card, and the
 //     time stays on the card beside the kind.
@@ -16,7 +17,7 @@ test('the preview row of the two, and the name in the grid', async () => {
       sampleItem('both', { text: 'مُحَمَّدٌ', isPinned: true, pinnedOrder: 0 }),
       sampleItem('pic', { type: 'image', text: 'صورة 10×10', hasImage: true, isPinned: true, pinnedOrder: 1, label: 'فاتورة الكهرباء' }),
     ],
-    history: [sampleItem('bare', { text: 'رَسُولُ' }), sampleItem('none', { text: 'سطر عادي' })],
+    history: [sampleItem('bare', { text: 'رَسُولُ' }), sampleItem('none', { text: '— · —' })],
     settings: null,
     axTrusted: true,
   });
@@ -25,7 +26,7 @@ test('the preview row of the two, and the name in the grid', async () => {
   fake.emit('panel://shown');
   await flush(10);
   const preview = doc.getElementById('preview');
-  const bare = preview.querySelector('[data-action="bare"]');
+  const bare = preview.querySelector('[data-action="transform"]');
   const label = preview.querySelector('[data-action="label"]');
   const key = (init) => win.dispatchEvent(new win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
   const show = async (id) => {

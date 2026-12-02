@@ -88,12 +88,13 @@ test('the full pasteboard payload is restored, not flattened to text', () => {
     /macos::write_clip\(\s*\n?\s*if is_image \{ None \} else \{ Some\(&text\) \},\s*\n?\s*html\.as_deref\(\),\s*\n?\s*rtf\.as_deref\(\),\s*\n?\s*png\.as_deref\(\),/u,
     'text, html, rtf and png representations must all be offered to the pasteboard'
   );
-  // Only the explicit text-only forms — «لصق كنص عادي» and «لصق بلا تشكيل»
-  // (IMP-06) — drop the rich representations; the default keeps them.
+  // Only the explicit text-only forms — «لصق كنص عادي» and «لصق محوَّلًا»
+  // (phase 10; «لصق بلا تشكيل», IMP-06, is its first) — drop the rich
+  // representations; the default keeps them.
   assert.match(
     paste,
-    /if form == Form::Bare \{\s*\n\s*\(item\.kind, without_tashkeel\(&item\.text\), None, None, image\)/u,
-    'the bare form drops them and the tashkeel'
+    /if let Form::Transformed\(t\) = form \{\s*\(\s*item\.kind,\s*arabic::apply\(t, &item\.text, layout\),\s*None,\s*None,\s*image,?\s*\)/u,
+    'a transformed form drops them and pastes the turned text'
   );
   assert.match(
     paste,

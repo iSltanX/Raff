@@ -116,7 +116,7 @@ test('the field and its button look like Najdi in the panel', () => {
 
   const save = /<form[^>]*id="preview-label-form"[\s\S]*?<\/form>/u.exec(html)[0];
   assert.doesNotMatch(save, /btn-primary/u, 'the accent is for «لصق» alone');
-  assert.match(html, /data-action="bare"[\s\S]*?لصق بلا تشكيل/u, 'a noun like its siblings');
+  assert.match(html, /data-action="transform"[\s\S]*?لصق محوَّلًا…/u, 'a noun like its siblings, and … for the menu it opens');
   assert.match(html, /id="preview-label-text">تسمية</u);
   assert.doesNotMatch(html, /id="preview-label-text">[^<]*…/u, 'opens a field in place, not a dialog');
 });

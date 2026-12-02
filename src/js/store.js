@@ -32,10 +32,11 @@ export const api = {
   // copied (`'copiedOverRaff'`, `'targetTaken'`, paste.rs `PasteOutcome`): a
   // new reason must be worded in panel.js, or it reads as the Accessibility
   // fallback.
-  // `bare`: «لصق بلا تشكيل» (IMP-06), the text without harakat or tatweel.
-  // Sent only when asked for: every other paste is what it always was.
-  pasteItem: (id, plain = false, bare = false) =>
-    invoke('paste_item', bare ? { id, plain, bare } : { id, plain }),
+  // `transform`: «لصق محوَّلًا» (phase 10), one of logic.js `TRANSFORMS` by
+  // id; Rust turns the full text. Sent only when asked for: every other
+  // paste is what it always was.
+  pasteItem: (id, plain = false, transform = null) =>
+    invoke('paste_item', transform ? { id, plain, transform } : { id, plain }),
   copyItem: (id) => invoke('copy_item', { id }),
   togglePin: (id, isPinned) => invoke('toggle_pin', { id, isPinned }),
   reorderPinned: (ids) => invoke('reorder_pinned', { ids }),

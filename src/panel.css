@@ -1185,3 +1185,99 @@ html[data-preview='right'] .preview-pane {
   text-align: right;
 }
 
+
+/* ─── «لصق محوَّلًا» (phase 10; Sultan, 2026-12-02) ─────────────────────── */
+/* By the row it acts on, over the list. Flat: a raised surface and a line,
+   no shadow. The active transform is marked as a selected row is — a full
+   teal edge, never colour alone; one that would not change the item stays
+   in its place, dimmed, so the numbers never move. */
+
+.transform-pop {
+  position: absolute;
+  inset-inline: var(--space-16);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+
+.transform-pop[hidden] {
+  display: none;
+}
+
+.transform-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  border-bottom: 1px solid var(--line);
+}
+
+.transform-title {
+  font-size: var(--text-body);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.transform-note,
+.transform-foot {
+  font-size: var(--text-small);
+  color: var(--ink-3);
+}
+
+.transform-menu {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  outline: none;
+}
+
+.transform-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 32px;
+  padding: 0 var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-size: var(--text-body);
+  line-height: var(--line-body);
+  color: var(--ink);
+}
+
+.transform-item.is-active {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+}
+
+.transform-key {
+  font-family: var(--font-latin);
+  font-size: var(--text-small);
+  text-align: center;
+  color: var(--ink-3);
+}
+
+.transform-example {
+  font-size: var(--text-small);
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+
+.transform-item[aria-disabled='true'],
+.transform-item[aria-disabled='true'] .transform-key,
+.transform-item[aria-disabled='true'] .transform-example {
+  color: var(--ink-disabled);
+}
+
+.transform-foot {
+  padding: var(--space-4) var(--space-12) var(--space-8);
+  border-top: 1px solid var(--line);
+}
+
+.transform-foot bdi {
+  font-family: var(--font-latin);
+}
