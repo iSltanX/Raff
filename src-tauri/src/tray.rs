@@ -259,6 +259,40 @@ define_class!(
 /// A rack item's tag: n to paste from rack n, `COPY_TAG + n` to copy to it.
 const COPY_TAG: isize = 100;
 
+/// A rack item's title: «الصق من الرفّ ن» or «انسخ إلى الرفّ ن».
+fn rack_title(paste: bool, n: u8) -> String {
+    let n = arabic_digits(u64::from(n));
+    if paste {
+        format!("الصق من الرفّ {n}")
+    } else {
+        format!("انسخ إلى الرفّ {n}")
+    }
+}
+
+/// A rack item's tag, as `rack_of_tag` reads it back.
+fn rack_tag(paste: bool, n: u8) -> isize {
+    if paste {
+        isize::from(n)
+    } else {
+        COPY_TAG + isize::from(n)
+    }
+}
+
+/// «الرفوف» as the settings have them: whether the submenu is hidden, and for
+/// each rack there can be, whether it is shown and whether its paste is
+/// enabled — a paste from an empty rack would only say so.
+fn rack_rows(enabled: bool, count: u8, holds: &[bool]) -> (bool, Vec<(bool, bool)>) {
+    let rows = (0..usize::from(crate::storage::MAX_RACKS))
+        .map(|i| {
+            (
+                i < usize::from(count),
+                holds.get(i).copied().unwrap_or(false),
+            )
+        })
+        .collect();
+    (!enabled, rows)
+}
+
 fn rack_of_tag(tag: isize) -> Option<(bool, u8)> {
     let (paste, n) = if tag > COPY_TAG {
         (false, tag - COPY_TAG)
@@ -571,21 +605,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         item
     };
     let rack_paste: Vec<_> = (1..=crate::storage::MAX_RACKS)
-        .map(|n| {
-            rack_item(
-                format!("الصق من الرفّ {}", arabic_digits(u64::from(n))),
-                isize::from(n),
-            )
-        })
+        .map(|n| rack_item(rack_title(true, n), rack_tag(true, n)))
         .collect();
     racks_menu.addItem(&NSMenuItem::separatorItem(mtm));
     let rack_copy: Vec<_> = (1..=crate::storage::MAX_RACKS)
-        .map(|n| {
-            rack_item(
-                format!("انسخ إلى الرفّ {}", arabic_digits(u64::from(n))),
-                COPY_TAG + isize::from(n),
-            )
-        })
+        .map(|n| rack_item(rack_title(false, n), rack_tag(false, n)))
         .collect();
     let racks = new_item("الرفوف", None, "");
     racks.setSubmenu(Some(&racks_menu));
@@ -929,13 +953,12 @@ fn refresh_racks(items: &MenuItems) {
             (enabled, count, holds)
         })
         .unwrap_or((false, 0, Vec::new()));
-    items.racks.setHidden(!enabled);
-    for (i, (paste, copy)) in items.rack_paste.iter().zip(&items.rack_copy).enumerate() {
-        let n = i + 1;
-        let shown = n <= usize::from(count);
+    let (hidden, rows) = rack_rows(enabled, count, &holds);
+    items.racks.setHidden(hidden);
+    for ((paste, copy), (shown, holds)) in items.rack_paste.iter().zip(&items.rack_copy).zip(rows) {
         paste.setHidden(!shown);
         copy.setHidden(!shown);
-        paste.setEnabled(holds.get(i).copied().unwrap_or(false));
+        paste.setEnabled(holds);
         copy.setEnabled(true);
     }
 }
@@ -998,6 +1021,78 @@ fn show_menu(mtm: MainThreadMarker) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RA-022: «الرفوف» in the menu (ت٩٤(١)) is the way to the racks for
+    /// whoever cannot use their shortcuts — VoiceOver users first. Each item
+    /// says which rack, and its tag brings back that rack and that action.
+    #[test]
+    fn the_racks_menu_names_each_rack_and_its_tag_finds_it_again() {
+        assert_eq!(rack_title(true, 1), "الصق من الرفّ ١");
+        assert_eq!(rack_title(false, 9), "انسخ إلى الرفّ ٩");
+        for n in 1..=crate::storage::MAX_RACKS {
+            for paste in [true, false] {
+                assert_eq!(
+                    rack_of_tag(rack_tag(paste, n)),
+                    Some((paste, n)),
+                    "{paste} {n}"
+                );
+            }
+        }
+        for tag in [-1, 0, 10, COPY_TAG, COPY_TAG + 10, 1000] {
+            assert_eq!(rack_of_tag(tag), None, "{tag}");
+        }
+    }
+
+    /// RA-022: off, «الرفوف» is gone; on, the racks in use are there, and a
+    /// paste from an empty one is greyed — it would only say so.
+    #[test]
+    fn the_racks_menu_shows_the_racks_in_use_and_greys_an_empty_paste() {
+        assert!(rack_rows(false, 3, &[true; 9]).0, "hidden while off");
+        let (hidden, rows) = rack_rows(
+            true,
+            3,
+            &[true, false, true, true, false, false, false, false, false],
+        );
+        assert!(!hidden);
+        assert_eq!(rows.len(), usize::from(crate::storage::MAX_RACKS));
+        assert_eq!(
+            &rows[..4],
+            &[(true, true), (true, false), (true, true), (false, true)]
+        );
+        let (_, none_read) = rack_rows(true, 2, &[]);
+        assert_eq!(
+            &none_read[..2],
+            &[(true, false), (true, false)],
+            "nothing known: no paste"
+        );
+    }
+
+    /// RA-022: the tooltip says «يحتاج إذن اللصق» while capture is meant to
+    /// run, and what a missing Accessibility permission costs — the racks
+    /// too while they are on.
+    #[test]
+    fn the_tooltip_says_the_paste_permission_and_what_accessibility_costs() {
+        let none = crate::PauseView::default();
+        assert_eq!(
+            tooltip_for(Glyph::Capturing, &none, true, false, true),
+            "رفّ — يحتاج إذن اللصق"
+        );
+        assert_eq!(
+            tooltip_for(Glyph::Off, &none, true, false, true),
+            format!("رفّ — {}", status_text(Glyph::Off, &none)),
+            "capture off says so, not the permission"
+        );
+        assert_eq!(
+            tooltip_for(Glyph::Capturing, &none, false, true, true),
+            format!(
+                "رفّ — {} · اللصق التلقائي والرفوف معطّلة",
+                status_text(Glyph::Capturing, &none)
+            )
+        );
+        assert!(tooltip_for(Glyph::Capturing, &none, false, true, false)
+            .ends_with(" · اللصق التلقائي معطّل"));
+        assert!(!tooltip_for(Glyph::Capturing, &none, false, false, true).contains('·'));
+    }
 
     #[test]
     fn a_failed_loop_outranks_everything() {
