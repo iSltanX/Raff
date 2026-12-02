@@ -66,6 +66,8 @@ const ANNOUNCES = new Set([
   'clear_history',
   'clear_learning',
   'resume_capture',
+  'put_on_rack',
+  'clear_rack',
 ]);
 
 export function emptyState() {

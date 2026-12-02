@@ -526,6 +526,67 @@ mod tests {
 
     /// Review 2026-10-22: the file lands whole or not at all (a file chosen to
     /// be replaced is not left half-written), and only its owner reads it.
+    /// The racks' settings travel with the others; what is on the racks does
+    /// not exist on disk to travel (ت١٠٦). A file from before the racks still
+    /// reads. Racks that do not read or hold take their defaults, as in
+    /// `settings.json` (`lenient_racks`): the settings object is lenient, and
+    /// a broken racks object costs the racks alone, not the whole file.
+    #[test]
+    fn a_backup_carries_the_racks_settings_and_nothing_on_them() {
+        let mut store = store_with_pins(&["مثبّت"]);
+        store.settings.racks.count = 4;
+        store.settings.racks.no_restore_apps = vec!["com.microsoft.Excel".into()];
+        let (file, _) = build(&store, 1);
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let mut keys: Vec<_> = json["settings"]["racks"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "count",
+                "enabled",
+                "noRestoreApps",
+                "restoreClipboard",
+                "shortcuts"
+            ]
+        );
+        let back = parse(&bytes, crate::commands::check_settings).unwrap();
+        assert_eq!(back.settings.racks, store.settings.racks);
+
+        // From before the racks: the defaults.
+        let mut old = json.clone();
+        old["settings"].as_object_mut().unwrap().remove("racks");
+        let back = parse(
+            &serde_json::to_vec(&old).unwrap(),
+            crate::commands::check_settings,
+        )
+        .unwrap();
+        assert_eq!(back.settings.racks, crate::storage::RackSettings::default());
+
+        // Review ٤: racks that do not hold, in the file itself.
+        for racks in [serde_json::json!({"count": 0}), serde_json::json!("three")] {
+            let mut broken = json.clone();
+            broken["settings"]["racks"] = racks.clone();
+            let back = parse(
+                &serde_json::to_vec(&broken).unwrap(),
+                crate::commands::check_settings,
+            )
+            .unwrap();
+            assert_eq!(
+                back.settings.racks,
+                crate::storage::RackSettings::default(),
+                "{racks}"
+            );
+            assert_eq!(back.pinned.len(), 1, "{racks}: the rest of the file reads");
+        }
+    }
+
     #[test]
     fn the_file_is_written_whole_and_private() {
         use std::os::unix::fs::PermissionsExt;

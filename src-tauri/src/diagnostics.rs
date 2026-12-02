@@ -20,8 +20,8 @@ use serde::Serialize;
 use crate::storage::{Appearance, Settings, Store};
 use crate::Pause;
 
-/// Bumped when a field is added, renamed or removed.
-pub const SCHEMA: u32 = 1;
+/// Bumped when a field is added, renamed or removed. 2: `settings.racks`.
+pub const SCHEMA: u32 = 2;
 /// How many recent outcomes are kept — in memory only, for this session.
 const RECENT_LIMIT: usize = 10;
 
@@ -61,6 +61,20 @@ pub struct SettingsSummary {
     pub excluded_count: usize,
     /// Whether the shortcut is the default — never which keys.
     pub hotkey_is_default: bool,
+    pub racks: RacksSummary,
+}
+
+/// «الرفوف» by count and switch. Never which keys, never which apps
+/// «بلا استعادة» names, and nothing on a rack: that is in memory only and
+/// not in the store this reads (ت١٠٦).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RacksSummary {
+    pub enabled: bool,
+    pub count: u8,
+    pub shortcuts_are_default: bool,
+    pub restore_clipboard: bool,
+    pub no_restore_count: usize,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -185,6 +199,13 @@ pub fn from_parts(
             respect_concealed: s.respect_concealed,
             excluded_count: s.excluded_apps.len(),
             hotkey_is_default: s.hotkey == Settings::default().hotkey,
+            racks: RacksSummary {
+                enabled: s.racks.enabled,
+                count: s.racks.count,
+                shortcuts_are_default: s.racks.shortcuts_are_default(),
+                restore_clipboard: s.racks.restore_clipboard,
+                no_restore_count: s.racks.no_restore_apps.len(),
+            },
         },
         counts: Counts {
             history: store.history.len(),
@@ -271,10 +292,22 @@ mod tests {
                 "hotkeyIsDefault",
                 "launchAtLogin",
                 "learningEnabled",
+                "racks",
                 "respectConcealed",
                 "retentionDays"
             ]
         );
+        assert_eq!(
+            keys(&json["settings"]["racks"]),
+            [
+                "count",
+                "enabled",
+                "noRestoreCount",
+                "restoreClipboard",
+                "shortcutsAreDefault"
+            ]
+        );
+        assert_eq!(json["schema"], 2, "a field was added");
         assert_eq!(keys(&json["counts"]), ["history", "pinned"]);
         assert_eq!(keys(&json["storage"]), ["unreadableLayer"]);
     }
@@ -334,6 +367,36 @@ mod tests {
         );
         assert!(text.contains("\"hotkeyIsDefault\":false"));
         assert!(text.contains("\"paused\":\"untilRestart\""));
+    }
+
+    /// The racks' settings by count and yes-or-no only: never which keys,
+    /// never which apps «بلا استعادة» names (ت١١٠), and nothing on a rack —
+    /// the racks are not in the store at all.
+    #[test]
+    fn the_racks_are_reported_as_counts_and_switches() {
+        let mut store = store_with_content();
+        store.settings.racks.count = 5;
+        store.settings.racks.restore_clipboard = false;
+        store.settings.racks.no_restore_apps = vec!["com.example.vm-host".into()];
+        store.settings.racks.shortcuts[0].paste = "ctrl+alt+shift+super+k".into();
+        let d = from_parts(&store, true, Pause::Off, Some(true), vec![], 1);
+        let json = serde_json::to_value(&d).unwrap();
+        assert_eq!(
+            json["settings"]["racks"],
+            serde_json::json!({
+                "enabled": true,
+                "count": 5,
+                "shortcutsAreDefault": false,
+                "restoreClipboard": false,
+                "noRestoreCount": 1
+            })
+        );
+        let text = json.to_string();
+        for forbidden in ["vm-host", "ctrl+alt", "super+k"] {
+            assert!(!text.contains(forbidden), "{forbidden}: {text}");
+        }
+        let fresh = from_parts(&store_with_content(), true, Pause::Off, None, vec![], 0);
+        assert!(fresh.settings.racks.shortcuts_are_default);
     }
 
     #[test]

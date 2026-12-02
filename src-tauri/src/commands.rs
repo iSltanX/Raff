@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder
 use crate::storage::{Appearance, ItemKind, Settings, SettingsPatch, Store};
 use crate::{macos, panel, paste, AppState};
 
-const PREVIEW_MAX_CHARS: usize = 1000;
+pub(crate) const PREVIEW_MAX_CHARS: usize = 1000;
 
 /// Stable, detail-free error codes the panel turns into Arabic.
 ///
@@ -30,6 +30,8 @@ pub mod err {
     pub const HOTKEY_SHARED: &str = "raff/hotkey-shared";
     /// macOS would not register it.
     pub const HOTKEY_UNAVAILABLE: &str = "raff/hotkey-unavailable";
+    /// Another of رفّ's shortcuts — the panel's or a rack's — has it.
+    pub const HOTKEY_TAKEN: &str = "raff/hotkey-taken";
     /// Opening at login: macOS waits for the user's approval — رفّ is turned
     /// off in System Settings → General → Login Items (`login_item`).
     pub const LOGIN_ITEM_NEEDS_APPROVAL: &str = "raff/login-item-needs-approval";
@@ -126,6 +128,10 @@ pub struct StatePayload {
     /// The delete receipt Rust still holds, if any: a panel showing «تراجع»
     /// for another one, or for none, drops it (ت٤٥ ب٣).
     pub undo_token: Option<String>,
+    /// «يحتاج إذن اللصق»: macOS asks before every read of what other apps
+    /// copy, or refuses them, so nothing is kept (`monitor`, المرحلة ٤).
+    /// Carried, not shown yet (ت٩٥): the panel's strip is المرحلة ١٢'s.
+    pub paste_permission_needed: bool,
 }
 
 /// What the Settings window actually needs: the preferences and the two states
@@ -143,6 +149,8 @@ pub struct SettingsPayload {
     pub unreadable_settings: bool,
     pub capture_alive: bool,
     pub capture_pause: crate::PauseView,
+    /// As in `StatePayload`; Settings' words are المرحلة ١١'s (ت٩٥).
+    pub paste_permission_needed: bool,
 }
 
 fn pause_view(state: &AppState) -> crate::PauseView {
@@ -169,6 +177,7 @@ pub fn get_settings(
             .capture_alive
             .load(std::sync::atomic::Ordering::SeqCst),
         capture_pause: pause_view(&state),
+        paste_permission_needed: crate::monitor::paste_permission_needed(),
     })
 }
 
@@ -196,6 +205,7 @@ pub fn get_state(
             .load(std::sync::atomic::Ordering::SeqCst),
         capture_pause: pause_view(&state),
         undo_token: store.pending_delete_token(),
+        paste_permission_needed: crate::monitor::paste_permission_needed(),
     })
 }
 
@@ -595,28 +605,41 @@ fn apply_settings(
     };
     validate_settings(&settings)?;
 
-    // Hotkey first: if the new accelerator cannot be registered, fail without
-    // persisting anything — and re-register the old one, because registration
-    // starts with unregister_all (the app must never lose its entry point).
-    // Only a shortcut being changed is weighed: one saved before these rules
-    // must not stand in the way of every other setting.
+    // Shortcuts first: if a new one cannot be registered, fail without
+    // persisting anything. The registry changes by difference, as one
+    // transaction (`hotkeys`), so a failure leaves the old set registered and
+    // the app never loses its entry point. Only a shortcut being changed is
+    // weighed: one saved before these rules must not stand in the way of
+    // every other setting.
     if settings.hotkey != old.hotkey {
         if let Some(refusal) = hotkey_refusal(&settings.hotkey) {
             return Err(refusal.into());
         }
-        if let Err(err) = register_hotkey(&app, &settings.hotkey) {
-            eprintln!("raff: could not register {}: {err}", settings.hotkey);
-            let _ = register_hotkey(&app, &old.hotkey);
+    }
+    // The racks' shortcuts, among themselves and, once live, beside the
+    // panel's.
+    if let Some(refusal) = crate::hotkeys::refusal(&old, &settings) {
+        return Err(refusal.into());
+    }
+    let shortcuts_before = crate::hotkeys::wanted(&old);
+    let shortcuts_after = crate::hotkeys::wanted(&settings);
+    let shortcuts_changed = shortcuts_after != shortcuts_before;
+    if shortcuts_changed {
+        if let Err(err) = crate::hotkeys::apply(&shortcuts_after) {
+            eprintln!("raff: could not register the shortcuts: {err}");
             return Err(err::HOTKEY_UNAVAILABLE.into());
         }
     }
+    let restore_shortcuts = || {
+        if shortcuts_changed {
+            let _ = crate::hotkeys::apply(&shortcuts_before);
+        }
+    };
 
     let mut autostart_changed = false;
     if settings.launch_at_login != old.launch_at_login {
         crate::login_item::apply(&app, settings.launch_at_login).map_err(|kind| {
-            if settings.hotkey != old.hotkey {
-                let _ = register_hotkey(&app, &old.hotkey);
-            }
+            restore_shortcuts();
             kind.to_string()
         })?;
         autostart_changed = true;
@@ -632,11 +655,17 @@ fn apply_settings(
         if autostart_changed {
             let _ = crate::login_item::apply(&app, old.launch_at_login);
         }
-        if settings.hotkey != old.hotkey {
-            let _ = register_hotkey(&app, &old.hotkey);
-        }
+        restore_shortcuts();
         return Err(err);
     }
+
+    // Fewer racks, or racks off: what no window shows, and none can empty,
+    // does not stay in memory.
+    state.racks.keep(if settings.racks.enabled {
+        settings.racks.count
+    } else {
+        0
+    });
 
     if settings.follow_system != old.follow_system || settings.appearance != old.appearance {
         sync_appearance(&app);
@@ -682,35 +711,18 @@ pub fn restart_app(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), S
 /// recorder's own ⌘V — pressed to paste into a field — became the shortcut
 /// that way (live UI audit, issue 1). The panel refuses the same ones
 /// (`hotkeyRefusal` in logic.js).
+///
+/// The rule is `hotkeys`', shared with the racks' shortcuts, which also
+/// refuse ⌘Tab and ⌘Space. An accelerator that does not read could not be
+/// registered either.
 fn hotkey_refusal(accel: &str) -> Option<&'static str> {
-    let parts: Vec<String> = accel
-        .split('+')
-        .map(|part| part.trim().to_ascii_lowercase())
-        .collect();
-    let (key, mods) = parts.split_last()?;
-    let key = key
-        .strip_prefix("key")
-        .filter(|letter| letter.len() == 1)
-        .unwrap_or(key);
-    let has = |names: &[&str]| mods.iter().any(|m| names.contains(&m.as_str()));
-    let command = has(&[
-        "super",
-        "cmd",
-        "command",
-        "meta",
-        "cmdorctrl",
-        "cmdorcontrol",
-        "commandorctrl",
-        "commandorcontrol",
-    ]);
-    let other = has(&["ctrl", "control", "alt", "option"]);
-    if !command && !other {
-        return Some(err::HOTKEY_NEEDS_MODIFIER);
-    }
-    if command && !other && !has(&["shift"]) && ["c", "v", "x", "a", "z", "q", "w"].contains(&key) {
-        return Some(err::HOTKEY_SHARED);
-    }
-    None
+    use crate::hotkeys::{validate, Action, Combo};
+    let Some(combo) = Combo::parse(accel) else {
+        return Some(err::HOTKEY_UNAVAILABLE);
+    };
+    validate(&[(Action::Panel, combo)], false)
+        .into_iter()
+        .find_map(|(_, issue)| issue.code())
 }
 
 /// `validate_settings` for a backup's settings (IMP-05).
@@ -733,16 +745,10 @@ fn validate_settings(settings: &Settings) -> Result<(), String> {
     if settings.hotkey.is_empty() || settings.hotkey.len() > 128 {
         return Err("اختصار لوحة المفاتيح غير صالح".into());
     }
-    if settings.excluded_apps.len() > 128
-        || settings.excluded_apps.iter().any(|bundle| {
-            bundle.is_empty()
-                || bundle.len() > 255
-                || bundle.chars().any(char::is_control)
-                || bundle.chars().any(char::is_whitespace)
-        })
-    {
+    if !crate::storage::bundle_ids_sound(&settings.excluded_apps) {
         return Err("قائمة التطبيقات المستثناة غير صالحة".into());
     }
+    settings.racks.check()?;
     Ok(())
 }
 
@@ -974,19 +980,6 @@ fn sync_appearance(app: &AppHandle) {
         };
         handle.set_theme(theme);
     });
-}
-
-pub fn register_hotkey(app: &AppHandle, accel: &str) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-    let shortcut: Shortcut = accel.parse().map_err(|e| format!("اختصار غير صالح: {e}"))?;
-    let gs = app.global_shortcut();
-    gs.unregister_all().map_err(|e| e.to_string())?;
-    gs.on_shortcut(shortcut, move |app, _shortcut, event| {
-        if event.state() == ShortcutState::Pressed {
-            panel::toggle(app);
-        }
-    })
-    .map_err(|e| e.to_string())
 }
 
 /// How long a hidden window may stay unrevealed before the watchdog shows it
@@ -1691,6 +1684,57 @@ mod audit_tests {
         assert!(validate_settings(&s).is_ok());
         s.excluded_apps = vec!["a".repeat(256)];
         assert!(validate_settings(&s).is_err());
+    }
+
+    #[test]
+    fn validate_settings_holds_the_racks_to_their_bounds() {
+        let racks = |edit: &dyn Fn(&mut Settings)| {
+            let mut s = valid();
+            edit(&mut s);
+            validate_settings(&s)
+        };
+        assert!(racks(&|s| s.racks.count = 9).is_ok());
+        assert!(racks(&|s| s.racks.count = 0).is_err());
+        assert!(racks(&|s| s.racks.count = 10).is_err());
+        assert!(racks(&|s| s.racks.shortcuts[2].copy = "hyper+3".into()).is_err());
+        assert!(racks(&|s| s.racks.no_restore_apps = vec!["com.a b".into()]).is_err());
+        assert!(racks(&|s| s.racks.no_restore_apps = vec!["com.microsoft.Excel".into()]).is_ok());
+    }
+
+    /// Review ٣: fewer racks, or racks off, empties what no window shows —
+    /// once the settings are saved.
+    #[test]
+    fn saved_settings_empty_the_racks_no_window_shows() {
+        let src = include_str!("commands.rs");
+        let apply = &src[src.find("fn apply_settings(").unwrap()..];
+        let apply = &apply[..apply.find("\n}\n").unwrap()];
+        let saved = apply.find("update_settings_persisted").unwrap();
+        let kept = apply
+            .find("state.racks.keep(")
+            .expect("the racks are trimmed");
+        assert!(kept > saved, "only once saved");
+    }
+
+    /// «يحتاج إذن اللصق» rides in both payloads, read from the monitor's
+    /// state (المرحلة ٤), and nothing shows it yet (ت٩٥).
+    #[test]
+    fn both_payloads_carry_the_paste_permission_from_the_monitor() {
+        let src = include_str!("commands.rs");
+        let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
+        for payload in ["pub struct StatePayload", "pub struct SettingsPayload"] {
+            let body = &production[production.find(payload).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            assert!(
+                body.contains("pub paste_permission_needed: bool"),
+                "{payload}"
+            );
+        }
+        assert_eq!(
+            production
+                .matches("paste_permission_needed: crate::monitor::paste_permission_needed()")
+                .count(),
+            2
+        );
     }
 
     #[test]

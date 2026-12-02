@@ -89,6 +89,14 @@ export const api = {
   reportRemoveImage: () => invoke('report_remove_image'),
   diagnosticsCopy: () => invoke('diagnostics_copy'),
   restartApp: () => invoke('restart_app'),
+  // «الرفوف» (م-ر١): what is on them, in memory only, as previews.
+  getRacks: () => invoke('get_racks'),
+  // A history or pinned row onto rack `n` (from 1).
+  putOnRack: (n, id) => invoke('put_on_rack', { n, id }),
+  clearRack: (n) => invoke('clear_rack', { n }),
+  // The refusals and warnings a shortcut being recorded would meet;
+  // `target` is `{ kind: 'panel' }` or `{ kind: 'copy' | 'paste', n }`.
+  checkHotkey: (accel, target) => invoke('check_hotkey', { accel, target }),
 };
 
 export const on = (event, handler) => listen(event, handler);

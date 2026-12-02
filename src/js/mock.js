@@ -85,7 +85,12 @@ const CHANGES = new Set([
   'clear_history',
   'clear_learning',
   'resume_capture',
+  'put_on_rack',
+  'clear_rack',
 ]);
+
+// «الرفوف» (م-ر١), in memory as in Rust, and as previews only (`racks.rs`).
+const MOCK_RACKS = new Map();
 
 function countUse(id, counter) {
   if (!SETTINGS.learningEnabled) return;
@@ -110,10 +115,21 @@ const SETTINGS = {
   appearance: 'light',
   followSystem: true,
   retentionDays: 0,
+  // The defaults `storage.rs` gives (ت١١٢، ت١١٠).
+  racks: {
+    enabled: true,
+    count: 3,
+    shortcuts: Array.from({ length: 9 }, (_, i) => ({
+      copy: `ctrl+alt+shift+${i + 1}`,
+      paste: `ctrl+alt+${i + 1}`,
+    })),
+    restoreClipboard: true,
+    noRestoreApps: [],
+  },
 };
 
 const MOCK_DIAGNOSTICS = {
-  schema: 1,
+  schema: 2,
   build: 'debug',
   accessibility: 'granted',
   capture: { enabled: true, alive: true, paused: 'off' },
@@ -126,6 +142,7 @@ const MOCK_DIAGNOSTICS = {
     respectConcealed: true,
     excludedCount: 1,
     hotkeyIsDefault: true,
+    racks: { enabled: true, count: 3, shortcutsAreDefault: true, restoreClipboard: true, noRestoreCount: 0 },
   },
   counts: { history: 7, pinned: 1 },
   storage: { unreadableLayer: false },
@@ -174,6 +191,7 @@ function answer(cmd, args) {
         capturePause: { kind: MOCK_PAUSE, minutesLeft: MOCK_PAUSE === 'timed' ? 12 : null },
         unreadableLayer: false,
         unreadableSettings: MOCK_UNREADABLE_SETTINGS,
+        pastePermissionNeeded: false,
       }));
     case 'get_settings':
       return Promise.resolve(structuredClone({
@@ -183,6 +201,7 @@ function answer(cmd, args) {
         unreadableSettings: MOCK_UNREADABLE_SETTINGS,
         captureAlive: true,
         capturePause: { kind: MOCK_PAUSE, minutesLeft: MOCK_PAUSE === 'timed' ? 12 : null },
+        pastePermissionNeeded: false,
       }));
     case 'resume_capture':
       MOCK_PAUSE = 'off';
@@ -320,10 +339,43 @@ function answer(cmd, args) {
         { name: 'Safari', bundleId: 'com.apple.Safari' },
         { name: 'Notes', bundleId: 'com.apple.Notes' },
       ]);
-    case 'update_settings':
-      Object.assign(SETTINGS, args.settings);
+    case 'update_settings': {
+      // The racks are patched field by field, as in Rust (`RackPatch`).
+      const { racks, ...rest } = args.settings ?? {};
+      Object.assign(SETTINGS, rest);
+      if (racks) Object.assign(SETTINGS.racks, racks);
       if (SETTINGS.captureEnabled) MOCK_UNREADABLE_SETTINGS = false;
       return Promise.resolve(null);
+    }
+    case 'get_racks':
+      return Promise.resolve(structuredClone({
+        enabled: SETTINGS.racks.enabled,
+        racks: Array.from({ length: SETTINGS.racks.count }, (_, i) => ({
+          n: i + 1,
+          item: MOCK_RACKS.get(i + 1) ?? null,
+        })),
+      }));
+    case 'put_on_rack': {
+      const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
+      if (!SETTINGS.racks.enabled) return Promise.reject('raff/racks-off');
+      if (!(args.n >= 1 && args.n <= SETTINGS.racks.count)) return Promise.reject('raff/no-such-rack');
+      if (!entry) return Promise.reject('raff/not-found');
+      MOCK_RACKS.set(args.n, {
+        type: entry.type,
+        text: entry.text,
+        sourceApp: entry.sourceApp,
+        placedAt: Date.now(),
+        hasImage: entry.type === 'image',
+      });
+      return Promise.resolve(null);
+    }
+    case 'clear_rack':
+      if (!(args.n >= 1 && args.n <= 9)) return Promise.reject('raff/no-such-rack');
+      MOCK_RACKS.delete(args.n);
+      return Promise.resolve(null);
+    // Nothing clashes in the browser: no other shortcuts to meet.
+    case 'check_hotkey':
+      return Promise.resolve([]);
     // Design-review sample thumbnail, so the image row renders the way it
     // does in the app (the real command returns the stored PNG). Drawn in the
     // «المدّ» teal ramp: sky teal 50, sun teal 400, hills teal 600.
