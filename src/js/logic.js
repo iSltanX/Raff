@@ -84,29 +84,149 @@ export function normalizeArabic(s) {
     .toLowerCase();
 }
 
+const DAY_MS = 86_400_000;
+
+/** Whole calendar days from `thenMs` to `nowMs` in local time — at least one,
+ *  since it is asked only of times a day or more apart (a short DST day can
+ *  fit 24 hours inside one date). */
+function calendarDaysBetween(thenMs, nowMs) {
+  const midnight = (ms) => {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  return Math.max(1, Math.round((midnight(nowMs) - midnight(thenMs)) / DAY_MS));
+}
+
+/**
+ * Which day panel a capture belongs to: 'today', 'yesterday' or 'older'.
+ * Calendar days in local time, as the panel's «اليوم» and «أمس» say — not
+ * 24-hour windows. A time ahead of `nowMs` (a clock moved back) is today.
+ */
+export function dayBucket(createdAt, nowMs = Date.now()) {
+  const midnight = new Date(nowMs);
+  midnight.setHours(0, 0, 0, 0);
+  if (createdAt >= midnight.getTime()) return 'today';
+  const yesterday = new Date(midnight.getTime() - DAY_MS / 2);
+  yesterday.setHours(0, 0, 0, 0);
+  return createdAt >= yesterday.getTime() ? 'yesterday' : 'older';
+}
+
+/** The words that narrow a search to a day panel, as normalised. */
+const DAY_WORDS = new Map([
+  ['اليوم', 'today'],
+  ['امس', 'yesterday'],
+  ['اقدم', 'older'],
+]);
+const FROM_PREFIX = 'من:';
+
+/**
+ * Reads a search the way the panel's placeholder teaches it: «من:» and an
+ * app's name narrow by source, «اليوم» «أمس» «أقدم» by day, and the rest is
+ * one phrase matched as a substring — exactly what the whole query was
+ * before. A query with none of these words is that phrase untouched.
+ *
+ * `text` is normalised for matching; `textRaw` is the phrase as typed, for
+ * Rust's deep search, which normalises on its side.
+ */
+export function parseQuery(query) {
+  const raw = String(query ?? '').trim();
+  const words = raw.split(/\s+/u).filter(Boolean);
+  const sources = [];
+  const days = [];
+  const rest = [];
+  for (let at = 0; at < words.length; at++) {
+    const word = normalizeArabic(words[at]);
+    if (word.startsWith(FROM_PREFIX)) {
+      const app = word.slice(FROM_PREFIX.length) || (at + 1 < words.length ? normalizeArabic(words[++at]) : '');
+      if (app) sources.push(app);
+    } else if (DAY_WORDS.has(word)) {
+      days.push({ bucket: DAY_WORDS.get(word), word });
+    } else {
+      rest.push(words[at]);
+    }
+  }
+  const special = sources.length > 0 || days.length > 0 || words.some((w) => normalizeArabic(w).startsWith(FROM_PREFIX));
+  const textRaw = special ? rest.join(' ') : raw;
+  return { sources, days, text: normalizeArabic(textRaw), textRaw };
+}
+
 /**
  * Instant filter over preview text and source app name.
  *
  * `alsoMatchIds` carries the rows Rust matched in the part of the text this
  * side never receives — the preview is cut at 1000 characters. It is a union,
  * not a replacement: the local pass stays synchronous so typing never waits
- * on IPC, and the deeper answer widens the result when it arrives.
+ * on IPC, and the deeper answer widens the result when it arrives. It widens
+ * the phrase only: «من:» and the day still apply to what Rust found.
+ *
+ * A day word is also a word: an item from another day whose text says it is
+ * still found, so naming a day never hides what the plain search found.
  */
-export function filterItems(items, query, alsoMatchIds = null) {
-  const q = normalizeArabic(query.trim());
-  if (!q) return items;
-  return items.filter(
-    (item) =>
-      alsoMatchIds?.has(item.id) ||
-      normalizeArabic(item.text).includes(q) ||
-      (item.isPinned && normalizeArabic(item.label || '').includes(q)) ||
-      normalizeArabic(item.sourceApp || '').includes(q)
-  );
+export function filterItems(items, query, alsoMatchIds = null, nowMs = Date.now()) {
+  const q = parseQuery(query);
+  if (!q.text && q.sources.length === 0 && q.days.length === 0) return items;
+  return items.filter((item) => {
+    const source = normalizeArabic(item.sourceApp || '');
+    if (q.sources.length > 0 && !q.sources.some((app) => source.includes(app))) return false;
+    const text = normalizeArabic(item.text);
+    const label = item.isPinned ? normalizeArabic(item.label || '') : '';
+    if (
+      q.days.length > 0 &&
+      !q.days.some(
+        ({ bucket, word }) =>
+          dayBucket(item.createdAt, nowMs) === bucket || text.includes(word) || label.includes(word)
+      )
+    ) {
+      return false;
+    }
+    if (!q.text) return true;
+    return (
+      Boolean(alsoMatchIds?.has(item.id)) ||
+      text.includes(q.text) ||
+      label.includes(q.text) ||
+      source.includes(q.text)
+    );
+  });
+}
+
+/**
+ * Where a normalised phrase occurs in `text` as it was copied: `[start, end)`
+ * pairs of indices into `text`, for marking the match in yellow.
+ *
+ * The search folds harakat, tatweel, alef forms and digits; the row shows the
+ * text untouched. So the comparison runs on a folded copy that remembers,
+ * for each of its characters, the character it came from — and the marks that
+ * folding dropped after the last matched letter belong to that letter.
+ */
+export function highlightRanges(text, phrase) {
+  const needle = String(phrase ?? '');
+  const source = String(text ?? '');
+  if (!needle) return [];
+  let folded = '';
+  const from = [];
+  for (let at = 0; at < source.length; at++) {
+    const piece = normalizeArabic(source[at]);
+    folded += piece;
+    for (let k = 0; k < piece.length; k++) from.push(at);
+  }
+  const ranges = [];
+  for (let hit = folded.indexOf(needle); hit !== -1; hit = folded.indexOf(needle, hit + needle.length)) {
+    const start = from[hit];
+    let end = from[hit + needle.length - 1] + 1;
+    while (end < source.length && normalizeArabic(source[end]) === '') end++;
+    ranges.push([start, end]);
+  }
+  return ranges;
 }
 
 /**
  * Relative time in Arabic matching the identity samples:
  * "الآن", "قبل ٣ د", "قبل ساعة", "قبل ساعتين", "قبل ٣ س", "أمس", "قبل يومين"…
+ *
+ * Under a day the hours say it; from a day on, the days are calendar days,
+ * as the panel's «اليوم» «أمس» «أقدم» panels count them (phase 7): «أمس» is
+ * the day before today, never two days back that happen to be under 48 hours.
  */
 export function relativeTimeAr(thenMs, nowMs = Date.now()) {
   const diff = Math.max(0, nowMs - thenMs);
@@ -117,7 +237,7 @@ export function relativeTimeAr(thenMs, nowMs = Date.now()) {
   if (hours === 1) return 'قبل ساعة';
   if (hours === 2) return 'قبل ساعتين';
   if (hours < 24) return `قبل ${arabicDigits(hours)} س`;
-  const days = Math.floor(hours / 24);
+  const days = calendarDaysBetween(thenMs, nowMs);
   if (days === 1) return 'أمس';
   if (days === 2) return 'قبل يومين';
   if (days < 7) return `قبل ${arabicDigits(days)} أيام`;

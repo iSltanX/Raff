@@ -372,20 +372,13 @@ test('panel recovery: first load retries, then ⌘R re-initialises in place', as
     clickFilter(dom, 'all');
   });
 
-  await t.test('the row icon represents content type while source metadata remains accessible', () => {
-    const kind = dom.window.document.querySelector('.row .row-kind');
-    const icon = kind?.querySelector('.content-type-icon');
-    assert.ok(icon, 'the stable semantic icon slot remains in the row grid');
-    assert.equal(icon.textContent, '', 'the local SVG mask stays visually quiet in text content');
-    assert.equal(icon.getAttribute('aria-hidden'), 'true');
-    assert.equal(icon.hidden, false, 'the approved content-type glyph is visible');
-    const glyph = icon.querySelector('.content-type-glyph');
-    assert.ok(glyph, 'the glyph comes from the Figma content-type set');
-    assert.match(glyph.style.getPropertyValue('--icon'), /icons\/text\.svg/u);
-    assert.equal(kind.getAttribute('role'), 'gridcell');
-    assert.equal(kind.getAttribute('aria-label'), 'نوع المحتوى: نص. المصدر: Notes');
-    assert.equal(kind.title, 'نص • المصدر: Notes');
-    assert.equal(dom.window.document.querySelector('.row .row-source, .row .source-icon'), null);
+  await t.test('the content says its kind, and the source is text beside it, never artwork', () => {
+    // Phase 7 (report §7.1): no type box. The source follows the content on
+    // its line, readable by eye and by a screen reader alike.
+    const row = dom.window.document.querySelector('.row[data-id]');
+    assert.equal(row.querySelector('.row-kind'), null, 'no type box');
+    assert.equal(row.querySelector('.row-line .row-meta .row-source')?.textContent, 'Notes');
+    assert.equal(row.querySelector('.source-icon'), null, 'source application artwork is not part of a row');
   });
 
   await t.test('no uncaught errors during the whole session', () => {

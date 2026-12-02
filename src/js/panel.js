@@ -1,18 +1,22 @@
 // Floating panel behavior: instant filter, full keyboard control, paste.
 // Clip content is ALWAYS rendered via textContent — never innerHTML.
 //
-// View structure adapts the approved Raff row language to production density:
-// the copied preview owns the flexible space, one Raff semantic icon identifies
-// its content type, and the paired Figma actions sit at the trailing edge.
+// The row (re-imagining 2026-12, phase 7; report §7.1): no type box — the
+// content says its kind (a link's domain in ink, code in mono, a picture's
+// thumbnail and size), the source and time follow it on its line, and ⌘1–9
+// stand at its end. Pinned first, then the day panels «اليوم» «أمس» «أقدم».
 
 import { api, on } from './store.js';
 import {
   arabicCount,
   arabicDigits,
+  dayBucket,
   filterItems,
   hasTashkeel,
+  highlightRanges,
   hotkeyDisplay,
   hotkeyRefusal,
+  parseQuery,
   relativeTimeAr,
 } from './logic.js';
 import { createHoverIntent } from './hover-intent.js';
@@ -46,7 +50,10 @@ const searchEl = document.getElementById('search');
 const searchClearEl = document.getElementById('search-clear');
 const listEl = document.getElementById('list');
 const panelFeedbackEl = document.getElementById('panel-feedback');
+// The two announcement regions, mounted from the start and never replaced: a
+// region that appears with its words already in it is not reliably read.
 const feedbackAnnouncerEl = document.getElementById('feedback-announcer');
+const alertAnnouncerEl = document.getElementById('alert-announcer');
 const toastEl = document.getElementById('toast');
 const toastIconEl = document.getElementById('toast-icon');
 const toastMessageEl = document.getElementById('toast-message');
@@ -130,32 +137,83 @@ function hidePanel() {
 
 /**
  * The search field keeps DOM focus so typing always remains instant. It is a
- * combobox whose active descendant points into this interactive grid; visual selection,
- * aria-selected, and the announced row therefore stay as one state.
+ * combobox whose active descendant points into this listbox; visual
+ * selection, aria-selected, and the announced option therefore stay as one
+ * state. An option holds no control (phase 7): the row's hover buttons are
+ * the mouse's, and the keyboard's are ⌥P, ⌘⌫, ⌥↑↓ and the preview.
  */
 function setListStructure(hasOptions) {
   listEl.removeAttribute('aria-live');
   listEl.removeAttribute('aria-atomic');
+  listEl.removeAttribute('aria-rowcount');
   if (hasOptions) {
-    listEl.setAttribute('role', 'grid');
+    listEl.setAttribute('role', 'listbox');
     listEl.setAttribute('aria-label', 'عناصر الحافظة');
   } else {
     // Loading and empty/error views are status content, so expose the
-    // container as a labelled region instead of an empty grid.
+    // container as a labelled region instead of an empty listbox.
     listEl.setAttribute('role', 'region');
     listEl.setAttribute('aria-label', 'حالة عناصر الحافظة');
-    listEl.removeAttribute('aria-rowcount');
   }
 }
 
 function syncActiveOption() {
-  const selected = listEl.querySelector('.row.selected[role="row"]');
+  const selected = listEl.querySelector('.row.selected[role="option"]');
   if (selected) searchEl.setAttribute('aria-activedescendant', selected.id);
   else searchEl.removeAttribute('aria-activedescendant');
-  // Expanded is whether the grid has rows to move into, selected or not
-  // (audit 021 ج2).
-  const hasRows = Boolean(listEl.querySelector('.row[role="row"][data-id]'));
+  // Expanded is whether the listbox has options to move into, selected or
+  // not (audit 021 ج2).
+  const hasRows = Boolean(listEl.querySelector('.row[role="option"][data-id]'));
   searchEl.setAttribute('aria-expanded', String(hasRows));
+}
+
+/**
+ * Says `message` once through one of the two permanent regions — status, or
+ * alert when it is a failure. Cleared, then written in a microtask, so the
+ * same words twice are still two announcements. `stillWanted` lets a caller
+ * drop words that went stale in between.
+ */
+function announce(message, { urgent = false, stillWanted = () => true } = {}) {
+  const region = urgent ? alertAnnouncerEl : feedbackAnnouncerEl;
+  region.textContent = '';
+  queueMicrotask(() => {
+    if (stillWanted()) region.textContent = message;
+  });
+}
+
+/** Writes `text` into `parent` with each range in `ranges` inside a <mark>:
+ *  text nodes only, so copied content never becomes markup. */
+function appendMarked(parent, text, ranges) {
+  let at = 0;
+  for (const [start, end] of ranges) {
+    if (start > at) parent.append(document.createTextNode(text.slice(at, start)));
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(start, end);
+    parent.append(mark);
+    at = end;
+  }
+  if (at < text.length) parent.append(document.createTextNode(text.slice(at)));
+}
+
+/** A phrase match, if any, marked in `text` (the search's own fold). */
+function appendText(parent, text, phrase) {
+  appendMarked(parent, text, phrase ? highlightRanges(text, phrase) : []);
+}
+
+/**
+ * A web link as the row shows it: its host in ink, then what follows it —
+ * path, query, fragment — quieter. The scheme goes; anything that is not an
+ * http(s) address with a host is shown as copied.
+ */
+function linkParts(text) {
+  try {
+    const url = new URL(text.trim());
+    if (!/^https?:$/u.test(url.protocol) || !url.host) return null;
+    const rest = `${url.pathname === '/' ? '' : url.pathname}${url.search}${url.hash}`;
+    return { host: url.host, rest };
+  } catch {
+    return null;
+  }
 }
 
 const BRAND = Symbol('brand-mark');
@@ -239,15 +297,9 @@ function loadingView() {
     secondary.className = 'skeleton-block skeleton-line skeleton-line-secondary';
     preview.append(primary, secondary);
 
-    const kind = document.createElement('span');
-    kind.className = 'skeleton-kind';
-    const kindIcon = document.createElement('span');
-    kindIcon.className = 'skeleton-block skeleton-kind-icon';
-    kind.append(kindIcon);
-
-    // No action placeholder: the live row reserves no space for its actions,
-    // so a skeleton that drew one would promise a column that never arrives.
-    row.append(preview, kind);
+    // No type box and no action placeholder: the live row has neither, so a
+    // skeleton that drew one would promise a column that never arrives.
+    row.append(preview);
     view.append(row);
   }
 
@@ -285,102 +337,165 @@ function textScriptClass(value) {
   return 'is-arabic';
 }
 
-function buildRow(item, index) {
+/** The part of `ranges` inside [from, to), counted from `from`. */
+function sliceRanges(ranges, from, to) {
+  return ranges
+    .filter(([start, end]) => end > from && start < to)
+    .map(([start, end]) => [Math.max(start, from) - from, Math.min(end, to) - from]);
+}
+
+/** The row's content: a link's host and the rest, code, text, or a picture
+ *  with its size. Marks what the search matched. */
+function buildContent(row, item, phrase) {
+  if (item.type === 'image') {
+    const media = document.createElement('span');
+    media.className = 'preview-media';
+    const size = document.createElement('span');
+    size.className = 'image-size';
+    // The thumbnail already says it to a screen reader («صورة ١٢٠٠×٨٠٠»).
+    size.setAttribute('aria-hidden', 'true');
+    size.textContent = arabicDigits(item.text);
+    const missing = document.createElement('span');
+    missing.className = 'preview-missing';
+    missing.textContent = unavailableNote(item.id);
+    media.append(buildThumb(row, item), size, missing);
+    return media;
+  }
+  const title = document.createElement('span');
+  title.className = 'preview-title';
+  const parts = item.type === 'link' ? linkParts(item.text) : null;
+  if (item.type === 'link') title.classList.add('is-link');
+  if (parts) {
+    // The direction is the element's own, so a long address loses its end,
+    // never its domain.
+    title.dir = 'ltr';
+    const shown = parts.host + parts.rest;
+    const ranges = phrase ? highlightRanges(shown, phrase) : [];
+    const host = document.createElement('span');
+    host.className = 'link-host';
+    appendMarked(host, parts.host, sliceRanges(ranges, 0, parts.host.length));
+    title.append(host);
+    if (parts.rest) {
+      const rest = document.createElement('span');
+      rest.className = 'link-rest';
+      appendMarked(rest, parts.rest, sliceRanges(ranges, parts.host.length, shown.length));
+      title.append(rest);
+    }
+    return title;
+  }
+  if (item.type === 'link') {
+    title.dir = 'ltr';
+  } else {
+    title.classList.add(textScriptClass(item.text));
+    if (item.type === 'code') title.classList.add('is-code');
+    title.dir = 'auto';
+  }
+  appendText(title, item.text, phrase); // clip content → text nodes only
+  return title;
+}
+
+/** «المصدر · الوقت», right after the content. A screen reader hears a comma
+ *  where the eye sees the dot. */
+function buildMeta(item) {
+  const meta = document.createElement('span');
+  meta.className = 'row-meta';
+  if (item.isPinned) {
+    // Pinned, marked in place for the eye; «مثبّت» is said at the row's start.
+    const flag = document.createElement('span');
+    flag.className = 'row-pin-mark';
+    flag.setAttribute('aria-hidden', 'true');
+    flag.append(createIcon(PIN));
+    meta.append(flag);
+  }
+  if (item.sourceApp) {
+    const source = document.createElement('span');
+    source.className = 'row-source';
+    source.dir = 'auto';
+    source.textContent = item.sourceApp;
+    const dot = document.createElement('span');
+    dot.className = 'row-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    dot.textContent = ' · ';
+    const comma = document.createElement('span');
+    comma.className = 'sr-only';
+    comma.textContent = '، ';
+    meta.append(source, dot, comma);
+  }
+  const time = document.createElement('span');
+  time.className = 'row-time';
+  time.textContent = relativeTimeAr(item.createdAt);
+  meta.append(time);
+  return meta;
+}
+
+function buildRow(item, index, phrase = '') {
   const row = document.createElement('div');
   row.className = 'row';
   row.id = `raff-option-${index + 1}`;
   row.dataset.id = item.id;
   row.dataset.type = item.type;
-  row.setAttribute('role', 'row');
+  row.setAttribute('role', 'option');
   row.setAttribute('aria-selected', String(item.id === selectedId));
-  row.setAttribute('aria-rowindex', String(index + 1));
+  if (index < QUICK_SLOTS) row.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
   if (item.id === selectedId) row.classList.add('selected');
-  // Pinned is a row STATE (quiet brand edge + resting flag), so the unpin
-  // control can stay contextual instead of living permanently in the row.
+  // Pinned is a row STATE (a pin mark beside its source, and the pin button
+  // on hover says it with aria-pressed), so it keeps its place in time.
   if (item.isPinned) row.classList.add('is-pinned');
-
-  // ── flexible centre: the copied content is the row's primary information.
-  const preview = document.createElement('div');
-  preview.className = 'row-preview';
-  preview.setAttribute('role', 'gridcell');
 
   if (isGrid()) return buildCard(row, item, index);
 
+  // ── the content owns the row; its source and time follow it on its line.
+  const preview = document.createElement('div');
+  preview.className = 'row-preview';
+  if (item.isPinned) {
+    const pinned = document.createElement('span');
+    pinned.className = 'sr-only';
+    pinned.textContent = 'مثبّت، ';
+    preview.append(pinned);
+  }
+  const line = document.createElement('div');
+  line.className = 'row-line';
+  line.append(buildContent(row, item, phrase), buildMeta(item));
+
   // A pinned item's name, above what it holds, in one column with it (IMP-07).
-  let content = preview;
   if (item.isPinned && item.label) {
-    content = document.createElement('div');
-    content.className = 'row-text';
+    const column = document.createElement('div');
+    column.className = 'row-text';
     const name = document.createElement('div');
     name.className = 'row-label';
     name.dir = 'auto';
-    name.textContent = item.label; // user-typed → textContent
-    content.append(name);
-    preview.append(content);
-  }
-
-  if (item.type === 'image') {
-    const thumb = buildThumb(row, item);
-    const media = document.createElement('div');
-    media.className = 'preview-media';
-    const missing = document.createElement('span');
-    missing.className = 'preview-missing';
-    missing.textContent = unavailableNote(item.id);
-    media.append(thumb, missing);
-    content.append(media);
+    appendText(name, item.label, phrase); // user-typed → text nodes only
+    const comma = document.createElement('span');
+    comma.className = 'sr-only';
+    comma.textContent = '، ';
+    column.append(name, comma, line);
+    preview.append(column);
   } else {
-    // «08» renders text and code identically — Cairo Medium 12, right-aligned,
-    // with dir=auto letting a Latin snippet read left-to-right in place. Only
-    // links get their own treatment.
-    const title = document.createElement('div');
-    title.className = 'preview-title';
-    if (item.type === 'link') title.classList.add('is-link');
-    else {
-      title.classList.add(textScriptClass(item.text));
-      if (item.type === 'code') title.classList.add('is-code');
-      title.dir = 'auto';
-    }
-    title.textContent = item.text; // clip content → textContent
-    content.append(title);
+    preview.append(line);
   }
-  const time = document.createElement('span');
-  time.className = 'row-time';
-  time.textContent = relativeTimeAr(item.createdAt);
-  preview.append(time);
 
-  // ── content type: one synchronous local Figma asset. Source application
-  // metadata remains available to search and assistive text, but it never
-  // participates in icon selection or causes native icon resolution.
-  const kind = document.createElement('div');
-  kind.className = 'row-kind';
-  kind.setAttribute('role', 'gridcell');
-  const presentation = contentTypeIcon(item.type);
-  const sourceName = item.sourceApp || 'تطبيق غير معروف';
-  kind.title = `${presentation.label} • المصدر: ${sourceName}`;
-  kind.setAttribute(
-    'aria-label',
-    `نوع المحتوى: ${presentation.label}. المصدر: ${sourceName}`
-  );
-  const icon = document.createElement('span');
-  icon.className = 'content-type-icon';
-  icon.setAttribute('aria-hidden', 'true');
-  icon.replaceChildren(createIcon(presentation.asset, 'content-type-glyph'));
-  kind.append(icon);
+  // ── ⌘1–9 always on the row, quiet (report §7.1). Keys are Latin, as
+  // printed on the key, and isolated from the Arabic around them.
+  const parts = [preview];
   if (index < QUICK_SLOTS) {
     const slot = document.createElement('kbd');
     slot.className = 'row-index';
+    slot.dir = 'ltr';
     slot.setAttribute('aria-hidden', 'true');
-    slot.textContent = String(index + 1);
-    kind.append(slot);
+    slot.textContent = `⌘${index + 1}`;
+    parts.push(slot);
   }
 
+  // ── the mouse's buttons, over the row's end on hover. The keyboard has the
+  // same actions on ⌥P, ⌘⌫, ⌥↑↓ and in the preview, so they stay out of the
+  // tab order and the listbox, which owns options and nothing else.
   const actions = document.createElement('div');
   actions.className = 'row-actions';
-  actions.setAttribute('role', 'gridcell');
-  actions.setAttribute('aria-label', 'إجراءات العنصر');
+  actions.setAttribute('aria-hidden', 'true');
 
   const pinBtn = document.createElement('button');
   pinBtn.type = 'button';
+  pinBtn.tabIndex = -1;
   pinBtn.className = 'row-action pin-btn' + (item.isPinned ? ' is-pinned' : '');
   pinBtn.replaceChildren(createIcon(item.isPinned ? PIN_TOGGLE : PIN));
   pinBtn.title = item.isPinned ? 'إلغاء تثبيت العنصر' : 'تثبيت العنصر';
@@ -395,6 +510,7 @@ function buildRow(item, index) {
 
   const deleteBtn = document.createElement('button');
   deleteBtn.type = 'button';
+  deleteBtn.tabIndex = -1;
   deleteBtn.className = 'row-action delete-btn';
   deleteBtn.title = 'حذف العنصر';
   deleteBtn.setAttribute('aria-label', 'حذف العنصر');
@@ -406,10 +522,9 @@ function buildRow(item, index) {
   actions.append(pinBtn, deleteBtn);
 
   // Only where the pinned items stand as a group they arranged. In the default
-  // list they are marked in place inside one timeline, and a timeline is not
-  // something to rearrange.
+  // list they are a panel of their own; arranging happens in «مثبّت».
   if (item.isPinned && filter === 'pinned') {
-    // Four actions float over the time slot here, not two: reserve their room.
+    // Four actions float over the row's end here, not two: reserve their room.
     row.classList.add('has-reorder');
     const shelf = pinnedShelfIds();
     const at = shelf.indexOf(item.id);
@@ -435,17 +550,9 @@ function buildRow(item, index) {
      the secondary action on ⌘C. */
   row.addEventListener('click', (e) => chooseClicked(item.id, e.altKey));
 
-  // Physical order is [ content | type ]; the action cluster is an overlay
-  // (see .row-actions) so a resting row reserves no empty block for it.
-  row.append(preview, kind, actions);
-
-  if (item.isPinned) {
-    const flag = document.createElement('span');
-    flag.className = 'row-pin-flag';
-    flag.setAttribute('aria-hidden', 'true');
-    flag.append(createIcon(PIN));
-    row.append(flag);
-  }
+  // The action cluster is an overlay (see .row-actions), so a resting row
+  // reserves no empty block for it.
+  row.append(...parts, actions);
   return row;
 }
 
@@ -489,7 +596,6 @@ function buildCard(row, item, index) {
   row.classList.add('is-card');
   const media = document.createElement('div');
   media.className = 'card-media';
-  media.setAttribute('role', 'gridcell');
   const missing = document.createElement('span');
   missing.className = 'preview-missing';
   missing.textContent = unavailableNote(item.id);
@@ -497,8 +603,9 @@ function buildCard(row, item, index) {
   if (index < QUICK_SLOTS) {
     const slot = document.createElement('kbd');
     slot.className = 'row-index';
+    slot.dir = 'ltr';
     slot.setAttribute('aria-hidden', 'true');
-    slot.textContent = String(index + 1);
+    slot.textContent = `⌘${index + 1}`;
     media.append(slot);
   }
 
@@ -508,7 +615,6 @@ function buildCard(row, item, index) {
   if (item.isPinned && item.label) {
     name = document.createElement('div');
     name.className = 'card-label';
-    name.setAttribute('role', 'gridcell');
     name.dir = 'auto';
     name.textContent = item.label; // user-typed → textContent
   }
@@ -517,7 +623,6 @@ function buildCard(row, item, index) {
   foot.className = 'card-foot';
   const time = document.createElement('span');
   time.className = 'row-time';
-  time.setAttribute('role', 'gridcell');
   time.textContent = relativeTimeAr(item.createdAt);
   if (item.isPinned) {
     // The flag is drawn for the eye; this says it to a screen reader.
@@ -526,14 +631,19 @@ function buildCard(row, item, index) {
     pinned.textContent = 'مثبّت، ';
     time.prepend(pinned);
   }
+  // The card keeps its kind glyph for the eye; its option says the source.
   const kind = document.createElement('span');
   kind.className = 'row-kind';
-  kind.setAttribute('role', 'gridcell');
+  kind.setAttribute('aria-hidden', 'true');
   const presentation = contentTypeIcon(item.type);
-  const sourceName = item.sourceApp || 'تطبيق غير معروف';
-  kind.setAttribute('aria-label', `نوع المحتوى: ${presentation.label}. المصدر: ${sourceName}`);
   kind.append(createIcon(presentation.asset, 'content-type-glyph'));
   foot.append(kind, time);
+  if (item.sourceApp) {
+    const source = document.createElement('span');
+    source.className = 'sr-only';
+    source.textContent = `، من ${item.sourceApp}`;
+    foot.append(source);
+  }
 
   row.addEventListener('click', (e) => chooseClicked(item.id, e.altKey));
   row.append(...[media, name, foot].filter(Boolean));
@@ -596,6 +706,8 @@ function movePinned(id, delta) {
     if (item) item.pinnedOrder = order;
   });
   render();
+  // Where it went, in words: the keys move it with the focus in search.
+  announce(`نُقل إلى الموضع ${arabicDigits(to + 1)} من ${arabicDigits(ids.length)}`);
 
   enqueueMutation(async () => {
     try {
@@ -608,6 +720,13 @@ function movePinned(id, delta) {
       deliverFeedback(errorMessage(err), { duration: PIN_TOAST_MS, kind: 'error' });
     }
   });
+}
+
+/** ⌥↑ and ⌥↓ move the selected pinned item, where the shelf is arranged:
+ *  the keys' way to what the move buttons do on hover. */
+function canReorderByKeys() {
+  if (filter !== 'pinned' || !selectedId) return false;
+  return Boolean(visible.find((item) => item.id === selectedId)?.isPinned);
 }
 
 function matchesFilter(item) {
@@ -646,8 +765,9 @@ function renderList() {
     return;
   }
 
-  // «08» shows one chronological list with pinned items marked in place —
-  // there are no section headers. The مثبّت segment is how you isolate them.
+  // One timeline, newest first, with pinned items marked in place — now in
+  // day panels «اليوم» «أمس» «أقدم» (report §7.1). ⌘1 stays the newest copy.
+  // The مثبّت segment is how you isolate the pinned, in the order you gave.
   const all = [...state.pinned, ...state.history].sort((a, b) => b.createdAt - a.createdAt);
   const deepIds = deepMatches.query === query ? deepMatches.ids : null;
   visible = filterItems(all, query, deepIds).filter(matchesFilter);
@@ -673,13 +793,27 @@ function renderList() {
   if (visible.length === 0) {
     setListStructure(false);
     syncActiveOption();
-    if (query || filter !== 'all') {
+    if (query.trim()) {
       // A search glass (Figma 40:1823); the shelf illustration belongs
-      // exclusively to a genuinely empty collection.
-      listEl.append(stateView(SEARCH, 'لا نتائج', 'جرّب كلمة أخرى أو صنفًا مختلفًا', 'is-no-results'));
+      // exclusively to a genuinely empty collection. It names what was
+      // searched, isolated, and teaches the two narrowing words.
+      const asked = query.trim();
+      const shown = asked.length > 40 ? `${asked.slice(0, 40)}…` : asked;
+      listEl.append(
+        stateView(
+          SEARCH,
+          `لا نتائج تطابق «\u2068${shown}\u2069»`,
+          'جرّب كلمة أخرى، أو «من:» واسم التطبيق، أو «اليوم» أو «أمس».',
+          'is-no-results'
+        )
+      );
+    } else if (filter !== 'all') {
+      listEl.append(
+        stateView(SEARCH, 'لا نتائج', 'لا شيء في هذا التصنيف. اختر «الكل» لترى كل ما نسخته.', 'is-no-results')
+      );
     } else if (state.unreadableLayer) {
       // The list is empty because a layer did not parse, not because nothing
-      // was ever saved. Saying «رفّك جاهز» here would report the user's clips
+      // was ever saved. Saying «سجلّك فارغ» here would report the user's clips
       // as gone, which is the opposite of what happened.
       listEl.append(
         stateView(
@@ -697,43 +831,76 @@ function renderList() {
       listEl.append(
         stateView(
           BRAND_OFF,
-          'رفّك فارغ',
+          'سجلّك فارغ',
           'الالتقاط لا يعمل الآن، فلن يظهر هنا ما تنسخه حتى يعود.',
           '',
           action && { label: action.stateLabel ?? action.label, run: action.run }
         )
       );
     } else {
-      // Genuinely nothing saved yet — never shown for a failed fetch.
+      // Genuinely nothing saved yet — never shown for a failed fetch. «الرفّ»
+      // names one of the racks now, so the history is «سجلّك» (report §7.4).
       listEl.append(
-        stateView(BRAND, 'رفّك جاهز', 'انسخ أي نص أو رابط أو صورة، وسيظهر هنا فورًا.')
+        stateView(BRAND, 'سجلّك فارغ', 'انسخ أي نص أو رابط أو صورة، وسيظهر هنا فورًا.')
       );
     }
     return;
   }
 
   setListStructure(true);
-  listEl.setAttribute('aria-rowcount', String(visible.length + (query.trim() ? 1 : 0)));
+  const phrase = parseQuery(query).text;
   const fragment = document.createDocumentFragment();
-  visible.forEach((item, index) => fragment.append(buildRow(item, index)));
+  // The «مثبّت» filter is arranged, not dated, and the images grid would
+  // lose its three columns to a heading: neither has day panels.
+  const panels = !isGrid() && filter !== 'pinned';
+  let panel = null;
+  let panelKey = null;
+  visible.forEach((item, index) => {
+    const row = buildRow(item, index, phrase);
+    if (!panels) {
+      fragment.append(row);
+      return;
+    }
+    const key = dayBucket(item.createdAt);
+    if (key !== panelKey) {
+      panelKey = key;
+      panel = dayPanel(key);
+      fragment.append(panel);
+    }
+    panel.append(row);
+  });
   if (query.trim()) {
-    // A grid owns rows and nothing else: the closing line is a row of its
-    // own, after the results (audit 021 ج2). It has no id, so the keyboard
-    // and the selection, which move over `.row`, never land on it.
+    // For the eye: where the results end. A listbox owns options, so it is
+    // hidden from the accessibility tree; the count is announced instead.
     const end = document.createElement('div');
     end.className = 'results-end';
-    end.setAttribute('role', 'row');
-    end.setAttribute('aria-rowindex', String(visible.length + 1));
-    const cell = document.createElement('span');
-    cell.setAttribute('role', 'gridcell');
+    end.setAttribute('aria-hidden', 'true');
     // Isolated: a Latin query must not reorder the Arabic around it.
-    cell.textContent = `نهاية نتائج البحث عن «\u2068${query.trim()}\u2069»`;
-    end.append(cell);
+    end.textContent = `نهاية نتائج البحث عن «\u2068${query.trim()}\u2069»`;
     fragment.append(end);
   }
   listEl.append(fragment);
   syncActiveOption();
   scrollSelectedIntoView();
+}
+
+const PANEL_NAMES = Object.freeze({ today: 'اليوم', yesterday: 'أمس', older: 'أقدم' });
+
+/** A day panel: a 1px line with its name at the start, and its options in a
+ *  group named by it. */
+function dayPanel(key) {
+  const group = document.createElement('div');
+  group.className = 'day-group';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-labelledby', `raff-panel-${key}`);
+  const head = document.createElement('div');
+  head.className = 'day-head';
+  head.id = `raff-panel-${key}`;
+  // The group is named by it; read on its own it would be read twice.
+  head.setAttribute('aria-hidden', 'true');
+  head.textContent = PANEL_NAMES[key];
+  group.append(head);
+  return group;
 }
 
 // ─── Capture status (Figma Panel Status Strip 283:402) ────────────────────
@@ -836,13 +1003,18 @@ function renderCaptureStrip() {
     shownStripText = null;
     return;
   }
-  // render() runs on every keystroke; a live region rewritten each time would
-  // re-announce. Touch it only when what it says changes.
+  // render() runs on every keystroke: touch the strip, and say it, only when
+  // what it says changes. It is not a live region itself — one that appears
+  // with its words in it is not reliably read — so its words go through the
+  // permanent regions: alert when رفّ stopped, status otherwise.
   if (status.text === shownStripText && !captureStripEl.hidden) return;
   shownStripText = status.text;
   captureStripEl.hidden = false;
   captureStripEl.dataset.tone = status.tone;
-  captureStripEl.setAttribute('role', status.tone === 'danger' ? 'alert' : 'status');
+  announce(status.text, {
+    urgent: status.tone === 'danger',
+    stillWanted: () => shownStripText === status.text,
+  });
   document.getElementById('capture-strip-icon').replaceChildren(createIcon(status.icon));
   document.getElementById('capture-strip-text').textContent = status.text;
   const action = document.getElementById('capture-strip-action');
@@ -868,6 +1040,8 @@ function shortcutHint(keys, label) {
   const hint = document.createElement('span');
   hint.className = 'shortcut-hint';
   const keycap = document.createElement('kbd');
+  // Keys as printed on them, in Latin, isolated: «⌘1–9» never reads «1–9⌘».
+  keycap.dir = 'ltr';
   keycap.textContent = keys;
   const text = document.createElement('span');
   text.className = 'shortcut-label';
@@ -940,6 +1114,7 @@ function syncShortcutBar() {
       ...(!independentFocus ? [['⌘C', 'نسخ']] : []),
       ['⌥P', selected.isPinned ? 'إلغاء التثبيت' : 'تثبيت'],
       ['⌘⌫', 'حذف'],
+      ...(canReorderByKeys() ? [['⌥↑↓', 'نقل']] : []),
     ];
   } else {
     actions = [
@@ -1133,8 +1308,11 @@ function scrollSelectedIntoView() {
   // only the list's own scroll position so chrome can never move.
   const listRect = listEl.getBoundingClientRect();
   const rowRect = row.getBoundingClientRect();
-  if (rowRect.top < listRect.top) {
-    listEl.scrollTop -= listRect.top - rowRect.top;
+  // The first row of a day panel brings its heading into view with it.
+  const head = row.previousElementSibling?.classList.contains('day-head') ? row.previousElementSibling : null;
+  const top = head ? head.getBoundingClientRect().top : rowRect.top;
+  if (top < listRect.top) {
+    listEl.scrollTop -= listRect.top - top;
   } else if (rowRect.bottom > listRect.bottom) {
     listEl.scrollTop += rowRect.bottom - listRect.bottom;
   }
@@ -1218,12 +1396,8 @@ function presentToast(
   }
   toastEl.hidden = false;
   panelFeedbackEl.hidden = false;
-  // Clear then insert in a microtask so even identical consecutive feedback
-  // produces a fresh live-region mutation while the announcer stays mounted.
-  feedbackAnnouncerEl.textContent = '';
-  queueMicrotask(() => {
-    if (generation === toastGeneration) feedbackAnnouncerEl.textContent = message;
-  });
+  // Through the permanent regions: a failure is an alert, the rest status.
+  announce(message, { urgent: kind === 'error', stillWanted: () => generation === toastGeneration });
 
   toastTimer = setTimeout(() => {
     if (generation !== toastGeneration) return;
@@ -1686,12 +1860,12 @@ function moveSelection(delta) {
 function setSelection(id) {
   if (selectedId === id) return;
   selectedId = id;
-  const previous = listEl.querySelector('.row.selected[role="row"]');
+  const previous = listEl.querySelector('.row.selected[role="option"]');
   if (previous) {
     previous.classList.remove('selected');
     previous.setAttribute('aria-selected', 'false');
   }
-  const next = [...listEl.querySelectorAll('.row[role="row"]')].find(
+  const next = [...listEl.querySelectorAll('.row[role="option"]')].find(
     (row) => row.dataset.id === id
   );
   if (next) {
@@ -1721,12 +1895,16 @@ let deepSearchToken = 0;
  */
 async function askForDeepMatches(forQuery) {
   const token = ++deepSearchToken;
-  if (!forQuery.trim()) {
+  // Rust is asked about the phrase alone: «من:» and the day words narrow
+  // here, over whatever it finds. A plain query goes as it was typed.
+  const parsed = parseQuery(forQuery);
+  const phrase = parsed.textRaw === forQuery.trim() ? forQuery : parsed.textRaw;
+  if (!phrase.trim()) {
     deepMatches = { query: '', ids: null };
     return;
   }
   try {
-    const ids = await api.searchItems(forQuery);
+    const ids = await api.searchItems(phrase);
     if (token !== deepSearchToken) return;
     deepMatches = { query: forQuery, ids: new Set(ids) };
     render();
@@ -1986,7 +2164,6 @@ const previewSizeEl = document.getElementById('preview-size');
 const previewBodyEl = document.getElementById('preview-body');
 const previewNotesEl = document.getElementById('preview-notes');
 const previewPinLabelEl = document.getElementById('preview-pin-label');
-const previewAnnouncerEl = document.getElementById('preview-announcer');
 const PREVIEW_TEXT_LIMIT = 1000; // what Rust sends of a long text (PREVIEW_MAX_CHARS)
 const GRID_COLUMNS = 3;
 
@@ -2038,10 +2215,7 @@ async function applyPreview() {
 }
 
 function announcePreview(message) {
-  previewAnnouncerEl.textContent = '';
-  queueMicrotask(() => {
-    previewAnnouncerEl.textContent = message;
-  });
+  announce(message);
 }
 
 /** A preview that goes takes its name field with it, and the keyboard the
@@ -2517,9 +2691,24 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  // ⌥↑ ⌥↓ in «مثبّت»: the selected pinned item moves, once per press.
+  if (
+    (e.key === 'ArrowUp' || e.key === 'ArrowDown') &&
+    e.altKey &&
+    !e.metaKey &&
+    !e.ctrlKey &&
+    !e.shiftKey &&
+    !isIndependentControl(e.target) &&
+    canReorderByKeys()
+  ) {
+    e.preventDefault();
+    if (!e.repeat) movePinned(selectedId, e.key === 'ArrowUp' ? -1 : 1);
+    return;
+  }
+
   // Buttons and the roving filter tabs own their native activation keys. The
   // search input is the one exception: Arrow/Page/Enter intentionally operate
-  // the active grid row while its text caret keeps DOM focus.
+  // the active option while its text caret keeps DOM focus.
   if (isIndependentControl(e.target)) {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -2607,10 +2796,27 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+/** How many results a search found, said once typing has paused. */
+const RESULTS = ['نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة'];
+const COUNT_PAUSE_MS = 400;
+let countTimer = null;
+
+function announceCountSoon() {
+  clearTimeout(countTimer);
+  countTimer = setTimeout(() => {
+    const asked = query;
+    if (!asked.trim() || phase !== 'ready') return;
+    announce(visible.length ? arabicCount(visible.length, RESULTS) : 'لا نتائج', {
+      stillWanted: () => query === asked,
+    });
+  }, COUNT_PAUSE_MS);
+}
+
 searchEl.addEventListener('input', () => {
   query = searchEl.value;
   render();
   void askForDeepMatches(query);
+  announceCountSoon();
 });
 
 // A focused row action or filter owns Enter/arrow keys natively. Refresh the
@@ -2640,6 +2846,7 @@ on('panel://shown', async () => {
   query = '';
   searchEl.value = '';
   selectedId = null;
+  clearTimeout(countTimer);
   resetPreview();
   setFilter('all');
   setQuickSlotsVisible(false);

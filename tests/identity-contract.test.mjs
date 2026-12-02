@@ -100,8 +100,10 @@ test('every window draws its own thin, flat scroll bar', () => {
 test('findings of the independent UI review stay fixed', () => {
   // The stale-hotkey warning is a .callout: Settings must load controls.css.
   assert.match(read('src/settings.html'), /href="controls\.css"/u);
-  // «مثبّت» shows four row actions (move ↑↓, pin, delete): 4 × 28 + 3 × 2.
-  assert.match(read('src/panel.css'), /\.row\.has-reorder \.row-time\s*\{[^}]*min-width:\s*118px;/u);
+  // «مثبّت» shows four row actions (move ↑↓, pin, delete). Phase 7: they
+  // float over the row's end on its own tone, so nothing shows through them
+  // and no time slot is reserved for them.
+  assert.match(read('src/panel.css'), /\.row-actions\s*\{[^}]*background:[^;]*var\(--bg-glass\);/u);
   assert.match(read('src/js/panel.js'), /row\.classList\.add\('has-reorder'\)/u);
   // Reduced motion: an install with no progress must not read as a fixed 30%.
   assert.match(
@@ -269,7 +271,7 @@ test('panel chrome stays fixed while only results scroll', () => {
   assert.match(block(css, '.items-list'), /flex:\s*1;[\s\S]*overflow-y:\s*auto;/u);
 });
 
-test('row actions cost resting rows nothing and appear for mouse, selection and focus', () => {
+test('row actions cost resting rows nothing, appear for mouse and focus, and a selected row keeps its time', () => {
   const css = read('src/panel.css');
   const actions = block(css, '.row-actions');
   assert.match(actions, /position:\s*absolute;/u);
@@ -277,14 +279,18 @@ test('row actions cost resting rows nothing and appear for mouse, selection and 
   assert.match(actions, /pointer-events:\s*none;/u);
   assert.match(
     css,
-    /\.row:hover \.row-actions,\s*\.row\.selected \.row-actions,\s*\.row:focus-within \.row-actions\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/u
+    /\.row:hover \.row-actions,\s*\.row:focus-within \.row-actions\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/u
   );
+  // Phase 7 (report §7.1): «الصف المحدّد يحتفظ بوقته».
+  assert.doesNotMatch(css, /\.row\.selected \.row-actions\s*\{[^}]*opacity:\s*1/u);
+  assert.doesNotMatch(css, /\.row\.selected \.row-time\s*\{[^}]*opacity:\s*0/u);
 });
 
-test('quick-paste slots are revealed only while ⌘ is held', () => {
+test('quick-paste slots are always on the row, and held ⌘ marks them', () => {
+  // Phase 7 (report §7.1): ⌘1–9 are shown, quiet, at the row's end.
   const css = read('src/panel.css');
-  assert.match(block(css, '.row-index'), /display:\s*none;/u);
-  assert.match(css, /\.panel\.show-slots \.row-index\s*\{[^}]*display:\s*grid;/u);
+  assert.doesNotMatch(block(css, '.row-index'), /display:\s*none;/u);
+  assert.match(css, /\.panel\.show-slots \.row-index\s*\{[^}]*color:\s*var\(--accent-ink\);/u);
   const js = read('src/js/panel.js');
   assert.match(js, /const QUICK_SLOTS = 9;/u);
   assert.match(js, /\/\^Digit\[1-9\]\$\/\.test\(e\.code\)/u);

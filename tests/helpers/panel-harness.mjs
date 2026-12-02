@@ -358,8 +358,10 @@ export function listText(dom) {
  *  that silently becomes vacuous the moment the copy changes and only some of
  *  the call sites are updated. It lives here so a copy change is one edit and
  *  cannot leave a `doesNotMatch` guarding a string the product no longer says.
- *  v4.1 repointed it from «الرفّ فارغ» to «08» COMPONENT 69:397's own wording. */
-export const EMPTY_SHELF_HEADLINE = /رفّك جاهز/u;
+ *  v4.1 repointed it from «الرفّ فارغ» to «08» COMPONENT 69:397's own wording.
+ *  Phase 7 (report §7.4: «الرفّ» names a rack now) made it «سجلّك فارغ», which
+ *  the capture-off view shares — so it is the headline with its promise. */
+export const EMPTY_SHELF_HEADLINE = /سجلّك فارغ[\s\S]*وسيظهر هنا فورًا/u;
 /** The failure state, which the empty shelf must never be mistaken for. */
 export const FAILURE_HEADLINE = /تعذّر عرض محتوى رفّ/u;
 

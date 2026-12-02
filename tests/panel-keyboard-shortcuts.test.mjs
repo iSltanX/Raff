@@ -67,25 +67,24 @@ test('panel keyboard contract: navigation, actions, search routing, and native e
   await t.test('idle list starts intentionally unselected and exposes no active descendant', () => {
     const search = dom.window.document.getElementById('search');
     const list = dom.window.document.getElementById('list');
-    const rows = [...list.querySelectorAll('[role="row"]')];
+    const rows = [...list.querySelectorAll('[role="option"]')];
 
     assert.equal(search.getAttribute('role'), 'combobox');
     assert.equal(search.getAttribute('aria-controls'), list.id);
     assert.equal(search.getAttribute('aria-autocomplete'), 'list');
-    // Expanded: the grid has rows to move into, selected or not (audit 021 ج2).
+    // Expanded: the listbox has options to move into, selected or not (audit 021 ج2).
     assert.equal(search.getAttribute('aria-expanded'), 'true');
-    assert.equal(search.getAttribute('aria-haspopup'), 'grid');
-    assert.equal(list.getAttribute('role'), 'grid');
-    assert.equal(list.getAttribute('aria-rowcount'), String(history.length));
+    assert.equal(search.getAttribute('aria-haspopup'), 'listbox');
+    assert.equal(list.getAttribute('role'), 'listbox');
     assert.equal(rows.length, history.length);
     assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, 'row IDs are unique');
     assert.ok(rows.every((row) => row.id), 'every row has an ID');
     assert.ok(
-      rows.every((row) => row.querySelectorAll(':scope > [role="gridcell"]').length === 3),
-      'each interactive row exposes its four semantic cells'
+      rows.every((row) => row.querySelectorAll('[role="gridcell"], button:not([tabindex="-1"])').length === 0),
+      'an option holds no cells and no tab stop (phase 7)'
     );
     assert.equal(search.hasAttribute('aria-activedescendant'), false);
-    assert.equal(list.querySelector('[role="row"][aria-selected="true"]'), null);
+    assert.equal(list.querySelector('[role="option"][aria-selected="true"]'), null);
     assert.deepEqual(
       [...dom.window.document.querySelectorAll('#footer-hint .shortcut-hint')].map((hint) => [
         hint.querySelector('kbd').textContent,

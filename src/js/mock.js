@@ -35,7 +35,8 @@ const PINNED = [
 const RECENT = [
   item('r1', 'text', 'الاجتماع يوم الأحد الساعة ١٠ صباحًا في قاعة الإبداع', 'التقويم', 'com.apple.iCal', 1 * MIN),
   item('r2', 'link', 'https://developer.apple.com/design/human-interface-guidelines', 'Safari', 'com.apple.Safari', 12 * MIN),
-  item('r3', 'image', 'لقطة شاشة — تصميم رفّ الجديد', 'لقطة الشاشة', 'com.apple.screenshot', 40 * MIN),
+  // A picture's text is what Rust writes for it (`monitor.rs`): its size.
+  item('r3', 'image', 'صورة 1440×900', 'لقطة الشاشة', 'com.apple.screenshot', 40 * MIN),
   item('r4', 'code', 'const items = NSPasteboard.general.pasteboardItems', 'Xcode', 'com.apple.dt.Xcode', 2 * HOUR),
   item('r5', 'text', 'شكرًا لكم، تم استلام الطلب وسيتم الشحن خلال يومين.', 'البريد', 'com.apple.mail', 5 * HOUR),
   item('r6', 'text', 'Meeting notes — roadmap review: search speed and Arabic onboarding', 'الملاحظات', 'com.apple.Notes', 26 * HOUR),

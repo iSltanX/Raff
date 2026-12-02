@@ -1,13 +1,14 @@
-// Audit 021 ج2 / IMP-08: the search field is a combobox over the grid of
-// rows. `aria-expanded` says whether that grid is there to move into — rows
-// on screen — not whether one of them happens to be selected; and the «end of
-// results» line inside the grid is a row of its own, since a grid owns rows
-// and nothing else.
+// Audit 021 ج2 / IMP-08: the search field is a combobox over the list of
+// options. `aria-expanded` says whether that list is there to move into —
+// options on screen — not whether one of them happens to be selected.
+// Phase 7: a listbox (the re-imagined panel), which owns options and their
+// groups and nothing else; the «end of results» line is for the eye, hidden
+// from the accessibility tree, and the count is announced instead.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { flush, mountPanel, sampleItem } from './helpers/panel-harness.mjs';
 
-test('the combobox tells what its grid holds', async () => {
+test('the combobox tells what its listbox holds', async () => {
   const { dom } = await mountPanel({
     pinned: [],
     history: [sampleItem('h1', { text: 'تفاحة' }), sampleItem('h2', { text: 'برتقالة' })],
@@ -29,12 +30,13 @@ test('the combobox tells what its grid holds', async () => {
   await type('تفاحة');
   const end = list.querySelector('.results-end');
   assert.ok(end, 'the end-of-results line');
-  assert.equal(end.getAttribute('role'), 'row');
-  assert.equal(end.firstElementChild?.getAttribute('role'), 'gridcell');
-  assert.equal(list.getAttribute('aria-rowcount'), '2', 'one result and the end line');
-  assert.equal(end.getAttribute('aria-rowindex'), '2');
+  assert.equal(end.getAttribute('aria-hidden'), 'true');
+  assert.equal(list.getAttribute('role'), 'listbox');
+  assert.equal(list.hasAttribute('aria-rowcount'), false);
   for (const child of list.children) {
-    assert.equal(child.getAttribute('role'), 'row', `${child.className} is a row`);
+    if (child === end) continue;
+    assert.equal(child.getAttribute('role'), 'group', `${child.className} is a group of options`);
+    for (const option of child.querySelectorAll('.row')) assert.equal(option.getAttribute('role'), 'option');
   }
 
   // Spaces are no search: no closing line for «nothing».

@@ -48,7 +48,7 @@ test('panel: the pinned shelf is arranged, not dated', async (t) => {
   });
 
   await t.test('move buttons are offered there, and bounded', () => {
-    const rows = [...doc.querySelectorAll('.row[role="row"]')];
+    const rows = [...doc.querySelectorAll('.row[role="option"]')];
     assert.equal(rows.length, 3);
     assert.equal(rows[0].querySelector('.move-up').disabled, true, 'nothing above the first');
     assert.equal(rows[2].querySelector('.move-down').disabled, true, 'nothing below the last');
@@ -56,7 +56,7 @@ test('panel: the pinned shelf is arranged, not dated', async (t) => {
   });
 
   await t.test('moving one down sends the whole new order', async () => {
-    const rows = [...doc.querySelectorAll('.row[role="row"]')];
+    const rows = [...doc.querySelectorAll('.row[role="option"]')];
     click(dom, rows[0].querySelector('.move-down'));
     await flush(8);
 

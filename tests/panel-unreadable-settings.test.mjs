@@ -49,7 +49,10 @@ test('panel: unreadable settings are named, and lead to Settings', async (t) => 
     assert.match(doc.getElementById('capture-strip-text').textContent, /تعذّرت قراءة الإعدادات/u);
     assert.match(doc.getElementById('capture-strip-text').textContent, /الالتقاط معطّل/u);
     assert.equal(strip.dataset.tone, 'danger');
-    assert.equal(strip.getAttribute('role'), 'alert');
+    // Said through the permanent alert region, not by a region that appears
+    // with its words already in it (phase 7).
+    assert.equal(strip.hasAttribute('role'), false);
+    assert.equal(doc.getElementById('alert-announcer').textContent, doc.getElementById('capture-strip-text').textContent);
   });
 
   await t.test('its action opens Settings instead of turning capture back on', async () => {
