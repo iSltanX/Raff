@@ -109,9 +109,9 @@ function pointsInNumber(word, at) {
 
 function toHindi(word) {
   const digit = (k) => k >= 0 && k < word.length && DIGIT.test(word[k]);
-  // A keycap emoji (1️⃣) is a digit, then U+FE0F or U+20E3: it stays whole
-  // (RA-019), as in paste_arabic.rs.
-  const keycap = (k) => word[k + 1] === '️' || word[k + 1] === '⃣';
+  // A keycap emoji is a digit, then U+FE0F or U+20E3 («1», U+FE0F, U+20E3):
+  // it stays whole (RA-019), as in paste_arabic.rs.
+  const keycap = (k) => word[k + 1] === '\uFE0F' || word[k + 1] === '\u20E3';
   return word
     .map((c, k) => {
       if (DIGIT.test(c) && keycap(k)) return c;

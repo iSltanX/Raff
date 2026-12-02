@@ -231,8 +231,8 @@ fn hindi_digits(text: &str) -> String {
 
 fn to_hindi(word: &[char], out: &mut String) {
     let digit = |k: usize| word.get(k).is_some_and(|c| c.is_ascii_digit());
-    // A keycap emoji (1️⃣) is a digit, then U+FE0F or U+20E3: it stays whole
-    // (RA-019).
+    // A keycap emoji is a digit, then U+FE0F or U+20E3 («1», U+FE0F, U+20E3):
+    // it stays whole (RA-019).
     let keycap = |k: usize| {
         word.get(k + 1)
             .is_some_and(|c| matches!(c, '\u{FE0F}' | '\u{20E3}'))
