@@ -409,7 +409,11 @@ fn guard_key_status() {
 
     extern "C-unwind" fn can_become_key(this: &AnyObject, _cmd: Sel) -> Bool {
         let panel = std::ptr::eq(this, PANEL_WINDOW.load(Ordering::Acquire));
-        Bool::new(panel && accepts_key(SHOWN.load(Ordering::Acquire)))
+        // The racks' switcher too, while open (المرحلة ١٣); the HUD never.
+        Bool::new(
+            (panel && accepts_key(SHOWN.load(Ordering::Acquire)))
+                || crate::switcher::takes_key(this),
+        )
     }
     let selector = objc2::sel!(canBecomeKeyWindow);
     let Some(class) = AnyClass::get(c"RawNSPanel") else {

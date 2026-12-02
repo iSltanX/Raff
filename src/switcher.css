@@ -1,0 +1,138 @@
+/* «مبدّل الرفوف» (REPORT §٧.٢، المرحلة ١٣): cards of 172 × 112, five to a
+   row, the line of keys under them. Flat, a 1px line and no shadow, and
+   nothing behind it is dimmed. The window is the size switcher.rs gives it
+   (`frame_for`): 16 around, 12 between, 36 for the keys. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+.switcher {
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--space-16) var(--space-16) 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-window);
+  border: 1px solid var(--line-edge);
+  border-radius: var(--radius-panel);
+  color: var(--ink);
+  font-family: var(--font-ui);
+}
+
+.sw-cards {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 3), 172px);
+  grid-auto-rows: 112px;
+  gap: var(--space-12);
+  /* The window is sized to the cards; centred should it ever be wider. */
+  justify-content: center;
+  outline: none;
+}
+
+.sw-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) 10px;
+  min-width: 0;
+  background: var(--bg-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.sw-card[aria-selected='true'] {
+  background: var(--accent-soft);
+  border: 2px solid var(--accent);
+  padding: 7px 9px;
+}
+
+.sw-card.empty {
+  background: transparent;
+  border-style: dashed;
+}
+
+.sw-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.sw-name {
+  font-family: var(--font-heading);
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: var(--line-tight);
+  white-space: nowrap;
+}
+
+.sw-card[aria-selected='true'] .sw-name {
+  color: var(--accent-ink);
+}
+
+/* «طابور ٣» or «مؤقت»: what kind of rack, at the head's far end. */
+.sw-kind {
+  margin-inline-start: auto;
+  font-size: var(--text-caption);
+  line-height: var(--line-tight);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.sw-text {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: var(--line-tight);
+  color: var(--ink);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.sw-card.empty .sw-text {
+  color: var(--ink-3);
+}
+
+.sw-source {
+  font-size: var(--text-caption);
+  line-height: var(--line-tight);
+  color: var(--ink-3);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sw-source:empty {
+  display: none;
+}
+
+.sw-hint {
+  box-sizing: border-box;
+  height: 36px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  font-size: var(--text-caption);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.sw-hint .sep {
+  color: var(--ink-3);
+  padding: 0 var(--space-4);
+}

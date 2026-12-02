@@ -166,11 +166,14 @@ pub enum Action {
     Copy(u8),
     /// «الصق من الرفّ ن».
     Paste(u8),
-    /// The chord's digits and Esc (المرحلة ١٣): registered without a
-    /// modifier, for a moment, and removed whole.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// «الوتر» (المرحلة ١٣): ⌃⌥C, then a rack's digit, copies to it.
+    ChordCopy,
+    /// ⌃⌥V, then a rack's digit, pastes from it; held, it opens the
+    /// switcher.
+    ChordPaste,
+    /// The chord's digits and Esc: registered without a modifier, for a
+    /// moment, through Carbon (`chord.rs`), and removed whole.
     ChordDigit(u8),
-    #[cfg_attr(not(test), allow(dead_code))]
     ChordCancel,
 }
 
@@ -325,6 +328,21 @@ fn rack_shortcuts(racks: &RackSettings) -> Vec<(Action, Combo)> {
     out
 }
 
+/// «الوتر والمبدّل» (المرحلة ١٣): ⌃⌥V pastes, ⌃⌥C copies, each then a rack's
+/// digit; on ⌃⌥, not ⌥⌘, which Chrome's developer tools and Finder's «move»
+/// already take (REPORT-2). After the racks' own, so one saved on these keys
+/// before the chord came keeps them.
+fn chord_shortcuts(racks: &RackSettings) -> Vec<(Action, Combo)> {
+    if !racks.chord {
+        return Vec::new();
+    }
+    let ctrl_opt = Mods::CTRL.with(Mods::OPT);
+    vec![
+        (Action::ChordPaste, Combo::new(ctrl_opt, "v")),
+        (Action::ChordCopy, Combo::new(ctrl_opt, "c")),
+    ]
+}
+
 /// The sets checked against each other. Until the racks are live, and while
 /// they are off, the panel's shortcut stands alone and the racks' are checked
 /// among themselves.
@@ -335,7 +353,11 @@ fn groups(settings: &Settings, racks_live: bool) -> Vec<Vec<(Action, Combo)>> {
         .collect();
     let racks = rack_shortcuts(&settings.racks);
     if racks_live && settings.racks.enabled {
-        vec![panel.into_iter().chain(racks).collect()]
+        vec![panel
+            .into_iter()
+            .chain(racks)
+            .chain(chord_shortcuts(&settings.racks))
+            .collect()]
     } else {
         vec![panel, racks]
     }
@@ -372,8 +394,10 @@ pub fn rack_shortcuts_off(settings: &Settings) -> Vec<Action> {
         return Vec::new();
     }
     let live: BTreeSet<Action> = lock(&ACTIONS).values().copied().collect();
+    // The chord's two with them: Settings names the one a rack kept.
     rack_shortcuts(&settings.racks)
         .into_iter()
+        .chain(chord_shortcuts(&settings.racks))
         .map(|(action, _)| action)
         .filter(|action| !live.contains(action))
         .collect()
@@ -497,6 +521,12 @@ impl<B: Backend> Registry<B> {
         &self.live
     }
 
+    /// What would not unregister and is still held (the chord's guard
+    /// counts it).
+    pub fn orphans(&self) -> &BTreeSet<Combo> {
+        &self.orphans
+    }
+
     /// Makes the registered set exactly `wanted`, with the fewest changes.
     /// A failure leaves everything as it was.
     pub fn apply(&mut self, wanted: &[(Action, Combo)]) -> Result<Diff, ApplyError> {
@@ -588,9 +618,8 @@ impl Backend for Plugin {
         self.app
             .global_shortcut()
             .on_shortcut(shortcut, move |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    dispatch(app, &pressed);
-                }
+                // The release too: ⌃⌥V's tells its repeat from a new press.
+                dispatch(app, &pressed, event.state() == ShortcutState::Pressed);
             })
             .map_err(|e| e.to_string())
     }
@@ -686,19 +715,44 @@ pub fn register_at_launch(wanted: &[(Action, Combo)]) {
     *lock(&ACTIONS) = registry.live().clone();
 }
 
-fn dispatch(app: &tauri::AppHandle, combo: &Combo) {
-    let action = lock(&ACTIONS).get(combo).copied();
-    // The key to wait for, beside the modifiers, before ⌘C or ⌘V is sent.
-    let key = || carbon::key_code(combo.key()).and_then(|code| u16::try_from(code).ok());
-    match action {
-        Some(Action::Panel) => crate::panel::toggle(app),
-        // Handed to a thread of its own at once (`rack_session::start`):
-        // the plugin holds its lock while this runs.
-        Some(Action::Copy(n)) => crate::rack_session::start(false, n, key()),
-        Some(Action::Paste(n)) => crate::rack_session::start(true, n, key()),
-        // The chord is المرحلة ١٣'s; nothing registers it yet.
-        Some(Action::ChordDigit(_) | Action::ChordCancel) | None => {}
+/// A press or release of one of رفّ's shortcuts, on the main thread inside
+/// the plugin's lock: nothing here registers through the plugin.
+fn dispatch(app: &tauri::AppHandle, combo: &Combo, pressed: bool) {
+    let Some(action) = lock(&ACTIONS).get(combo).copied() else {
+        return;
+    };
+    let repeat = match action {
+        Action::ChordPaste => crate::chord::note_v(pressed),
+        _ if !pressed => return,
+        _ => false,
+    };
+    if !pressed {
+        return;
     }
+    // The key to wait for, beside the modifiers, before ⌘C or ⌘V is sent.
+    let key = || key_code_of(combo.key());
+    use crate::chord::Route;
+    match crate::chord::route(action, crate::switcher::is_open(), repeat) {
+        Route::Panel => crate::panel::toggle(app),
+        // Handed to a thread of its own at once (`rack_session::start`):
+        // the plugin holds its lock while this runs. A chord waiting for
+        // its digit ends first: its digits are not left taken.
+        Route::Rack { paste, n } => {
+            crate::chord::interrupt();
+            crate::rack_session::start(paste, n, key());
+        }
+        // The layer is registered from the main queue, after this returns.
+        Route::Start(kind) => crate::chord::start(kind),
+        Route::Pick(n) => crate::switcher::pick(n),
+        Route::Next => crate::switcher::next(),
+        Route::Ignore => {}
+    }
+}
+
+/// The virtual key a hand presses for `key` (`1`, `v`, `escape`), for the
+/// engine to wait for it to be let go.
+pub fn key_code_of(key: &str) -> Option<u16> {
+    carbon::key_code(key).and_then(|code| u16::try_from(code).ok())
 }
 
 /// What a page asks a shortcut be checked for.
@@ -752,12 +806,17 @@ pub fn check_hotkey(
     Ok(issues)
 }
 
-/// The exclusive trial through Carbon, which the plugin wraps without that
-/// option (ت-١ أ).
-mod carbon {
-    use std::ffi::c_void;
+pub(crate) use carbon::{install_layer_handler, Layer};
 
-    use super::{Combo, Mods};
+/// The exclusive trial through Carbon, which the plugin wraps without that
+/// option (ت-١ أ); and the chord's layer, which Carbon registers itself
+/// (المرحلة ١٣).
+mod carbon {
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    use super::{Backend, Combo, Mods};
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -778,6 +837,164 @@ mod carbon {
         ) -> i32;
         fn UnregisterEventHotKey(hotkey: *mut c_void) -> i32;
         fn GetApplicationEventTarget() -> *mut c_void;
+        fn InstallEventHandler(
+            target: *mut c_void,
+            handler: Handler,
+            // ItemCount: `unsigned long` (MacTypes.h).
+            count: usize,
+            kinds: *const EventTypeSpec,
+            user: *mut c_void,
+            out: *mut *mut c_void,
+        ) -> i32;
+        fn GetEventParameter(
+            event: *mut c_void,
+            name: u32,
+            kind: u32,
+            actual_kind: *mut u32,
+            size: usize,
+            actual_size: *mut usize,
+            out: *mut c_void,
+        ) -> i32;
+    }
+
+    #[repr(C)]
+    struct EventTypeSpec {
+        class: u32,
+        kind: u32,
+    }
+
+    type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+    /// The chord's own: the plugin's handler never sees these, and this one
+    /// passes every other on.
+    const LAYER_SIGNATURE: u32 = u32::from_be_bytes(*b"RFCH");
+    const KEYBOARD: u32 = u32::from_be_bytes(*b"keyb");
+    const HOTKEY_PRESSED: u32 = 5;
+    const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+    const HOTKEY_ID: u32 = u32::from_be_bytes(*b"hkid");
+    /// eventNotHandledErr: the next handler — the plugin's — takes it.
+    const NOT_HANDLED: i32 = -9874;
+
+    /// The chord's digits and Esc, registered by Carbon directly: not
+    /// exclusive, released one by one, never all at once.
+    #[derive(Default)]
+    pub(crate) struct Layer {
+        held: HashMap<Combo, (usize, u32)>,
+        next: u32,
+    }
+
+    impl Layer {
+        /// Which of the layer's keys hot key `id` is.
+        pub(crate) fn combo_for(&self, id: u32) -> Option<Combo> {
+            self.held
+                .iter()
+                .find(|(_, (_, held))| *held == id)
+                .map(|(combo, _)| combo.clone())
+        }
+    }
+
+    impl Backend for Layer {
+        fn register(&mut self, combo: &Combo) -> Result<(), String> {
+            let code = key_code(combo.key()).ok_or_else(|| format!("{}: no key", combo.accel()))?;
+            self.next = self.next.wrapping_add(1).max(1);
+            let id = self.next;
+            let mut hotkey: *mut c_void = std::ptr::null_mut();
+            // SAFETY: the application's event target lives as long as the
+            // process, and `hotkey` is filled with a reference kept until
+            // `unregister`. On the main thread (`chord.rs`).
+            let status = unsafe {
+                RegisterEventHotKey(
+                    code,
+                    carbon_mods(combo.mods()),
+                    EventHotKeyID {
+                        signature: LAYER_SIGNATURE,
+                        id,
+                    },
+                    GetApplicationEventTarget(),
+                    0,
+                    &mut hotkey,
+                )
+            };
+            if status != 0 || hotkey.is_null() {
+                return Err(format!("{}: {status}", combo.accel()));
+            }
+            self.held.insert(combo.clone(), (hotkey as usize, id));
+            Ok(())
+        }
+
+        fn unregister(&mut self, combo: &Combo) -> Result<(), String> {
+            let Some((hotkey, _)) = self.held.get(combo).copied() else {
+                return Ok(());
+            };
+            // SAFETY: `hotkey` came from `RegisterEventHotKey` and has not
+            // been released.
+            let status = unsafe { UnregisterEventHotKey(hotkey as *mut c_void) };
+            if status != 0 {
+                return Err(format!("{}: {status}", combo.accel()));
+            }
+            self.held.remove(combo);
+            Ok(())
+        }
+
+        fn trial(&mut self, _: &Combo) -> Result<(), i32> {
+            Ok(())
+        }
+    }
+
+    static ON_LAYER: OnceLock<fn(u32)> = OnceLock::new();
+
+    extern "C" fn on_hotkey(_next: *mut c_void, event: *mut c_void, _user: *mut c_void) -> i32 {
+        let mut id = EventHotKeyID {
+            signature: 0,
+            id: 0,
+        };
+        // SAFETY: `event` is a live Carbon event for the length of the
+        // call, and `id` is the size asked for.
+        let status = unsafe {
+            GetEventParameter(
+                event,
+                DIRECT_OBJECT,
+                HOTKEY_ID,
+                std::ptr::null_mut(),
+                std::mem::size_of::<EventHotKeyID>(),
+                std::ptr::null_mut(),
+                (&mut id as *mut EventHotKeyID).cast(),
+            )
+        };
+        if status != 0 || id.signature != LAYER_SIGNATURE {
+            return NOT_HANDLED;
+        }
+        if let Some(on_layer) = ON_LAYER.get() {
+            // A panic must not cross into Carbon.
+            let _ = std::panic::catch_unwind(|| on_layer(id.id));
+        }
+        0
+    }
+
+    /// On the main thread, after the plugin's own handler: Carbon asks the
+    /// handler installed last first, and the plugin's takes every hot key it
+    /// is shown. `false` if Carbon would not install it; called again then.
+    pub(crate) fn install_layer_handler(on_layer: fn(u32)) -> bool {
+        // Its caller asks once it took (`chord.rs`), and again only after a
+        // refusal: the callback stays the first one given.
+        let _ = ON_LAYER.set(on_layer);
+        let kinds = [EventTypeSpec {
+            class: KEYBOARD,
+            kind: HOTKEY_PRESSED,
+        }];
+        // SAFETY: a static `extern "C"` handler, and the list lives for the
+        // whole call.
+        let status = unsafe {
+            InstallEventHandler(
+                GetApplicationEventTarget(),
+                on_hotkey,
+                1,
+                kinds.as_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        status == 0
     }
 
     /// Not the plugin's: an event that arrives in the instant the trial
@@ -821,6 +1038,8 @@ mod carbon {
         match key {
             "space" => Some(49),
             "tab" => Some(48),
+            // The chord's own Esc (المرحلة ١٣).
+            "escape" => Some(53),
             _ if key.len() == 1 && key.as_bytes()[0].is_ascii_lowercase() => single(&LETTERS, b'a'),
             _ if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => single(&DIGITS, b'0'),
             _ => key
@@ -1074,6 +1293,84 @@ mod tests {
         assert_eq!(r.backend.held.len(), 7);
     }
 
+    fn chord_actions(wanted: &[(Action, Combo)]) -> Vec<(Action, Combo)> {
+        wanted
+            .iter()
+            .filter(|(a, _)| matches!(a, Action::ChordCopy | Action::ChordPaste))
+            .cloned()
+            .collect()
+    }
+
+    /// المرحلة ١٣: with the racks live and on, and the chord on, ⌃⌥V and ⌃⌥C
+    /// are registered beside the panel's and the racks' shortcuts.
+    #[test]
+    fn the_chord_starts_on_ctrl_option_v_and_c() {
+        let s = Settings::default();
+        assert_eq!(
+            chord_actions(&wanted_with(&s, true)),
+            [
+                (Action::ChordPaste, Combo::new(CA, "v")),
+                (Action::ChordCopy, Combo::new(CA, "c")),
+            ]
+        );
+        for off in [
+            settings_with(|s| s.racks.chord = false),
+            settings_with(|s| s.racks.enabled = false),
+        ] {
+            assert!(chord_actions(&wanted_with(&off, true)).is_empty());
+        }
+        assert!(
+            chord_actions(&wanted_with(&s, false)).is_empty(),
+            "not before the racks are live"
+        );
+    }
+
+    /// The chord's keys are رفّ's like any other: a rack cannot take them
+    /// while the chord is on, and may once it is off.
+    #[test]
+    fn a_rack_cannot_take_the_chords_keys() {
+        let old = Settings::default();
+        let new = settings_with(|s| s.racks.shortcuts[0].paste = "ctrl+alt+v".into());
+        assert_eq!(
+            refusal_with(&old, &new, true),
+            Some(crate::commands::err::HOTKEY_TAKEN)
+        );
+        let issues = check_with(&old, Action::Paste(1), &Combo::new(CA, "v"), true, false);
+        assert!(
+            issues.contains(&Issue::Duplicate {
+                accel: "ctrl+alt+v".into(),
+                with: Action::ChordPaste,
+            }),
+            "{issues:?}"
+        );
+        let free = settings_with(|s| s.racks.chord = false);
+        let issues = check_with(&free, Action::Paste(1), &Combo::new(CA, "v"), true, false);
+        assert!(issues.iter().all(|i| !i.refuses()), "{issues:?}");
+    }
+
+    /// A rack's shortcut saved on ⌃⌥V before the chord came keeps it: the
+    /// chord steps aside at launch, not the rack.
+    #[test]
+    fn a_rack_saved_on_the_chords_keys_keeps_them() {
+        let s = settings_with(|s| s.racks.shortcuts[0].paste = "ctrl+alt+v".into());
+        let w = wanted_with(&s, true);
+        assert!(w.contains(&(Action::Paste(1), Combo::new(CA, "v"))));
+        assert!(!w.iter().any(|(a, _)| *a == Action::ChordPaste));
+        assert!(w.contains(&(Action::ChordCopy, Combo::new(CA, "c"))));
+    }
+
+    #[test]
+    fn the_chords_actions_cross_ipc_by_their_own_names() {
+        assert_eq!(
+            serde_json::to_value(Action::ChordPaste).unwrap(),
+            serde_json::json!({ "kind": "chordPaste" })
+        );
+        assert_eq!(
+            serde_json::to_value(Action::ChordCopy).unwrap(),
+            serde_json::json!({ "kind": "chordCopy" })
+        );
+    }
+
     #[test]
     fn an_exclusive_trial_finds_system_shortcuts_and_leaves_nothing_registered() {
         let mut r = Registry::new(Fake::default());
@@ -1257,7 +1554,8 @@ mod tests {
             [(Action::Panel, c("shift+super+v"))]
         );
         let live = wanted_with(&s, true);
-        assert_eq!(live.len(), 7, "{live:?}");
+        // The panel, three racks' two, and the chord's two (المرحلة ١٣).
+        assert_eq!(live.len(), 9, "{live:?}");
         assert!(live.contains(&(Action::Paste(1), c("ctrl+alt+1"))));
         assert!(live.contains(&(Action::Copy(3), c("ctrl+alt+shift+3"))));
         assert!(
@@ -1273,14 +1571,18 @@ mod tests {
         // The engine is here (المرحلة ١١): the racks are registered with the
         // panel's shortcut.
         assert_eq!(wanted(&s), wanted_with(&s, true));
-        assert_eq!(wanted(&s).len(), 7);
+        assert_eq!(wanted(&s).len(), 9);
     }
 
     #[test]
     fn the_racks_count_how_many_are_wanted() {
         let five = settings_with(|s| s.racks.count = 5);
         let live = wanted_with(&five, true);
-        assert_eq!(live.len(), 11);
+        assert_eq!(
+            live.len(),
+            13,
+            "the panel, ten for five racks, the chord's two"
+        );
         assert!(live.contains(&(Action::Copy(5), c("ctrl+alt+shift+5"))));
     }
 
@@ -1402,10 +1704,10 @@ mod tests {
         assert_eq!(live[0], (Action::Panel, c("ctrl+alt+1")), "the panel first");
         assert!(!live.iter().any(|(a, _)| *a == Action::Paste(1)));
         assert!(live.contains(&(Action::Copy(1), c("ctrl+alt+shift+1"))));
-        assert_eq!(live.len(), 6);
+        assert_eq!(live.len(), 8, "rack 1's paste alone left out");
         let mut r = Registry::new(Fake::default());
         assert_eq!(launch(&mut r, &live), Ok(()));
-        assert_eq!(r.live().len(), 6, "registered whole, no fallback");
+        assert_eq!(r.live().len(), 8, "registered whole, no fallback");
         assert_eq!(r.live().get(&c("ctrl+alt+1")), Some(&Action::Panel));
     }
 

@@ -297,6 +297,9 @@ pub struct Rules {
     pub excluded_apps: Vec<String>,
     /// «أعد حافظة النظام كما كانت».
     pub restore: bool,
+    /// «لا تحفظ ما يشبه مفتاحًا سريًا» (IMP-10): what looks like a key is
+    /// not copied to a rack either, now that the racks are on disk.
+    pub skip_secrets: bool,
     /// «بلا استعادة» (ت١١٠): a paste into one of these leaves the rack's
     /// content on the clipboard.
     pub no_restore_apps: Vec<String>,
@@ -311,6 +314,7 @@ impl Default for Rules {
             paused: false,
             excluded_apps: Vec::new(),
             restore: true,
+            skip_secrets: false,
             no_restore_apps: Vec::new(),
         }
     }
@@ -378,6 +382,8 @@ pub enum Why {
     RacksOff,
     NoSuchRack(u8),
     Empty(u8),
+    /// A queue rack already holds its most (المرحلة ١٣).
+    QueueFull(u8),
     ClipboardOff,
     NoAccessibility,
     SecureField,
@@ -411,6 +417,14 @@ pub fn arabic_number(n: u8) -> String {
         .collect()
 }
 
+/// A count of items in Arabic-Indic digits (a queue holds up to 20).
+pub fn arabic_count(n: usize) -> String {
+    n.to_string()
+        .chars()
+        .map(|c| char::from_u32(0x0660 + c.to_digit(10).unwrap_or(0)).unwrap_or(c))
+        .collect()
+}
+
 impl Why {
     pub fn say(&self) -> String {
         match self {
@@ -420,6 +434,11 @@ impl Why {
                 arabic_number(*n)
             ),
             Why::Empty(n) => format!("الرفّ {} فارغ.", arabic_number(*n)),
+            Why::QueueFull(n) => format!(
+                "طابور الرفّ {} ممتلئ ({} عنصرًا). الصق منه أو أفرغه، ثم أعد النسخ.",
+                arabic_number(*n),
+                arabic_number(u8::try_from(crate::storage::MAX_QUEUE).unwrap_or(u8::MAX))
+            ),
             Why::ClipboardOff => "هذه نسخة تجربة من رفّ، فلا تلمس الحافظة.".into(),
             // ت١١١: dropped after an update, or never granted — the one
             // step that covers both.
@@ -462,6 +481,7 @@ impl Why {
             Why::RacksOff => crate::racks::RACKS_OFF,
             Why::NoSuchRack(_) => crate::racks::NO_SUCH_RACK,
             Why::Empty(_) => RACK_EMPTY,
+            Why::QueueFull(_) => crate::racks::QUEUE_FULL,
             Why::NoAccessibility => NEEDS_ACCESSIBILITY,
             Why::ClipboardOff => crate::commands::err::CLIPBOARD_OFF,
             _ => crate::commands::err::PASTE_FAILED,
@@ -482,10 +502,14 @@ pub enum Event {
     Copied {
         n: u8,
         glimpse: String,
+        /// A queue's count after the copy; `None` for the other racks.
+        left: Option<usize>,
     },
     Pasted {
         n: u8,
         glimpse: String,
+        /// A queue's count left after the paste; `None` for the other racks.
+        left: Option<usize>,
     },
     Failed {
         paste: bool,
@@ -734,6 +758,12 @@ impl<P: Platform> Engine<P> {
         Ok(())
     }
 
+    /// How many a queue rack holds, `None` for any other kind.
+    fn queue_count(&self, n: u8) -> Option<usize> {
+        let racks = self.platform.racks();
+        (racks.kind_of(n) == crate::storage::RackKind::Queue).then(|| racks.queued(n))
+    }
+
     fn board(&self) -> Result<Retained<NSPasteboard>, Why> {
         self.platform.board().ok_or(Why::ClipboardOff)
     }
@@ -784,6 +814,10 @@ impl<P: Platform> Engine<P> {
         Self::rack_ok(&rules, n)?;
         if self.platform.panel_shown() {
             return Ok(Done::Panel);
+        }
+        // A full queue refuses before anything is sent or the clipboard touched.
+        if self.platform.racks().is_full(n) {
+            return Err(Why::QueueFull(n));
         }
         self.trusted()?;
         // A copy reads what is selected: whatever holds capture back holds
@@ -881,12 +915,24 @@ impl<P: Platform> Engine<P> {
         }
         let content = RackContent::from_pasteboard(&read, &press.front, crate::storage::now_ms())
             .ok_or(Why::NothingCopied)?;
+        // «لا تحفظ ما يشبه مفتاحًا سريًا» keeps it off the racks as it does
+        // off the history: the racks are on disk now (review ٢).
+        if rules.skip_secrets
+            && content.png.is_none()
+            && crate::secrets::looks_like_secret(&content.text)
+        {
+            return Err(Why::Concealed);
+        }
         let glimpse = content.glimpse(GLIMPSE);
         drop(turn);
         self.platform
             .racks()
             .put(n, content)
-            .map_err(|_| Why::NoSuchRack(n))?;
+            .map_err(|code| match code {
+                crate::racks::QUEUE_FULL => Why::QueueFull(n),
+                _ => Why::NoSuchRack(n),
+            })?;
+        let left = self.queue_count(n);
         // Settings saved meanwhile may have taken this rack away: what no
         // window shows does not stay (ت١١٦، review ١٢). Saving empties
         // those racks too (`RackStore::keep`); one of the two catches it.
@@ -903,7 +949,7 @@ impl<P: Platform> Engine<P> {
                 ms(press.at.elapsed())
             )
         });
-        self.emit(Event::Copied { n, glimpse });
+        self.emit(Event::Copied { n, glimpse, left });
         Ok(Done::Copied)
     }
 
@@ -950,7 +996,7 @@ impl<P: Platform> Engine<P> {
             return Ok(Done::Panel);
         }
         // An empty rack is refused first, before anything is asked or touched.
-        let content = self.platform.racks().get(n).ok_or(Why::Empty(n))?;
+        let (entry, content) = self.platform.racks().get_first(n).ok_or(Why::Empty(n))?;
         let glimpse = content.glimpse(GLIMPSE);
         let item = Wiped(if plain {
             content.to_plain_item()
@@ -1038,7 +1084,10 @@ impl<P: Platform> Engine<P> {
                 ms(press.at.elapsed())
             )
         });
-        self.emit(Event::Pasted { n, glimpse });
+        // The key is sent: a queue lets go of the item that was pasted — if it
+        // is still the first, so a copy added meanwhile stays.
+        let left = self.platform.racks().finish_paste(n, &entry);
+        self.emit(Event::Pasted { n, glimpse, left });
         if !restore {
             // The rack's content stays, as «بلا استعادة» says. An inherited
             // snapshot goes back to its own timer, which finds the count moved.
@@ -1190,12 +1239,13 @@ impl Platform for SystemPlatform {
     fn rules(&self) -> Rules {
         use tauri::Manager;
         let state = self.app.state::<crate::AppState>();
-        let (racks, capture_enabled, excluded_apps) = {
+        let (racks, capture_enabled, excluded_apps, skip_secrets) = {
             let store = crate::lock_store(&state.store);
             (
                 store.settings.racks.clone(),
                 store.settings.capture_enabled,
                 store.settings.excluded_apps.clone(),
+                store.settings.skip_secrets,
             )
         };
         let paused = match *crate::lock_pause(&state.pause) {
@@ -1210,6 +1260,7 @@ impl Platform for SystemPlatform {
             paused,
             excluded_apps,
             restore: racks.restore_clipboard,
+            skip_secrets,
             no_restore_apps: racks.no_restore_apps,
         }
     }
@@ -1339,6 +1390,32 @@ pub async fn paste_from_rack(
 /// How long the app the panel was opened over is given to take the front
 /// before ⌘V (paste.rs waits as long).
 const PANEL_ACTIVATE_DELAY: Duration = Duration::from_millis(150);
+
+/// The switcher's paste (المرحلة ١٣): rack `n` into `front`, the app that
+/// was in front when the switcher opened. The switcher has just let go of
+/// the key; the app's window is given the time the panel's paste gives it
+/// before ⌘V, and the engine refuses if another app took the front since.
+pub fn paste_from_switcher(n: u8, plain: bool, front: FrontApp) {
+    let Some(engine) = ENGINE.get().cloned() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name(format!("rack-switch-{n}"))
+        .spawn(move || {
+            std::thread::sleep(PANEL_ACTIVATE_DELAY);
+            let press = Press {
+                at: Instant::now(),
+                key: None,
+                front,
+            };
+            objc2::rc::autoreleasepool(|_| {
+                let _ = engine.paste_with(n, press, plain);
+            })
+        });
+    if spawned.is_err() {
+        eprintln!("raff: no thread for the switcher's paste; nothing was done");
+    }
+}
 
 /// At quit: nothing pending stays on the clipboard.
 pub fn flush() {
@@ -1564,7 +1641,7 @@ mod tests {
     }
 
     impl Fake {
-        fn new(board: &NSPasteboard) -> Self {
+        fn with_racks(board: &NSPasteboard, racks: RackStore) -> Self {
             Self {
                 board: Board(board.retain()),
                 front: AtomicI32::new(100),
@@ -1582,7 +1659,7 @@ mod tests {
                 panel: AtomicBool::new(false),
                 cmds: AtomicUsize::new(0),
                 gate: OwnWrites::new(),
-                racks: RackStore::new(),
+                racks,
                 bundle: "com.example.target".into(),
             }
         }
@@ -1690,8 +1767,12 @@ mod tests {
     }
 
     fn rig(cfg: Config) -> Rig {
+        rig_with_racks(cfg, RackStore::new())
+    }
+
+    fn rig_with_racks(cfg: Config, racks: RackStore) -> Rig {
         let p = private_board();
-        let e = Engine::new(Fake::new(&p.board), cfg);
+        let e = Engine::new(Fake::with_racks(&p.board, racks), cfg);
         let events = Arc::new(Mutex::new(Vec::new()));
         let seen = events.clone();
         e.on_event(move |event| lock(&seen).push(event));
@@ -1758,7 +1839,8 @@ mod tests {
             lock(&r.events)[0],
             Event::Copied {
                 n: 2,
-                glimpse: "RAFF-COPY-0".into()
+                glimpse: "RAFF-COPY-0".into(),
+                left: None,
             }
         );
     }
@@ -1772,6 +1854,26 @@ mod tests {
         assert!(r.e.platform.racks.get(1).is_none());
     }
 
+    /// Review ٢ (المرحلة ١٣): «لا تحفظ ما يشبه مفتاحًا سريًا» holds for a
+    /// rack's copy too — the racks are on disk now — and the user's
+    /// clipboard is given back all the same.
+    #[test]
+    fn a_copy_that_looks_like_a_key_is_refused_when_asked() {
+        let r = rig(quick());
+        r.user("RAFF-USER-S");
+        let key =
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA\n-----END OPENSSH PRIVATE KEY-----";
+        r.e.platform.rules(|rules| rules.skip_secrets = true);
+        r.e.platform.select(key, false);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::Concealed));
+        assert!(r.e.platform.racks.get(1).is_none());
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-S"));
+        // Off, as it is by default: copied as anything else.
+        r.e.platform.rules(|rules| rules.skip_secrets = false);
+        r.e.platform.select(key, false);
+        assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied));
+    }
+
     #[test]
     fn a_secret_never_enters_a_rack_but_the_clipboard_is_still_given_back() {
         let r = rig(quick());
@@ -1780,6 +1882,182 @@ mod tests {
         assert_eq!(r.e.copy(3, r.press()), Err(Why::Concealed));
         assert!(r.e.platform.racks.get(3).is_none());
         assert_eq!(r.clip().as_deref(), Some("RAFF-USER-2"));
+    }
+
+    /// المرحلة ١٣: rack 1 as a queue.
+    fn queue_on_rack_one(r: &Rig) {
+        let settings = crate::storage::RackSettings {
+            kinds: vec![crate::storage::RackKind::Queue],
+            ..Default::default()
+        };
+        r.e.platform.racks.configure(&settings);
+    }
+
+    #[test]
+    fn a_copy_to_a_queue_is_added_at_its_end_and_says_how_many() {
+        let r = rig(quick());
+        queue_on_rack_one(&r);
+        r.user("RAFF-USER-Q");
+        for (i, word) in ["RAFF-Q-1", "RAFF-Q-2"].into_iter().enumerate() {
+            r.e.platform.select(word, false);
+            assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied));
+            assert_eq!(r.e.platform.racks.queued(1), i + 1);
+        }
+        assert_eq!(
+            r.rack_text(1).as_deref(),
+            Some("RAFF-Q-1"),
+            "the first stays first"
+        );
+        let events = lock(&r.events);
+        assert!(
+            matches!(
+                events[1],
+                Event::Copied {
+                    n: 1,
+                    left: Some(2),
+                    ..
+                }
+            ),
+            "{events:?}"
+        );
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-Q"));
+    }
+
+    #[test]
+    fn a_full_queue_refuses_a_copy_before_any_key_is_sent() {
+        let r = rig(quick());
+        queue_on_rack_one(&r);
+        for i in 0..crate::storage::MAX_QUEUE {
+            r.put(1, &format!("RAFF-FULL-{i}"));
+        }
+        let c = r.user("RAFF-USER-F");
+        r.e.platform.select("one more", false);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::QueueFull(1)));
+        assert_eq!(r.cmds(), 0, "no ⌘C");
+        assert_eq!(r.p.board.changeCount(), c, "the clipboard untouched");
+        assert_eq!(r.e.platform.racks.queued(1), crate::storage::MAX_QUEUE);
+        assert_eq!(
+            r.rack_text(1).as_deref(),
+            Some("RAFF-FULL-0"),
+            "nothing dropped"
+        );
+        assert!(matches!(
+            lock(&r.events).last(),
+            Some(Event::Failed {
+                why: Why::QueueFull(1),
+                paste: false,
+                ..
+            })
+        ));
+        assert!(Why::QueueFull(1).say().contains("٢٠"));
+    }
+
+    #[test]
+    fn a_paste_from_a_queue_sends_the_first_and_then_lets_it_go() {
+        let r = rig(quick());
+        queue_on_rack_one(&r);
+        r.user("RAFF-USER-P");
+        r.put(1, "RAFF-FIRST");
+        r.put(1, "RAFF-SECOND");
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert_eq!(r.e.platform.racks.queued(1), 1);
+        assert_eq!(r.rack_text(1).as_deref(), Some("RAFF-SECOND"));
+        assert!(matches!(
+            lock(&r.events).last(),
+            Some(Event::Pasted {
+                n: 1,
+                left: Some(1),
+                ..
+            })
+        ));
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert_eq!(r.e.platform.racks.queued(1), 0);
+        assert_eq!(r.e.paste(1, r.press()), Err(Why::Empty(1)));
+    }
+
+    #[test]
+    fn a_paste_that_is_not_sent_leaves_the_queue_whole() {
+        let r = rig(quick());
+        queue_on_rack_one(&r);
+        r.put(1, "RAFF-KEPT");
+        // The app in front is not the one pressed in by the time ⌘V is due.
+        let press = r.press();
+        r.e.platform.front_switch_after.store(1, Ordering::SeqCst);
+        assert_eq!(r.e.paste(1, press), Err(Why::NotSent));
+        assert_eq!(r.e.platform.racks.queued(1), 1);
+    }
+
+    #[test]
+    fn a_normal_rack_keeps_what_was_pasted_from_it() {
+        let r = rig(quick());
+        r.put(1, "RAFF-STAYS");
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert_eq!(r.rack_text(1).as_deref(), Some("RAFF-STAYS"));
+        assert!(matches!(
+            lock(&r.events).last(),
+            Some(Event::Pasted { left: None, .. })
+        ));
+    }
+
+    /// ت١٢٥: a secret is stopped past the gate, before a rack, so it never
+    /// reaches what the disk writer is given — and nothing is written.
+    #[test]
+    fn a_secret_is_never_written_to_the_racks_folder() {
+        let dir = std::env::temp_dir().join(format!("raff-rack-secret-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let racks = RackStore::open(&dir, &crate::storage::RackSettings::default());
+        let r = rig_with_racks(quick(), racks);
+        r.user("RAFF-USER-S");
+        r.e.platform.select("RAFF-SECRET-hunter2", true);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::Concealed));
+        r.e.platform.select("RAFF-PUBLIC", false);
+        assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied));
+        let mut seen = String::new();
+        for entry in std::fs::read_dir(dir.join("racks")).unwrap().flatten() {
+            seen.push_str(&String::from_utf8_lossy(
+                &std::fs::read(entry.path()).unwrap(),
+            ));
+        }
+        assert!(seen.contains("RAFF-PUBLIC"), "what may be kept is kept");
+        assert!(!seen.contains("hunter2"), "a secret never");
+        // And in the source: the secret is refused before the rack's `put`.
+        let src = include_str!("rack_session.rs");
+        let copy = &src[src.find("fn copy_inner(").unwrap()..];
+        let copy = &copy[..copy.find("\n    }\n").unwrap()];
+        assert!(copy.find("read.concealed").unwrap() < copy.find(".put(n, content)").unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// ت١٠٧: the restore snapshot lives in `rack_session` and `pb_snapshot`
+    /// and nothing there reaches the racks' folder; nor does the folder's
+    /// writer take anything of theirs.
+    #[test]
+    fn the_restore_snapshot_never_reaches_the_racks_folder() {
+        for (name, src) in [
+            ("rack_session.rs", include_str!("rack_session.rs")),
+            ("pb_snapshot.rs", include_str!("pb_snapshot.rs")),
+        ] {
+            let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
+            for disk in [
+                "rack_disk",
+                "racks.json",
+                "fs::write",
+                "File::create",
+                "persist(",
+            ] {
+                assert!(!production.contains(disk), "{name}: {disk}");
+            }
+        }
+        let disk = include_str!("rack_disk.rs");
+        let disk = disk.split("\n#[cfg(test)]\nmod ").next().unwrap();
+        for snapshot in ["pb_snapshot", "Snapshot", "rack_session"] {
+            assert!(!disk.contains(snapshot), "rack_disk.rs: {snapshot}");
+        }
+        let racks = include_str!("racks.rs");
+        let racks = racks.split("\n#[cfg(test)]\nmod ").next().unwrap();
+        // It reads what a rack's copy read (`pb_snapshot::Read`), never the
+        // user's own clipboard taken for the restore (`Snapshot`, `take`).
+        assert!(!racks.contains("Snapshot") && !racks.contains("pb_snapshot::take"));
     }
 
     #[test]

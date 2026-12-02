@@ -120,8 +120,11 @@ test('the racks\' shortcuts reach the engine off the main thread, and nothing un
   const hotkeys = production('hotkeys.rs');
   assert.match(hotkeys, /pub const RACKS_LIVE: bool = true;/u);
   const dispatch = body(hotkeys, 'dispatch');
-  assert.match(dispatch, /Action::Copy\(n\)\) => crate::rack_session::start\(false, n/u);
-  assert.match(dispatch, /Action::Paste\(n\)\) => crate::rack_session::start\(true, n/u);
+  // Through the chord's routing (المرحلة ١٣): a rack's own shortcut ends a
+  // chord waiting for its digit, then goes to the engine as before.
+  assert.match(dispatch, /Route::Rack \{ paste, n \} => \{[^}]*crate::rack_session::start\(paste, n, key\(\)\)/su);
+  assert.match(production('chord.rs'), /Action::Paste\(n\) => Route::Rack \{ paste: true, n \}/u);
+  assert.match(production('chord.rs'), /Action::Copy\(n\) => Route::Rack \{ paste: false, n \}/u);
   // `start` hands the work to a thread of its own at once.
   const start = body(production('rack_session.rs'), 'start');
   assert.match(start, /std::thread::Builder::new\(\)/u);

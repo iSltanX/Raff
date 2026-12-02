@@ -102,6 +102,9 @@ export const api = {
   // The refusals and warnings a shortcut being recorded would meet;
   // `target` is `{ kind: 'panel' }` or `{ kind: 'copy' | 'paste', n }`.
   checkHotkey: (accel, target) => invoke('check_hotkey', { accel, target }),
+  // A key pressed in the racks' switcher (المرحلة ١٣): `next`, `previous`,
+  // `pick` with `n`, `confirm` (⇧ for plain text) or `cancel`.
+  switcherKey: (key, n = null, shift = false) => invoke('switcher_key', { key, n, shift }),
 };
 
 export const on = (event, handler) => listen(event, handler);

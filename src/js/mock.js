@@ -89,27 +89,31 @@ const CHANGES = new Set([
   'clear_rack',
 ]);
 
-// «الرفوف» (م-ر١), in memory as in Rust, and as previews only (`racks.rs`).
+// «الرفوف» (م-ر١), as previews only (`racks.rs`): rack n → its items, first
+// first. A queue holds up to MOCK_MAX_QUEUE; the others one.
 const MOCK_RACKS = new Map();
+const MOCK_MAX_QUEUE = 20;
+// Temporary racks: rack n → the time (ms) it empties.
+const MOCK_EXPIRES = new Map();
 
 // Design review (phase 12): `?racks=demo` starts with two racks filled, as the
 // engine (phase 11) leaves them after ⌃⌥⇧1 and ⌃⌥⇧2 in other apps; `?ax=off`
 // shows the panel without Accessibility.
 if (params.get('racks') === 'demo') {
-  MOCK_RACKS.set(1, {
+  MOCK_RACKS.set(1, [{
     type: 'text',
     text: 'رقم الحوالة: SA03 8000 0000 6080 1016 7519',
     sourceApp: 'الملاحظات',
     placedAt: now - 3 * MIN,
     hasImage: false,
-  });
-  MOCK_RACKS.set(2, {
+  }]);
+  MOCK_RACKS.set(2, [{
     type: 'link',
     text: 'https://github.com/iSltanX/Raff/blob/main/PRIVACY.md',
     sourceApp: 'Safari',
     placedAt: now - 8 * MIN,
     hasImage: false,
-  });
+  }]);
 }
 const MOCK_AX_TRUSTED = params.get('ax') !== 'off';
 // `?paste=needed`: macOS asks before every read of the clipboard (phase 4).
@@ -118,7 +122,44 @@ const MOCK_PASTE_PERMISSION_NEEDED = params.get('paste') === 'needed';
 /** `RackStore::keep` (ت١١٦): a rack no window shows does not stay. */
 function keepRacks() {
   const count = SETTINGS.racks.enabled ? SETTINGS.racks.count : 0;
-  for (const n of [...MOCK_RACKS.keys()]) if (n > count) MOCK_RACKS.delete(n);
+  for (const n of [...MOCK_RACKS.keys()]) {
+    if (n > count) {
+      MOCK_RACKS.delete(n);
+      MOCK_EXPIRES.delete(n);
+    }
+  }
+}
+
+/** `RackSettings::kind_for`: rack n's kind, normal where none is stored. */
+function rackKind(n) {
+  return SETTINGS.racks.kinds[n - 1] ?? 'normal';
+}
+
+/** `RackStore::configure` (المرحلة ١٣): what a change of kind does to what is on the rack. */
+function reconfigureRacks(before) {
+  for (let n = 1; n <= 9; n += 1) {
+    const was = before[n - 1] ?? 'normal';
+    const kind = rackKind(n);
+    if (was === kind) continue;
+    const items = MOCK_RACKS.get(n) ?? [];
+    if (was === 'queue' && kind === 'normal') MOCK_RACKS.set(n, items.slice(0, 1));
+    else if (was === 'temporary') {
+      MOCK_RACKS.delete(n);
+      MOCK_EXPIRES.delete(n);
+    } else if (kind === 'temporary' && items.length) {
+      MOCK_EXPIRES.set(n, Date.now() + SETTINGS.racks.temporaryMinutes * 60_000);
+    }
+  }
+}
+
+/** `RackStore::expire_due`: a temporary rack past its time is empty. */
+function expireRacks() {
+  for (const [n, at] of [...MOCK_EXPIRES]) {
+    if (at <= Date.now()) {
+      MOCK_RACKS.delete(n);
+      MOCK_EXPIRES.delete(n);
+    }
+  }
 }
 
 function countUse(id, counter) {
@@ -154,11 +195,33 @@ const SETTINGS = {
     })),
     restoreClipboard: true,
     noRestoreApps: [],
+    announceNameOnly: false,
+    // المرحلة ١٣: «الوتر والمبدّل», the kinds, the temporary minutes and
+    // «أفرغ الرفوف عند إعادة التشغيل».
+    chord: true,
+    kinds: Array.from({ length: 9 }, () => 'normal'),
+    temporaryMinutes: 10,
+    clearOnRestart: false,
   },
 };
 
+// Design review (المرحلة ١٣): `?kinds=temporary,queue` gives racks 1, 2, …
+// those kinds from the start, with what `?racks=demo` put on them.
+if (params.get('kinds')) {
+  params
+    .get('kinds')
+    .split(',')
+    .slice(0, 9)
+    .forEach((kind, i) => {
+      if (['normal', 'queue', 'temporary'].includes(kind)) SETTINGS.racks.kinds[i] = kind;
+    });
+  for (const [n, items] of MOCK_RACKS) {
+    if (rackKind(n) === 'temporary' && items.length) MOCK_EXPIRES.set(n, now + SETTINGS.racks.temporaryMinutes * 60_000);
+  }
+}
+
 const MOCK_DIAGNOSTICS = {
-  schema: 2,
+  schema: 3,
   build: 'debug',
   accessibility: 'granted',
   capture: { enabled: true, alive: true, paused: 'off' },
@@ -171,7 +234,16 @@ const MOCK_DIAGNOSTICS = {
     respectConcealed: true,
     excludedCount: 1,
     hotkeyIsDefault: true,
-    racks: { enabled: true, count: 3, shortcutsAreDefault: true, restoreClipboard: true, noRestoreCount: 0 },
+    racks: {
+      enabled: true,
+      count: 3,
+      shortcutsAreDefault: true,
+      restoreClipboard: true,
+      noRestoreCount: 0,
+      chord: true,
+      clearOnRestart: false,
+      kinds: { normal: 3, queue: 0, temporary: 0 },
+    },
   },
   counts: { history: 7, pinned: 1 },
   storage: { unreadableLayer: false },
@@ -372,36 +444,58 @@ function answer(cmd, args) {
       // The racks are patched field by field, as in Rust (`RackPatch`).
       const { racks, ...rest } = args.settings ?? {};
       Object.assign(SETTINGS, rest);
+      const kindsBefore = [...SETTINGS.racks.kinds];
       if (racks) Object.assign(SETTINGS.racks, racks);
+      reconfigureRacks(kindsBefore);
       keepRacks();
       if (SETTINGS.captureEnabled) MOCK_UNREADABLE_SETTINGS = false;
       return Promise.resolve(null);
     }
     case 'get_racks':
+      expireRacks();
       return Promise.resolve(structuredClone({
         enabled: SETTINGS.racks.enabled,
-        racks: Array.from({ length: SETTINGS.racks.count }, (_, i) => ({
-          n: i + 1,
-          item: MOCK_RACKS.get(i + 1) ?? null,
-        })),
+        racks: Array.from({ length: SETTINGS.racks.count }, (_, i) => {
+          const items = MOCK_RACKS.get(i + 1) ?? [];
+          return {
+            n: i + 1,
+            kind: rackKind(i + 1),
+            queued: items.length,
+            expiresAt: items.length ? (MOCK_EXPIRES.get(i + 1) ?? null) : null,
+            item: items[0] ?? null,
+          };
+        }),
       }));
     case 'put_on_rack': {
       const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
       if (!SETTINGS.racks.enabled) return Promise.reject('raff/racks-off');
       if (!(args.n >= 1 && args.n <= SETTINGS.racks.count)) return Promise.reject('raff/no-such-rack');
       if (!entry) return Promise.reject('raff/not-found');
-      MOCK_RACKS.set(args.n, {
+      const placed = {
         type: entry.type,
         text: entry.text,
         sourceApp: entry.sourceApp,
         placedAt: Date.now(),
         hasImage: entry.type === 'image',
-      });
+      };
+      const kind = rackKind(args.n);
+      if (kind === 'queue') {
+        // Added at the end; a full queue refuses, nothing is dropped.
+        const items = MOCK_RACKS.get(args.n) ?? [];
+        if (items.length >= MOCK_MAX_QUEUE) return Promise.reject('raff/queue-full');
+        MOCK_RACKS.set(args.n, [...items, placed]);
+      } else {
+        MOCK_RACKS.set(args.n, [placed]);
+        if (kind === 'temporary') {
+          MOCK_EXPIRES.set(args.n, Date.now() + SETTINGS.racks.temporaryMinutes * 60_000);
+        }
+      }
       return Promise.resolve(null);
     }
     case 'clear_rack':
       if (!(args.n >= 1 && args.n <= 9)) return Promise.reject('raff/no-such-rack');
       MOCK_RACKS.delete(args.n);
+      MOCK_EXPIRES.delete(args.n);
       return Promise.resolve(null);
     // The engine (phase 11), played until it is merged, by the contract in
     // phase12-engine-contract.md: what is on the rack is pasted where the
@@ -411,8 +505,11 @@ function answer(cmd, args) {
       if (!(args.n >= 1 && args.n <= SETTINGS.racks.count)) return Promise.reject('raff/no-such-rack');
       // Empty before Accessibility, in the panel's order: an empty rack has
       // nothing to paste, with the permission or without it.
-      if (!MOCK_RACKS.has(args.n)) return Promise.reject('raff/rack-empty');
+      expireRacks();
+      if (!(MOCK_RACKS.get(args.n)?.length > 0)) return Promise.reject('raff/rack-empty');
       if (!MOCK_AX_TRUSTED) return Promise.reject('raff/needs-accessibility');
+      // A queue lets go of its first once it is pasted.
+      if (rackKind(args.n) === 'queue') MOCK_RACKS.get(args.n).shift();
       return Promise.resolve(true);
     // Nothing clashes in the browser: no other shortcuts to meet.
     case 'check_hotkey':

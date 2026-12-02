@@ -20,6 +20,7 @@ const PAGES = {
   about: 'src/js/about.js',
   update: 'src/js/update.js',
   report: 'src/js/report.js',
+  switcher: 'src/js/switcher.js',
 };
 
 /** `api.method` → command, from the one IPC layer every page shares. */

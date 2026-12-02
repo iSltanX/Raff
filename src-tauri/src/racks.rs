@@ -1,28 +1,39 @@
-//! «الرفوف» in memory only (م-ر١، ت١٠٦): what is on them is never written to
-//! disk, never backed up and never sent in a report — the diagnostics name
-//! their settings, not their content. A restart empties them; keeping them is
-//! an option for المرحلة ١٣.
+//! «الرفوف» (م-ر١): what is on them is kept on disk apart from the history
+//! (المرحلة ١٣، ت١٢٥، `rack_disk.rs`) — the normal racks and the queue, never
+//! the temporary one, never a secret, never the restore snapshot (ت١٠٧) —
+//! unless «أفرغ الرفوف عند إعادة التشغيل» is on, and never in a backup or a
+//! report: the diagnostics name their settings, not their content.
 //!
 //! `RackStore` has a lock of its own, never taken while the store's or the
 //! pasteboard gate is held: the lock order is the session, then `OwnWrites`,
-//! then the store (§٨.٣), and the racks come after all of them, alone.
+//! then the store (§٨.٣), and the racks come after all of them, alone. Inside
+//! the racks the order is the disk lock, then the slots: a write takes the disk
+//! lock first and copies the state under the slots' lock only for that moment,
+//! so a state older than another already written can never be written after it.
 //!
 //! In code they are `rack`, in the interface «الرفوف»: «shelf» in this code
 //! base already means the history and the pinned (§١٠).
 
-use std::sync::{Mutex, MutexGuard};
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::storage::{ClipItem, ItemKind, MAX_RACKS};
+use crate::rack_disk;
+use crate::storage::{ClipItem, ItemKind, RackKind, RackSettings, MAX_QUEUE, MAX_RACKS};
 use crate::AppState;
 
 /// «الرفوف» are turned off in Settings.
 pub const RACKS_OFF: &str = "raff/racks-off";
 /// A rack number outside 1…the count.
 pub const NO_SUCH_RACK: &str = "raff/no-such-rack";
+/// A queue rack already holds `MAX_QUEUE`: the copy is refused, not dropped.
+pub const QUEUE_FULL: &str = "raff/queue-full";
 
 /// What one rack holds: what رفّ captures today — text, HTML, RTF and a
 /// picture (§٨.٦) — and where it came from.
@@ -147,7 +158,7 @@ impl RackContent {
 }
 
 /// Overwrites `bytes` in a way the compiler keeps.
-fn zero(bytes: &mut [u8]) {
+pub(crate) fn zero(bytes: &mut [u8]) {
     for byte in bytes.iter_mut() {
         // SAFETY: `byte` is a valid, writable reference to one byte.
         unsafe { std::ptr::write_volatile(byte, 0) };
@@ -172,12 +183,20 @@ impl Drop for RackContent {
     }
 }
 
-/// A rack as a page sees it: its number and, if it holds something, a
-/// preview — never the HTML, the RTF or the picture.
+/// A rack as a page sees it: its number, its kind, how many items are on it
+/// and, if it holds something, a preview of the first — never the HTML, the
+/// RTF or the picture.
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RackView {
     pub n: u8,
+    pub kind: RackKind,
+    /// Items on the rack: 0 when empty, 1 for a normal or a temporary one.
+    pub queued: usize,
+    /// When a temporary rack empties by itself, in milliseconds since the
+    /// epoch; `null` for the others and for an empty one.
+    pub expires_at: Option<u64>,
+    /// The first item: the queue's head.
     pub item: Option<RackItemView>,
 }
 
@@ -209,9 +228,56 @@ fn preview(text: &str) -> String {
     out
 }
 
-/// Every rack there can be, empty at launch.
+/// Milliseconds since the epoch, from the real clock or a test's.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// One thing on a rack, with the id that names it (and its picture's file).
+struct Entry {
+    id: String,
+    content: RackContent,
+}
+
+impl Entry {
+    fn new(content: RackContent) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            content,
+        }
+    }
+}
+
+struct Slot {
+    kind: RackKind,
+    items: VecDeque<Entry>,
+    /// A temporary rack's end, while it holds something.
+    expires_at: Option<u64>,
+}
+
+struct Inner {
+    slots: Vec<Slot>,
+    temporary_ms: u64,
+}
+
+/// What the disk writer knows, under the disk lock.
+struct Disk {
+    dir: Option<PathBuf>,
+    /// Nothing is written while «أفرغ الرفوف عند إعادة التشغيل» is on.
+    enabled: bool,
+    /// Nothing is written this launch either: the settings stand in for a
+    /// `settings.json` that did not read, and their count of three must not
+    /// cut the folder (review ٣).
+    held: bool,
+    /// Ids whose picture is already in the folder.
+    with_picture: HashSet<String>,
+}
+
+/// Every rack there can be.
 pub struct RackStore {
-    racks: Mutex<Vec<Option<RackContent>>>,
+    inner: Mutex<Inner>,
+    disk: Mutex<Disk>,
+    clock: Clock,
+    /// Counts what the expiry thread should look at again.
+    signal: (Mutex<u64>, Condvar),
 }
 
 impl Default for RackStore {
@@ -220,17 +286,118 @@ impl Default for RackStore {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl RackStore {
+    /// Empty, all normal, and with no disk: the tests', and any run that has
+    /// no data folder.
     pub fn new() -> Self {
         Self {
-            racks: Mutex::new((0..MAX_RACKS).map(|_| None).collect()),
+            inner: Mutex::new(Inner {
+                slots: (0..MAX_RACKS)
+                    .map(|_| Slot {
+                        kind: RackKind::Normal,
+                        items: VecDeque::new(),
+                        expires_at: None,
+                    })
+                    .collect(),
+                temporary_ms: u64::from(RackSettings::default().temporary_minutes) * 60_000,
+            }),
+            disk: Mutex::new(Disk {
+                dir: None,
+                enabled: false,
+                held: false,
+                with_picture: HashSet::new(),
+            }),
+            clock: Arc::new(crate::storage::now_ms),
+            signal: (Mutex::new(0), Condvar::new()),
         }
     }
 
-    fn slots(&self) -> MutexGuard<'_, Vec<Option<RackContent>>> {
-        self.racks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// The same, told what time it is by `clock`.
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// The racks at launch: what `<data_dir>/racks/` holds, within the racks'
+    /// settings — or nothing, emptied, when «أفرغ الرفوف عند إعادة التشغيل» is
+    /// on. A folder that does not read costs the racks their content, not the
+    /// launch.
+    pub fn open(data_dir: &Path, settings: &RackSettings) -> Self {
+        Self::open_with(data_dir, settings, false)
+    }
+
+    /// `open`, told whether `settings` stand in for a `settings.json` that did
+    /// not read (`Settings::settings_recovered`).
+    pub fn open_with(data_dir: &Path, settings: &RackSettings, recovered: bool) -> Self {
+        let store = Self::new();
+        let dir = rack_disk::dir_of(data_dir);
+        {
+            let mut inner = lock(&store.inner);
+            inner.temporary_ms = u64::from(settings.temporary_minutes) * 60_000;
+            for (i, slot) in inner.slots.iter_mut().enumerate() {
+                slot.kind = settings.kind_for(u8::try_from(i + 1).unwrap_or(u8::MAX));
+            }
+        }
+        {
+            let mut disk = lock(&store.disk);
+            disk.dir = Some(dir.clone());
+            disk.enabled = !settings.clear_on_restart;
+            disk.held = recovered;
+        }
+        if settings.clear_on_restart {
+            rack_disk::wipe(&dir);
+            return store;
+        }
+        let mut existed = dir.exists();
+        let mut loaded = rack_disk::load(&dir);
+        if loaded.unreadable {
+            // Kept whole beside a fresh folder, never written over (review ٣).
+            if rack_disk::put_aside(&dir, store.now()) {
+                existed = false;
+            } else {
+                lock(&store.disk).held = true;
+            }
+            loaded.racks.clear();
+        }
+        let count = if settings.enabled { settings.count } else { 0 };
+        {
+            let mut inner = lock(&store.inner);
+            for (n, items) in loaded.racks {
+                let Some(i) = Self::index(n).filter(|_| n <= count) else {
+                    continue;
+                };
+                let slot = &mut inner.slots[i];
+                let room = match slot.kind {
+                    RackKind::Temporary => 0,
+                    RackKind::Normal => 1,
+                    RackKind::Queue => MAX_QUEUE,
+                };
+                if !slot.items.is_empty() {
+                    continue;
+                }
+                for (id, content) in items.into_iter().take(room) {
+                    slot.items.push_back(Entry { id, content });
+                }
+            }
+        }
+        lock(&store.disk).with_picture = loaded.with_picture;
+        // The index as it now stands, and nothing it does not name left in the
+        // folder — unless the settings are the defaults standing in for a file
+        // that did not read.
+        if existed && !recovered {
+            store.persist();
+        }
+        store
+    }
+
+    fn slots(&self) -> MutexGuard<'_, Inner> {
+        lock(&self.inner)
     }
 
     /// Rack `n` (from 1) as an index, or `None` past the racks there can be.
@@ -238,64 +405,429 @@ impl RackStore {
         (1..=MAX_RACKS).contains(&n).then(|| usize::from(n - 1))
     }
 
-    /// Puts `content` on rack `n`, in place of what was there.
+    fn now(&self) -> u64 {
+        (self.clock)()
+    }
+
+    /// Writes what may be kept. The disk lock first, so two writes are ordered;
+    /// the state is copied under the slots' lock at that moment and not
+    /// before, so the later write always carries the later state. The temporary
+    /// racks are not in it.
+    fn persist(&self) {
+        let mut disk = lock(&self.disk);
+        let Some(dir) = disk.dir.clone() else {
+            return;
+        };
+        if !disk.enabled || disk.held {
+            return;
+        }
+        let snapshot: Vec<rack_disk::SnapRack> = {
+            let inner = self.slots();
+            inner
+                .slots
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| slot.kind != RackKind::Temporary)
+                .map(|(i, slot)| rack_disk::SnapRack {
+                    n: u8::try_from(i + 1).unwrap_or(u8::MAX),
+                    items: slot
+                        .items
+                        .iter()
+                        .map(|entry| {
+                            let has_image = entry.content.png.is_some();
+                            // A picture already in the folder is not copied
+                            // again on every write (review ٧).
+                            let on_disk = disk.with_picture.contains(&entry.id);
+                            let content = RackContent {
+                                kind: entry.content.kind,
+                                text: entry.content.text.clone(),
+                                html: entry.content.html.clone(),
+                                rtf: entry.content.rtf.clone(),
+                                png: if on_disk {
+                                    None
+                                } else {
+                                    entry.content.png.clone()
+                                },
+                                source_app: entry.content.source_app.clone(),
+                                source_app_bundle_id: entry.content.source_app_bundle_id.clone(),
+                                placed_at: entry.content.placed_at,
+                            };
+                            rack_disk::SnapItem {
+                                id: entry.id.clone(),
+                                content,
+                                has_image,
+                            }
+                        })
+                        .collect(),
+                })
+                .collect()
+        };
+        match rack_disk::write(&dir, &snapshot) {
+            Ok(files) => disk.with_picture = files,
+            Err(err) => eprintln!("raff: {err}"),
+        }
+    }
+
+    fn nudge(&self) {
+        *lock(&self.signal.0) += 1;
+        self.signal.1.notify_all();
+    }
+
+    /// Puts `content` on rack `n`: in place of what was there, or at the end
+    /// of a queue, which refuses it (`QUEUE_FULL`) once it holds `MAX_QUEUE`.
     pub fn put(&self, n: u8, content: RackContent) -> Result<(), &'static str> {
         let i = Self::index(n).ok_or(NO_SUCH_RACK)?;
-        let old = self.slots()[i].replace(content);
+        let now = self.now();
+        let (old, kind) = {
+            let mut inner = self.slots();
+            let temporary_ms = inner.temporary_ms;
+            let slot = &mut inner.slots[i];
+            let old: Vec<Entry> = match slot.kind {
+                RackKind::Queue => {
+                    if slot.items.len() >= MAX_QUEUE {
+                        return Err(QUEUE_FULL);
+                    }
+                    Vec::new()
+                }
+                RackKind::Temporary => {
+                    slot.expires_at = Some(now.saturating_add(temporary_ms));
+                    slot.items.drain(..).collect()
+                }
+                RackKind::Normal => slot.items.drain(..).collect(),
+            };
+            slot.items.push_back(Entry::new(content));
+            (old, slot.kind)
+        };
         // Overwritten outside the lock.
         drop(old);
+        if kind == RackKind::Temporary {
+            self.nudge();
+        } else {
+            self.persist();
+        }
         Ok(())
     }
 
     /// Whether rack `n` holds something (the menu-bar menu).
     pub fn holds(&self, n: u8) -> bool {
-        Self::index(n).is_some_and(|i| self.slots()[i].is_some())
+        Self::index(n).is_some_and(|i| !self.slots().slots[i].items.is_empty())
     }
 
-    /// A copy of what rack `n` holds, for a paste from it.
+    /// Rack `n`'s kind as the store holds it; normal past the racks there are.
+    pub fn kind_of(&self, n: u8) -> RackKind {
+        Self::index(n).map_or(RackKind::Normal, |i| self.slots().slots[i].kind)
+    }
+
+    /// How many items are on rack `n`.
+    pub fn queued(&self, n: u8) -> usize {
+        Self::index(n).map_or(0, |i| self.slots().slots[i].items.len())
+    }
+
+    /// Whether rack `n` is a queue that takes no more.
+    pub fn is_full(&self, n: u8) -> bool {
+        Self::index(n).is_some_and(|i| {
+            let slot = &self.slots().slots[i];
+            slot.kind == RackKind::Queue && slot.items.len() >= MAX_QUEUE
+        })
+    }
+
+    /// A copy of what rack `n` holds first, for a paste from it.
     pub fn get(&self, n: u8) -> Option<RackContent> {
-        let i = Self::index(n)?;
-        self.slots()[i].clone()
+        self.get_first(n).map(|(_, content)| content)
     }
 
-    /// «أفرغ»: rack `n` holds nothing after this.
+    /// The same with the item's id, which `finish_paste` asks for.
+    pub fn get_first(&self, n: u8) -> Option<(String, RackContent)> {
+        let i = Self::index(n)?;
+        self.slots().slots[i]
+            .items
+            .front()
+            .map(|entry| (entry.id.clone(), entry.content.clone()))
+    }
+
+    /// A paste from rack `n` has sent its ⌘V. A queue lets go of its first
+    /// item — if it is still `id`, so what was added meanwhile is not lost —
+    /// and answers how many are left; any other rack answers `None` and keeps
+    /// what it holds.
+    pub fn finish_paste(&self, n: u8, id: &str) -> Option<usize> {
+        let i = Self::index(n)?;
+        let (removed, left) = {
+            let mut inner = self.slots();
+            let slot = &mut inner.slots[i];
+            if slot.kind != RackKind::Queue {
+                return None;
+            }
+            let removed = if slot.items.front().is_some_and(|entry| entry.id == id) {
+                slot.items.pop_front()
+            } else {
+                None
+            };
+            (removed, slot.items.len())
+        };
+        if removed.is_some() {
+            drop(removed);
+            self.persist();
+        }
+        Some(left)
+    }
+
+    /// «أفرغ»: rack `n` holds nothing after this — a queue loses all of it.
     pub fn clear(&self, n: u8) -> Result<(), &'static str> {
         let i = Self::index(n).ok_or(NO_SUCH_RACK)?;
-        let old = self.slots()[i].take();
+        let (old, kind): (Vec<Entry>, RackKind) = {
+            let mut inner = self.slots();
+            let slot = &mut inner.slots[i];
+            slot.expires_at = None;
+            (slot.items.drain(..).collect(), slot.kind)
+        };
+        let had = !old.is_empty();
         drop(old);
+        if had && kind != RackKind::Temporary {
+            self.persist();
+        }
         Ok(())
     }
 
     /// Empties every rack past `count`: one no window shows, and none can
-    /// empty, does not stay in memory. `0` empties them all (racks off).
+    /// empty, does not stay in memory — nor on disk. `0` empties them all
+    /// (racks off).
     pub fn keep(&self, count: u8) {
-        let gone: Vec<RackContent> = self
-            .slots()
-            .iter_mut()
-            .skip(usize::from(count))
-            .filter_map(Option::take)
-            .collect();
-        // Overwritten outside the lock.
+        let (gone, persistent) = self.take_past(count);
         drop(gone);
+        if persistent {
+            self.persist();
+        }
+    }
+
+    /// What is past `count`, taken; and whether any of it was on disk's side.
+    fn take_past(&self, count: u8) -> (Vec<Entry>, bool) {
+        let mut inner = self.slots();
+        let mut persistent = false;
+        let mut gone = Vec::new();
+        for slot in inner.slots.iter_mut().skip(usize::from(count)) {
+            slot.expires_at = None;
+            if slot.kind != RackKind::Temporary && !slot.items.is_empty() {
+                persistent = true;
+            }
+            gone.extend(slot.items.drain(..));
+        }
+        (gone, persistent)
+    }
+
+    /// Settings saved (المرحلة ١٣): the kinds, the temporary minutes, the
+    /// racks past the count, and the option to keep nothing on disk.
+    ///
+    /// A queue that becomes normal keeps its first item; a normal rack that
+    /// becomes a queue holds its content as the queue's first; one that
+    /// becomes temporary leaves the disk and its time starts now. A temporary
+    /// rack that becomes another kind is emptied: it was promised never to
+    /// reach the disk.
+    pub fn configure(&self, settings: &RackSettings) {
+        let count = if settings.enabled { settings.count } else { 0 };
+        let mut dirty = false;
+        {
+            let mut disk = lock(&self.disk);
+            let was = disk.enabled;
+            disk.enabled = !settings.clear_on_restart;
+            if settings.clear_on_restart {
+                if let Some(dir) = &disk.dir {
+                    rack_disk::wipe(dir);
+                }
+                disk.with_picture.clear();
+            } else if !was {
+                dirty = true;
+            }
+        }
+        let now = self.now();
+        let mut gone: Vec<Entry> = Vec::new();
+        let mut nudge = false;
+        {
+            let mut inner = self.slots();
+            inner.temporary_ms = u64::from(settings.temporary_minutes) * 60_000;
+            let temporary_ms = inner.temporary_ms;
+            for (i, slot) in inner.slots.iter_mut().enumerate() {
+                let n = u8::try_from(i + 1).unwrap_or(u8::MAX);
+                let kind = settings.kind_for(n);
+                if kind == slot.kind {
+                    continue;
+                }
+                let was = slot.kind;
+                slot.kind = kind;
+                match (was, kind) {
+                    (RackKind::Queue, RackKind::Normal) => {
+                        gone.extend(slot.items.drain(1.min(slot.items.len())..));
+                        dirty = true;
+                    }
+                    (RackKind::Temporary, _) => {
+                        gone.extend(slot.items.drain(..));
+                        slot.expires_at = None;
+                    }
+                    (_, RackKind::Temporary) => {
+                        // A queue made temporary keeps its first alone (review ٩).
+                        gone.extend(slot.items.drain(1.min(slot.items.len())..));
+                        if !slot.items.is_empty() {
+                            slot.expires_at = Some(now.saturating_add(temporary_ms));
+                            nudge = true;
+                            dirty = true;
+                        }
+                    }
+                    _ => dirty = true,
+                }
+            }
+        }
+        drop(gone);
+        let (past, persistent) = self.take_past(count);
+        drop(past);
+        if nudge {
+            self.nudge();
+        }
+        if dirty || persistent {
+            self.persist();
+        }
+    }
+
+    /// Empties every temporary rack whose time has come; whether any went.
+    pub fn expire_due(&self) -> bool {
+        let now = self.now();
+        let mut gone = Vec::new();
+        {
+            let mut inner = self.slots();
+            for slot in inner.slots.iter_mut() {
+                if slot.expires_at.is_some_and(|at| at <= now) {
+                    slot.expires_at = None;
+                    gone.extend(slot.items.drain(..));
+                }
+            }
+        }
+        let any = !gone.is_empty();
+        drop(gone);
+        any
+    }
+
+    /// The soonest end among the temporary racks that hold something.
+    pub fn next_expiry(&self) -> Option<u64> {
+        self.slots()
+            .slots
+            .iter()
+            .filter(|slot| !slot.items.is_empty())
+            .filter_map(|slot| slot.expires_at)
+            .min()
+    }
+
+    /// The screen locked, the Mac slept or the user switched: every temporary
+    /// rack is emptied. Whether any held something.
+    pub fn wipe_temporary(&self) -> bool {
+        let mut gone = Vec::new();
+        {
+            let mut inner = self.slots();
+            for slot in inner.slots.iter_mut() {
+                if slot.kind == RackKind::Temporary {
+                    slot.expires_at = None;
+                    gone.extend(slot.items.drain(..));
+                }
+            }
+        }
+        let any = !gone.is_empty();
+        drop(gone);
+        any
     }
 
     /// Racks 1 to `count`, as a page sees them.
     pub fn views(&self, count: u8) -> Vec<RackView> {
-        let slots = self.slots();
+        let inner = self.slots();
         (1..=count.min(MAX_RACKS))
-            .map(|n| RackView {
-                n,
-                item: slots[usize::from(n - 1)]
-                    .as_ref()
-                    .map(|content| RackItemView {
-                        kind: content.kind,
-                        text: preview(&content.text),
-                        source_app: content.source_app.clone(),
-                        placed_at: content.placed_at,
-                        has_image: content.png.is_some(),
+            .map(|n| {
+                let slot = &inner.slots[usize::from(n - 1)];
+                RackView {
+                    n,
+                    kind: slot.kind,
+                    queued: slot.items.len(),
+                    expires_at: if slot.items.is_empty() {
+                        None
+                    } else {
+                        slot.expires_at
+                    },
+                    item: slot.items.front().map(|entry| RackItemView {
+                        kind: entry.content.kind,
+                        text: preview(&entry.content.text),
+                        source_app: entry.content.source_app.clone(),
+                        placed_at: entry.content.placed_at,
+                        has_image: entry.content.png.is_some(),
                     }),
+                }
             })
             .collect()
+    }
+
+    #[cfg(test)]
+    fn set_temporary_ms(&self, ms: u64) {
+        self.slots().temporary_ms = ms;
+    }
+
+    fn generation(&self) -> u64 {
+        *lock(&self.signal.0)
+    }
+
+    /// Waits until `nudge` moves the count from `seen`, or `timeout` ends.
+    fn wait_change(&self, seen: u64, timeout: Option<Duration>) {
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let mut generation = lock(&self.signal.0);
+        while *generation == seen {
+            generation = match deadline {
+                None => self
+                    .signal
+                    .1
+                    .wait(generation)
+                    .unwrap_or_else(|p| p.into_inner()),
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return;
+                    }
+                    self.signal
+                        .1
+                        .wait_timeout(generation, left)
+                        .unwrap_or_else(|p| p.into_inner())
+                        .0
+                }
+            };
+        }
+    }
+}
+
+/// The temporary racks' timer: one thread that sleeps until the soonest end
+/// (no polling) and is woken when one begins. `on_emptied` is told each time
+/// something went. Returns once `stopped` is set and the store nudged.
+pub fn run_expiry(store: &RackStore, stopped: &AtomicBool, on_emptied: &dyn Fn()) {
+    loop {
+        let seen = store.generation();
+        if stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        if store.expire_due() {
+            on_emptied();
+        }
+        let wait = store
+            .next_expiry()
+            .map(|at| Duration::from_millis(at.saturating_sub(store.now())));
+        store.wait_change(seen, wait);
+    }
+}
+
+/// Starts the temporary racks' timer, once, at launch.
+pub fn start_expiry(app: &AppHandle) {
+    use tauri::Manager;
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("rack-expiry".into())
+        .spawn(move || {
+            let state = app.state::<AppState>();
+            run_expiry(&state.racks, &AtomicBool::new(false), &|| {
+                let _ = app.emit("raff://changed", ());
+            });
+        });
+    if let Err(err) = spawned {
+        eprintln!("raff: no thread for the temporary racks' timer: {err}");
     }
 }
 
@@ -363,12 +895,13 @@ pub fn put_on_rack(
     Ok(())
 }
 
-/// «أفرغ»: empties rack `n`.
-#[tauri::command]
+/// «أفرغ»: empties rack `n`. Off the main thread: the folder is written
+/// (review ٧).
+#[tauri::command(async)]
 pub fn clear_rack(
     window: tauri::WebviewWindow,
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     n: u8,
 ) -> Result<(), String> {
     crate::access::require(&window, "clear_rack")?;
@@ -491,6 +1024,17 @@ mod tests {
             .collect();
         keys.sort();
         assert_eq!(keys, ["hasImage", "placedAt", "sourceApp", "text", "type"]);
+        let mut rack_keys: Vec<_> = json["racks"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        rack_keys.sort();
+        assert_eq!(rack_keys, ["expiresAt", "item", "kind", "n", "queued"]);
+        assert_eq!(json["racks"][0]["kind"], "normal");
+        assert_eq!(json["racks"][0]["queued"], 1);
+        assert!(json["racks"][0]["expiresAt"].is_null());
     }
 
     #[test]
@@ -519,9 +1063,21 @@ mod tests {
             "no Serialize, no Debug"
         );
         assert!(production.contains("impl Drop for RackContent"));
+        // The disk is `rack_disk`'s alone; this file only asks it to write
+        // what `persist` hands it, which leaves the temporary racks out.
         for disk in ["fs::write", "save_json", "File::create", "racks.json"] {
             assert!(!production.contains(disk), "{disk}");
         }
+        let persist = &production[production.find("fn persist(").unwrap()..];
+        let persist = &persist[..persist.find("\n    }\n").unwrap()];
+        assert!(
+            persist.contains("!= RackKind::Temporary"),
+            "never the temporary"
+        );
+        assert!(
+            persist.contains("if !disk.enabled"),
+            "never with the option on"
+        );
         // The store's lock is let go before the racks' is taken.
         let body = &production[production.find("pub fn put_on_rack(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
@@ -530,5 +1086,537 @@ mod tests {
         let released = store + body[store..].find("};").unwrap();
         assert!(released < body.find("state.racks.put").unwrap());
         assert_eq!(body.matches("lock_store").count(), 1);
+    }
+
+    // ─── المرحلة ١٣: disk, queue, temporary ───────────────────────────────
+
+    fn tmp() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("raff-racks-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn kinds(kinds: &[RackKind]) -> RackSettings {
+        RackSettings {
+            kinds: kinds.to_vec(),
+            ..RackSettings::default()
+        }
+    }
+
+    fn picture(label: &str, bytes: &[u8]) -> RackContent {
+        RackContent::from_item(&row(ItemKind::Image, label), Some(bytes.to_vec()), 9)
+    }
+
+    fn files_of(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("racks"))
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn what_is_on_the_racks_is_kept_across_a_restart() {
+        let dir = tmp();
+        let settings = RackSettings::default();
+        let racks = RackStore::open(&dir, &settings);
+        let mut item = row(ItemKind::Text, "نصّ باقٍ");
+        item.html = Some("<b>x</b>".into());
+        item.rtf = Some(base64::engine::general_purpose::STANDARD.encode(b"{\\rtf1}"));
+        racks
+            .put(1, RackContent::from_item(&item, None, 5))
+            .unwrap();
+        racks
+            .put(2, picture("صورة 1×1", &[137, 80, 78, 71]))
+            .unwrap();
+        drop(racks);
+        let back = RackStore::open(&dir, &settings);
+        let first = back.get(1).unwrap();
+        assert_eq!(first.text, "نصّ باقٍ");
+        assert_eq!(first.html.as_deref(), Some("<b>x</b>"));
+        assert_eq!(first.rtf.as_deref(), Some(&b"{\\rtf1}"[..]));
+        assert_eq!(first.placed_at, 5);
+        assert_eq!(first.source_app, "Notes");
+        let second = back.get(2).unwrap();
+        assert_eq!(second.png.as_deref(), Some(&[137u8, 80, 78, 71][..]));
+        assert_eq!(second.kind, ItemKind::Image);
+        // The picture is its own file; the index holds no bytes of it.
+        let names = files_of(&dir);
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.contains(&"racks.json".to_string()));
+        assert!(names.iter().any(|n| n.ends_with(".png")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_store_without_a_folder_writes_nothing() {
+        let racks = RackStore::new();
+        racks.put(1, content("x")).unwrap();
+        racks.clear(1).unwrap();
+        racks.keep(0);
+        // No path to look in: the guard is that `persist` has no folder.
+        assert!(lock(&racks.disk).dir.is_none());
+    }
+
+    #[test]
+    fn emptying_a_rack_empties_the_disk_too_and_removes_its_picture() {
+        let dir = tmp();
+        let settings = RackSettings::default();
+        let racks = RackStore::open(&dir, &settings);
+        racks.put(1, picture("صورة", &[1, 2, 3])).unwrap();
+        racks.put(2, content("باقٍ")).unwrap();
+        assert!(files_of(&dir).iter().any(|n| n.ends_with(".png")));
+        racks.clear(1).unwrap();
+        assert!(
+            !files_of(&dir).iter().any(|n| n.ends_with(".png")),
+            "{:?}",
+            files_of(&dir)
+        );
+        let back = RackStore::open(&dir, &settings);
+        assert!(back.get(1).is_none());
+        assert_eq!(back.get(2).unwrap().text, "باقٍ");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// ت١١٦: racks past the count, or racks off, leave the disk as well.
+    #[test]
+    fn racks_past_the_count_leave_the_disk_too() {
+        let dir = tmp();
+        let settings = RackSettings::default();
+        let racks = RackStore::open(&dir, &settings);
+        racks.put(2, content("اثنان")).unwrap();
+        let mut nine = settings.clone();
+        nine.count = 9;
+        racks.configure(&nine);
+        racks.put(5, picture("صورة", &[7])).unwrap();
+        racks.keep(3);
+        let back = RackStore::open(&dir, &nine);
+        assert!(back.get(5).is_none(), "rack 5 is gone from the disk");
+        assert!(!files_of(&dir).iter().any(|n| n.ends_with(".png")));
+        assert_eq!(back.get(2).unwrap().text, "اثنان");
+        // Racks off: all of it.
+        let mut off = settings.clone();
+        off.enabled = false;
+        back.configure(&off);
+        assert!(RackStore::open(&dir, &settings).get(2).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn at_launch_an_item_past_the_count_is_not_loaded_and_the_strays_go() {
+        let dir = tmp();
+        let nine = RackSettings {
+            count: 9,
+            ..RackSettings::default()
+        };
+        let racks = RackStore::open(&dir, &nine);
+        racks.put(2, content("اثنان")).unwrap();
+        racks.put(7, content("سبعة")).unwrap();
+        drop(racks);
+        std::fs::write(dir.join("racks").join("stray.png"), b"x").unwrap();
+        std::fs::write(dir.join("racks").join("racks.json.tmp"), b"x").unwrap();
+        // `images/` beside it is none of the racks' business.
+        std::fs::create_dir_all(dir.join("images")).unwrap();
+        std::fs::write(dir.join("images").join("keep.png"), b"x").unwrap();
+        let back = RackStore::open(&dir, &RackSettings::default());
+        assert!(back.get(7).is_none());
+        assert_eq!(back.get(2).unwrap().text, "اثنان");
+        assert_eq!(files_of(&dir), ["racks.json"], "orphans swept");
+        assert!(dir.join("images").join("keep.png").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review ٣ (المرحلة ١٣): a file that does not read is put aside whole —
+    /// its pictures with it — never written over, and the racks start empty
+    /// in a fresh folder.
+    #[test]
+    fn a_file_that_does_not_read_is_put_aside_with_its_pictures() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join("racks")).unwrap();
+        std::fs::write(dir.join("racks").join("racks.json"), b"{not json").unwrap();
+        std::fs::write(dir.join("racks").join("0000.png"), b"x").unwrap();
+        let racks = RackStore::open(&dir, &RackSettings::default());
+        assert!(racks.views(3).iter().all(|v| v.item.is_none()));
+        let aside: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("racks-unreadable-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        let kept = dir.join(&aside[0]);
+        assert_eq!(
+            std::fs::read(kept.join("racks.json")).unwrap(),
+            b"{not json"
+        );
+        assert!(kept.join("0000.png").exists(), "its picture kept with it");
+        racks.put(1, content("جديد")).unwrap();
+        assert_eq!(
+            RackStore::open(&dir, &RackSettings::default())
+                .get(1)
+                .unwrap()
+                .text,
+            "جديد"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review ٣: settings standing in for a file that did not read say three
+    /// racks. The racks' folder is not cut to them, nor written this launch.
+    #[test]
+    fn recovered_settings_leave_the_folder_as_it_was() {
+        let dir = tmp();
+        let nine = RackSettings {
+            count: 9,
+            ..RackSettings::default()
+        };
+        let racks = RackStore::open(&dir, &nine);
+        racks.put(7, content("سبعة")).unwrap();
+        drop(racks);
+        let before = std::fs::read(dir.join("racks").join("racks.json")).unwrap();
+        let recovered = RackStore::open_with(&dir, &RackSettings::default(), true);
+        recovered.put(1, content("واحد")).unwrap();
+        assert_eq!(
+            std::fs::read(dir.join("racks").join("racks.json")).unwrap(),
+            before,
+            "untouched"
+        );
+        assert_eq!(RackStore::open(&dir, &nine).get(7).unwrap().text, "سبعة");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review ٩: a queue made temporary keeps its first alone, as a queue
+    /// made normal does.
+    #[test]
+    fn a_queue_made_temporary_keeps_its_first_alone() {
+        let racks = RackStore::new();
+        racks.configure(&kinds(&[RackKind::Queue]));
+        for text in ["أ", "ب", "ج"] {
+            racks.put(1, content(text)).unwrap();
+        }
+        racks.configure(&kinds(&[RackKind::Temporary]));
+        assert_eq!(racks.queued(1), 1);
+        assert_eq!(racks.get(1).unwrap().text, "أ");
+    }
+
+    /// Review ٣: the index reaches the device before it takes the old one's
+    /// place, as `settings.json` does.
+    #[test]
+    fn the_index_is_flushed_before_it_replaces_the_old_one() {
+        let src = include_str!("rack_disk.rs");
+        let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
+        let body = &production[production.find("fn write_atomic(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let synced = body.find("sync_all").expect("flushed");
+        assert!(synced < body.find("fs::rename").unwrap(), "{body}");
+    }
+
+    #[test]
+    fn an_id_that_could_name_another_file_is_not_followed() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join("racks")).unwrap();
+        std::fs::write(dir.join("outside.png"), b"OUTSIDE").unwrap();
+        std::fs::write(
+            dir.join("racks").join("racks.json"),
+            r#"{"version":1,"racks":[{"n":1,"items":[{"id":"../outside","type":"image","text":"x","hasImage":true,"sourceApp":"a","sourceAppBundleId":"b","placedAt":1}]}]}"#,
+        )
+        .unwrap();
+        let racks = RackStore::open(&dir, &RackSettings::default());
+        assert!(racks.get(1).is_none());
+        assert!(dir.join("outside.png").exists(), "and not removed either");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The files are written with the permissions `storage.rs` writes its own
+    /// with: the same `fs::write` and rename, so the same mode.
+    #[test]
+    fn the_files_have_the_mode_the_stores_layers_have() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let store = crate::storage::Store::load(dir.clone());
+        store.save_settings();
+        let racks = RackStore::open(&dir, &RackSettings::default());
+        racks.put(1, picture("صورة", &[1])).unwrap();
+        let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let reference = mode(dir.join("settings.json"));
+        for name in files_of(&dir) {
+            assert_eq!(mode(dir.join("racks").join(&name)), reference, "{name}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn with_the_clearing_option_on_nothing_is_written_and_the_folder_is_emptied() {
+        let dir = tmp();
+        let normal = RackSettings::default();
+        let racks = RackStore::open(&dir, &normal);
+        racks.put(1, content("كان")).unwrap();
+        assert!(dir.join("racks").exists());
+        let clearing = RackSettings {
+            clear_on_restart: true,
+            ..RackSettings::default()
+        };
+        // Turned on while running: the folder goes at once; memory stays.
+        racks.configure(&clearing);
+        assert!(!dir.join("racks").exists());
+        assert_eq!(racks.get(1).unwrap().text, "كان");
+        racks.put(2, picture("صورة", &[5])).unwrap();
+        racks.put(1, content("بعدها")).unwrap();
+        assert!(!dir.join("racks").exists(), "nothing written");
+        // Turned off: what is in memory is kept from then on.
+        racks.configure(&normal);
+        assert_eq!(RackStore::open(&dir, &normal).get(1).unwrap().text, "بعدها");
+        // At launch with it on: emptied, even when files are there.
+        let back = RackStore::open(&dir, &clearing);
+        assert!(back.views(3).iter().all(|v| v.item.is_none()));
+        assert!(!dir.join("racks").exists());
+        back.put(1, content("x")).unwrap();
+        assert!(!dir.join("racks").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_queue_takes_copies_at_its_end_until_it_is_full() {
+        let racks = RackStore::new();
+        racks.configure(&kinds(&[RackKind::Queue]));
+        for i in 0..MAX_QUEUE {
+            racks.put(1, content(&format!("عنصر {i}"))).unwrap();
+        }
+        assert!(racks.is_full(1));
+        assert_eq!(racks.put(1, content("زائد")), Err(QUEUE_FULL));
+        assert_eq!(racks.queued(1), MAX_QUEUE);
+        assert_eq!(racks.get(1).unwrap().text, "عنصر 0");
+        let view = racks.views(1).remove(0);
+        assert_eq!((view.kind, view.queued), (RackKind::Queue, MAX_QUEUE));
+        assert_eq!(view.item.unwrap().text, "عنصر 0");
+        assert!(!racks.is_full(2), "a normal rack is never full");
+        racks.clear(1).unwrap();
+        assert_eq!(racks.queued(1), 0, "«أفرغ» empties all of it");
+    }
+
+    #[test]
+    fn a_queue_lets_go_of_its_first_only_if_it_is_still_the_first() {
+        let racks = RackStore::new();
+        racks.configure(&kinds(&[RackKind::Queue]));
+        racks.put(1, content("أ")).unwrap();
+        racks.put(1, content("ب")).unwrap();
+        let (id, first) = racks.get_first(1).unwrap();
+        assert_eq!(first.text, "أ");
+        // A copy lands while the paste is in flight.
+        racks.put(1, content("ج")).unwrap();
+        assert_eq!(racks.finish_paste(1, &id), Some(2));
+        assert_eq!(racks.get(1).unwrap().text, "ب");
+        // The same id again: the first is no longer it.
+        assert_eq!(racks.finish_paste(1, &id), Some(2));
+        assert_eq!(racks.queued(1), 2);
+        // A normal rack keeps what was pasted from it.
+        racks.put(2, content("باقٍ")).unwrap();
+        let (id2, _) = racks.get_first(2).unwrap();
+        assert_eq!(racks.finish_paste(2, &id2), None);
+        assert!(racks.holds(2));
+    }
+
+    #[test]
+    fn a_queue_is_kept_on_disk_in_order() {
+        let dir = tmp();
+        let settings = kinds(&[RackKind::Queue]);
+        let racks = RackStore::open(&dir, &settings);
+        for word in ["أ", "ب", "ج"] {
+            racks.put(1, content(word)).unwrap();
+        }
+        let (id, _) = racks.get_first(1).unwrap();
+        racks.finish_paste(1, &id);
+        let back = RackStore::open(&dir, &settings);
+        assert_eq!(back.queued(1), 2);
+        let order: Vec<String> = (0..2)
+            .map(|_| {
+                let (id, c) = back.get_first(1).unwrap();
+                back.finish_paste(1, &id);
+                c.text.clone()
+            })
+            .collect();
+        assert_eq!(order, ["ب", "ج"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn changing_a_racks_kind_moves_what_is_on_it() {
+        // Queue to normal: the first stays, the rest go.
+        let dir = tmp();
+        let queue = kinds(&[RackKind::Queue]);
+        let racks = RackStore::open(&dir, &queue);
+        for word in ["أ", "ب", "ج"] {
+            racks.put(1, content(word)).unwrap();
+        }
+        racks.configure(&RackSettings::default());
+        assert_eq!(racks.queued(1), 1);
+        assert_eq!(racks.get(1).unwrap().text, "أ");
+        assert_eq!(RackStore::open(&dir, &RackSettings::default()).queued(1), 1);
+        // Normal to queue: it becomes the queue's first.
+        racks.configure(&queue);
+        racks.put(1, content("د")).unwrap();
+        assert_eq!(racks.get(1).unwrap().text, "أ");
+        assert_eq!(racks.queued(1), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_temporary_rack_is_never_written_and_leaves_the_disk_when_a_rack_becomes_one() {
+        let dir = tmp();
+        let temp = kinds(&[RackKind::Normal, RackKind::Temporary]);
+        let racks = RackStore::open(&dir, &RackSettings::default());
+        racks.put(2, picture("صورة", &[4, 4])).unwrap();
+        assert!(files_of(&dir).iter().any(|n| n.ends_with(".png")));
+        // Normal to temporary: out of the disk, in memory, the clock started.
+        racks.configure(&temp);
+        assert!(!files_of(&dir).iter().any(|n| n.ends_with(".png")));
+        assert!(racks.holds(2));
+        assert!(racks.views(2)[1].expires_at.is_some());
+        assert_eq!(racks.views(2)[1].kind, RackKind::Temporary);
+        // Content put on it afterwards never reaches the disk.
+        racks.put(2, content("TEMPORARY-SENTINEL")).unwrap();
+        racks.put(1, content("عادي")).unwrap();
+        for name in files_of(&dir) {
+            let bytes = std::fs::read(dir.join("racks").join(name)).unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("SENTINEL"));
+        }
+        let back = RackStore::open(&dir, &temp);
+        assert!(back.get(2).is_none());
+        assert_eq!(back.get(1).unwrap().text, "عادي");
+        // Temporary to normal: emptied, not carried onto the disk.
+        racks.configure(&RackSettings::default());
+        assert!(!racks.holds(2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_temporary_rack_empties_when_its_minutes_are_up() {
+        let now = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+        let clock = now.clone();
+        let racks = RackStore::new().with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+        let settings = RackSettings {
+            temporary_minutes: 10,
+            ..kinds(&[RackKind::Normal, RackKind::Temporary])
+        };
+        racks.configure(&settings);
+        assert_eq!(racks.next_expiry(), None, "empty: nothing to wait for");
+        racks.put(2, content("مؤقّت")).unwrap();
+        assert_eq!(racks.next_expiry(), Some(1_000_000 + 600_000));
+        assert_eq!(racks.views(2)[1].expires_at, Some(1_600_000));
+        now.store(1_599_999, Ordering::SeqCst);
+        assert!(!racks.expire_due());
+        assert!(racks.holds(2));
+        now.store(1_600_000, Ordering::SeqCst);
+        assert!(racks.expire_due());
+        assert!(!racks.holds(2));
+        assert!(!racks.expire_due(), "nothing more went");
+        assert_eq!(racks.next_expiry(), None);
+        // A new item starts its own ten minutes.
+        racks.put(2, content("آخر")).unwrap();
+        assert_eq!(racks.next_expiry(), Some(2_200_000));
+        // Put again: the clock restarts from the new one.
+        now.store(1_700_000, Ordering::SeqCst);
+        racks.put(2, content("وآخر")).unwrap();
+        assert_eq!(racks.next_expiry(), Some(2_300_000));
+        // A normal rack never expires.
+        racks.put(1, content("عادي")).unwrap();
+        now.store(u64::MAX / 2, Ordering::SeqCst);
+        assert!(racks.expire_due());
+        assert!(racks.holds(1));
+    }
+
+    #[test]
+    fn locking_sleeping_or_switching_empties_the_temporary_racks_alone() {
+        let racks = RackStore::new();
+        racks.configure(&kinds(&[
+            RackKind::Normal,
+            RackKind::Temporary,
+            RackKind::Queue,
+        ]));
+        for n in 1..=3 {
+            racks.put(n, content("x")).unwrap();
+        }
+        assert!(racks.wipe_temporary());
+        assert!(racks.holds(1) && racks.holds(3));
+        assert!(!racks.holds(2));
+        assert!(!racks.wipe_temporary(), "nothing left to empty");
+    }
+
+    #[test]
+    fn the_timer_thread_sleeps_until_the_soonest_end_and_is_woken_by_a_new_one() {
+        let racks = Arc::new(RackStore::new());
+        let settings = kinds(&[RackKind::Temporary]);
+        racks.configure(&settings);
+        racks.set_temporary_ms(150);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let emptied = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let thread = {
+            let (racks, stopped, emptied) = (racks.clone(), stopped.clone(), emptied.clone());
+            std::thread::spawn(move || {
+                run_expiry(&racks, &stopped, &|| {
+                    emptied.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+        };
+        // The thread is already waiting with nothing to wait for; a put wakes it.
+        std::thread::sleep(Duration::from_millis(50));
+        racks.put(1, content("ينتهي")).unwrap();
+        let started = Instant::now();
+        while racks.holds(1) && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!racks.holds(1), "emptied by the timer");
+        assert!(started.elapsed() >= Duration::from_millis(100));
+        let started = Instant::now();
+        while emptied.load(Ordering::SeqCst) == 0 && started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            emptied.load(Ordering::SeqCst),
+            1,
+            "and the windows told once"
+        );
+        stopped.store(true, Ordering::SeqCst);
+        racks.nudge();
+        thread.join().unwrap();
+    }
+
+    /// The disk lock orders the writes: whatever the threads do, the file ends
+    /// as the memory ends.
+    #[test]
+    fn concurrent_writes_end_with_the_disk_as_the_memory() {
+        let dir = tmp();
+        let nine = RackSettings {
+            count: 9,
+            ..RackSettings::default()
+        };
+        let racks = Arc::new(RackStore::open(&dir, &nine));
+        let threads: Vec<_> = (1..=8u8)
+            .map(|n| {
+                let racks = racks.clone();
+                std::thread::spawn(move || {
+                    for i in 0..15 {
+                        racks.put(n, content(&format!("{n}-{i}"))).unwrap();
+                        if i % 5 == 4 {
+                            racks.clear(n).unwrap();
+                        }
+                    }
+                    racks.put(n, content(&format!("{n}-last"))).unwrap();
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let back = RackStore::open(&dir, &nine);
+        for n in 1..=8u8 {
+            assert_eq!(back.get(n).unwrap().text, format!("{n}-last"), "{n}");
+            assert_eq!(racks.get(n).unwrap().text, format!("{n}-last"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
