@@ -1141,6 +1141,11 @@ impl RackStore {
                 }
             }
         }
+        // A held launch writes nothing (review of RA-017): the racks stay on
+        // disk as they were, which is not kept.
+        if lock(&self.disk).held {
+            return Err("the racks' folder is not written this launch".into());
+        }
         self.write_now()
     }
 
@@ -2532,6 +2537,38 @@ mod tests {
         // And the next seal is still under the confirm key.
         racks.put(1, content("بعده")).unwrap();
         assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review of RA-017: a launch that writes nothing to the racks' folder
+    /// (settings that did not read, keys that would not move) keeps the
+    /// racks silently sealed on disk; the setting is not saved over them.
+    #[test]
+    fn turning_the_confirmation_on_is_not_saved_in_a_held_launch() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let silent = RackSettings {
+            locked_confirm: false,
+            ..locked_first()
+        };
+        RackStore::open_full(&dir, &silent, false, Some(vault(&fake)))
+            .put(1, content(SENTINEL))
+            .unwrap();
+        let held = RackStore::open_full(&dir, &silent, true, Some(vault(&fake)));
+        let switch = held.prepare_locked_mode(Mode::Confirm).unwrap();
+        let mut saved = false;
+        let kept = keep_locked_confirm(
+            true,
+            || held.commit_locked_mode(switch),
+            || {
+                saved = true;
+                Ok(())
+            },
+        );
+        assert!(kept.is_err() && !saved, "{kept:?}");
+        drop(held);
+        let next = RackStore::open_full(&dir, &silent, false, Some(vault(&fake)));
+        assert_eq!(next.get_sealed(1).map(|(_, s)| s.mode), Some(Mode::Silent));
         let _ = std::fs::remove_dir_all(dir);
     }
 
