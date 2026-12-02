@@ -624,12 +624,21 @@ impl RackStore {
     /// before, so the later write always carries the later state. The temporary
     /// racks are not in it.
     fn persist(&self) {
+        if let Err(err) = self.write_now() {
+            eprintln!("raff: {err}");
+        }
+    }
+
+    /// `persist`, saying whether the write failed. Nothing to write — no
+    /// folder, «أفرغ الرفوف عند إعادة التشغيل» on, a held launch — is not a
+    /// failure.
+    fn write_now(&self) -> Result<(), String> {
         let mut disk = lock(&self.disk);
         let Some(dir) = disk.dir.clone() else {
-            return;
+            return Ok(());
         };
         if !disk.enabled || disk.held {
-            return;
+            return Ok(());
         }
         // Written once, before an index that names what they sealed.
         let keys = self.vault.as_ref().and_then(|vault| vault.keyring());
@@ -681,15 +690,12 @@ impl RackStore {
                 })
                 .collect()
         };
-        match rack_disk::write(&dir, &snapshot, new_keys.as_ref()) {
-            Ok(files) => {
-                disk.with_picture = files;
-                if new_keys.is_some() {
-                    disk.keys_on_disk = keys;
-                }
-            }
-            Err(err) => eprintln!("raff: {err}"),
+        let files = rack_disk::write(&dir, &snapshot, new_keys.as_ref())?;
+        disk.with_picture = files;
+        if new_keys.is_some() {
+            disk.keys_on_disk = keys;
         }
+        Ok(())
     }
 
     fn nudge(&self) {
@@ -1077,7 +1083,9 @@ impl RackStore {
     /// on another Mac stays as it is: it opens nowhere here.
     pub fn set_locked_mode(&self, to: Mode) -> Result<(), LockError> {
         let switch = self.prepare_locked_mode(to)?;
-        self.commit_locked_mode(switch);
+        if let Err(err) = self.commit_locked_mode(switch) {
+            eprintln!("raff: {err}");
+        }
         Ok(())
     }
 
@@ -1110,9 +1118,9 @@ impl RackStore {
     /// theirs if they are still on their racks, and the folder is written.
     /// What was put on a locked rack meanwhile, under the old key, is moved
     /// too when the confirmation comes back on — that never asks (review ٥).
-    pub fn commit_locked_mode(&self, switch: LockedSwitch) {
+    pub fn commit_locked_mode(&self, switch: LockedSwitch) -> Result<(), String> {
         let Some(vault) = self.vault.as_ref() else {
-            return;
+            return Ok(());
         };
         vault.set_mode(switch.to);
         self.replace_sealed(switch.moved);
@@ -1133,7 +1141,7 @@ impl RackStore {
                 }
             }
         }
-        self.persist();
+        self.write_now()
     }
 
     /// The locked racks' items that open here and are not under `to`'s key.
@@ -1422,17 +1430,41 @@ pub fn set_locked_confirm(
         .racks
         .prepare_locked_mode(to)
         .map_err(|err| locked_code(&err).to_string())?;
-    {
-        let mut store = crate::lock_store(&state.store);
-        let mut settings = store.settings.clone();
-        settings.racks.locked_confirm = on;
-        store
-            .update_settings_persisted(settings)
-            .map_err(|detail| crate::commands::save_failed_code(&detail))?;
-    }
-    state.racks.commit_locked_mode(switch);
+    keep_locked_confirm(
+        on,
+        || state.racks.commit_locked_mode(switch),
+        || {
+            let mut store = crate::lock_store(&state.store);
+            let mut settings = store.settings.clone();
+            settings.racks.locked_confirm = on;
+            store.update_settings_persisted(settings)
+        },
+    )
+    .map_err(|detail| crate::commands::save_failed_code(&detail))?;
     let _ = app.emit("raff://changed", ());
     Ok(())
+}
+
+/// The order «اطلب التأكيد قبل الفتح» is kept in (RA-017). Turned on, the
+/// racks move to the confirm key and are written first, and the setting is
+/// saved only once they are. Turned off, the setting is saved first. Either
+/// way a write that fails leaves the owner asked: never the setting saying
+/// «اطلب» over racks that open without asking.
+fn keep_locked_confirm(
+    on: bool,
+    commit: impl FnOnce() -> Result<(), String>,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if on {
+        commit()?;
+        save()
+    } else {
+        save()?;
+        if let Err(err) = commit() {
+            eprintln!("raff: the locked racks stay under the confirm key on disk: {err}");
+        }
+        Ok(())
+    }
 }
 
 /// Puts a history or pinned row on rack `n` (from the panel, المرحلة ١٢). It
@@ -1655,11 +1687,12 @@ mod tests {
         );
         assert!(production.contains("impl Drop for RackContent"));
         // The disk is `rack_disk`'s alone; this file only asks it to write
-        // what `persist` hands it, which leaves the temporary racks out.
+        // what `write_now` (behind `persist`) hands it, which leaves the
+        // temporary racks out.
         for disk in ["fs::write", "save_json", "File::create", "racks.json"] {
             assert!(!production.contains(disk), "{disk}");
         }
-        let persist = &production[production.find("fn persist(").unwrap()..];
+        let persist = &production[production.find("fn write_now(").unwrap()..];
         let persist = &persist[..persist.find("\n    }\n").unwrap()];
         assert!(
             persist.contains("!= RackKind::Temporary"),
@@ -2502,6 +2535,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// RA-017: «اطلب التأكيد قبل الفتح» turned on while the racks' folder
+    /// will not take a write. The setting is not saved over racks still
+    /// sealed silently on disk: the next launch opens them as the setting it
+    /// finds says. Once the write goes through, both are kept.
+    #[test]
+    fn turning_the_confirmation_on_saves_it_only_once_the_racks_are_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let silent = RackSettings {
+            locked_confirm: false,
+            ..locked_first()
+        };
+        let racks = RackStore::open_full(&dir, &silent, false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        let folder = dir.join("racks");
+        let mode = |bits: u32| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        let switch = racks.prepare_locked_mode(Mode::Confirm).unwrap();
+        let mut saved = false;
+        mode(0o555);
+        let kept = keep_locked_confirm(
+            true,
+            || racks.commit_locked_mode(switch),
+            || {
+                saved = true;
+                Ok(())
+            },
+        );
+        mode(0o755);
+        assert!(kept.is_err(), "the failed write is said");
+        assert!(!saved, "and the setting not saved over it");
+        let switch = racks.prepare_locked_mode(Mode::Confirm).unwrap();
+        let kept = keep_locked_confirm(
+            true,
+            || racks.commit_locked_mode(switch),
+            || {
+                saved = true;
+                Ok(())
+            },
+        );
+        assert!(kept.is_ok() && saved);
+        drop(racks);
+        let next = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(next.get_sealed(1).map(|(_, s)| s.mode), Some(Mode::Confirm));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Review ٥: what is put on a locked rack while the confirmation is
     /// being turned back on ends under the confirm key too.
     #[test]
@@ -2514,7 +2596,7 @@ mod tests {
         let switch = racks.prepare_locked_mode(Mode::Confirm).unwrap();
         racks.put(2, content("في أثنائه")).unwrap();
         assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Silent);
-        racks.commit_locked_mode(switch);
+        racks.commit_locked_mode(switch).unwrap();
         assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
         assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Confirm);
         assert_eq!(fake.asked(), [REASON_TURN_OFF], "turning on asked nothing");
