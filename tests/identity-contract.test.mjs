@@ -299,15 +299,16 @@ test('history rows never resolve application artwork', () => {
   }
 });
 
-test('the menu-bar glyph is the word, a 26 × 16 pt template drawn natively', () => {
-  // «المدّ» is a word, not a square: 26 × 16 on its grid, one unit a point.
+test('the menu-bar glyph is the hovering bird, a 20 × 16 pt template drawn natively', () => {
+  // «الطائر الحائم» (phase 6): the shadda of «المدّ» over a plank, 20 × 16 pt.
+  // tests/menubar-bird.test.mjs holds its geometry, motion and frames.
   const tray = read('src-tauri/src/tray.rs');
   assert.match(tray, /include_bytes!\("\.\.\/icons\/tray\.png"\)/u);
-  assert.match(tray, /image\.setTemplate\(true\)/u);
-  assert.match(tray, /NSSize::new\(26\.0, 16\.0\)/u);
+  assert.match(tray, /\.setTemplate\(true\)/u);
+  assert.match(tray, /NSSize::new\(20\.0, 16\.0\)/u);
   for (const file of ['tray.png', 'tray-paused.png', 'tray-off.png', 'tray-fault.png']) {
     const png = readFileSync(path.join(project, `src-tauri/icons/${file}`));
-    assert.equal(png.readUInt32BE(16), 52, `${file} is 52 px wide, @2x of 26 pt`);
+    assert.equal(png.readUInt32BE(16), 40, `${file} is 40 px wide, @2x of 20 pt`);
     assert.equal(png.readUInt32BE(20), 32, `${file} is 32 px high, @2x of 16 pt`);
   }
 });

@@ -6,6 +6,7 @@
 
 mod access;
 mod backup;
+mod bird;
 mod commands;
 mod diagnostics;
 mod login_item;
@@ -406,11 +407,12 @@ fn main() {
             startup_trace::mark("login_item_checked");
             panel::init(&handle)?;
             startup_trace::mark("panel_init_done");
-            tray::create(&handle)?;
             // So the icon is truthful from the first frame, not from whenever
-            // something first happens to ask.
+            // something first happens to ask: the bird starts in the state
+            // known at launch rather than flying to it.
             tray::note_permission(macos::ax_trusted());
             tray::note_capture_enabled(capture_enabled);
+            tray::create(&handle)?;
             startup_trace::mark("tray_created_ICON_NOW_VISIBLE");
             if let Err(err) = commands::register_hotkey(&handle, &hotkey) {
                 eprintln!("raff: hotkey registration failed: {err}");

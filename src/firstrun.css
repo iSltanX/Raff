@@ -186,8 +186,8 @@ body {
 
 .legend-glyph {
   order: 2;
-  /* The menu-bar glyph at 1.5×: 26 × 16 pt. */
-  width: 39px;
+  /* The menu-bar glyph at 1.5×: «الطائر الحائم», 20 × 16 pt. */
+  width: 30px;
   height: 24px;
   flex: none;
   background: var(--ink);

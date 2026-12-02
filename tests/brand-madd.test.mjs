@@ -1,9 +1,9 @@
 // «المدّ» by construction: the approved word mark (2026-11-19, canvas «رفّ —
 // الهوية», boards F-Mark and R3-Madd). These are the decisions a regression
 // would pass through: the grid and its golden zones, the pixel master's edges
-// on whole points, the two halves sharing one frame, the four menu-bar states
-// differing in the shadda's slot only, and one colour for the brand in both
-// the generator and tokens.css.
+// on whole points, the two halves sharing one frame, and one colour for the
+// brand in both the generator and tokens.css. The menu-bar glyph is the bird
+// now (tests/menubar-bird.test.mjs).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -91,20 +91,6 @@ test('the two halves share one frame, so the shadda lands on the plank', () => {
   }
   // The large drawing lets its round ends overshoot by 0.12 below the grid.
   assert.deepEqual(viewBox(brand.markBaseSvg()), [0, 0, 26, 16.12]);
-});
-
-test('the four menu-bar states keep the word and change the shadda’s slot only', () => {
-  const states = ['capturing', 'paused', 'off', 'fault'];
-  const svgs = states.map((s) => brand.menubarSvg(s));
-  const word = paths(brand.microBaseSvg())[0];
-  for (const [i, svg] of svgs.entries()) {
-    assert.deepEqual(viewBox(svg), [0, 0, 26, 16], states[i]);
-    assert.ok(svg.includes(word), `${states[i]} keeps the word`);
-    assert.doesNotMatch(svg, /<(?:path|g|rect|circle)\b[^>]*fill="(?!#000")[^"]*"/u, `${states[i]} is a one-colour template`);
-  }
-  assert.equal(new Set(svgs).size, 4, 'each state has its own glyph');
-  assert.ok(svgs[0].includes(paths(brand.microCardSvg())[0]), 'capturing carries the shadda');
-  assert.throws(() => brand.menubarSvg('busy'));
 });
 
 test('the brand colours are one in the generator and in tokens.css', () => {

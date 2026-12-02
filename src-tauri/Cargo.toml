@@ -42,7 +42,19 @@ core-foundation = "0.10"
 dispatch2 = "0.3"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
+# The menu-bar bird is drawn at run time (bird_geom.rs). Both are already in
+# the tree through objc2-app-kit, so Cargo.lock gains no package.
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2",
+    "CGBitmapContext",
+    "CGColorSpace",
+    "CGContext",
+    "CGImage",
+] }
 objc2-app-kit = { version = "0.3", features = [
+    "objc2-core-graphics",
     "NSApplication",
     "NSResponder",
     "NSAppearance",
