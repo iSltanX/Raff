@@ -239,8 +239,37 @@ define_class!(
         fn display_options_changed(&self, _note: Option<&AnyObject>) {
             note_reduce_motion(MainThreadMarker::from(self));
         }
+
+        /// «الصق من الرفّ ن» or «انسخ إلى الرفّ ن» (ت٩٤): the racks without a
+        /// shortcut. The tag says which: n to paste, `COPY_TAG + n` to copy.
+        /// The menu never activates رفّ, so the app the user was in is still
+        /// in front.
+        #[unsafe(method(rackItem:))]
+        fn rack_item(&self, sender: Option<&AnyObject>) {
+            let Some(item) = sender else { return };
+            // SAFETY: the sender of this action is always one of our NSMenuItems.
+            let tag: isize = unsafe { msg_send![item, tag] };
+            if let Some((paste, n)) = rack_of_tag(tag) {
+                crate::rack_session::start(paste, n, None);
+            }
+        }
     }
 );
+
+/// A rack item's tag: n to paste from rack n, `COPY_TAG + n` to copy to it.
+const COPY_TAG: isize = 100;
+
+fn rack_of_tag(tag: isize) -> Option<(bool, u8)> {
+    let (paste, n) = if tag > COPY_TAG {
+        (false, tag - COPY_TAG)
+    } else {
+        (true, tag)
+    };
+    let n = u8::try_from(n).ok()?;
+    (1..=crate::storage::MAX_RACKS)
+        .contains(&n)
+        .then_some((paste, n))
+}
 
 /// The items whose title, visibility or availability follow the state.
 struct MenuItems {
@@ -254,6 +283,10 @@ struct MenuItems {
     hour: Retained<NSMenuItem>,
     until_restart: Retained<NSMenuItem>,
     resume: Retained<NSMenuItem>,
+    racks: Retained<NSMenuItem>,
+    /// «الصق من الرفّ ن» for every rack there can be, then «انسخ إلى الرفّ ن».
+    rack_paste: Vec<Retained<NSMenuItem>>,
+    rack_copy: Vec<Retained<NSMenuItem>>,
 }
 
 struct Native {
@@ -263,6 +296,7 @@ struct Native {
     rests: [Retained<NSImage>; 4],
     bird: RefCell<Bird>,
     _capture_menu: Retained<NSMenu>,
+    _racks_menu: Retained<NSMenu>,
     target: Retained<StatusTarget>,
 }
 
@@ -526,6 +560,36 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     capture_menu.addItem(&NSMenuItem::separatorItem(mtm));
     capture_menu.addItem(&resume);
 
+    // «الرفوف» (ت٩٤): every rack, without its shortcut. Racks past the count
+    // are hidden when the menu opens.
+    let racks_menu = NSMenu::new(mtm);
+    racks_menu.setAutoenablesItems(false);
+    let rack_item = |title: String, tag: isize| {
+        let item = new_item(&title, Some(sel!(rackItem:)), "");
+        item.setTag(tag);
+        racks_menu.addItem(&item);
+        item
+    };
+    let rack_paste: Vec<_> = (1..=crate::storage::MAX_RACKS)
+        .map(|n| {
+            rack_item(
+                format!("الصق من الرفّ {}", arabic_digits(u64::from(n))),
+                isize::from(n),
+            )
+        })
+        .collect();
+    racks_menu.addItem(&NSMenuItem::separatorItem(mtm));
+    let rack_copy: Vec<_> = (1..=crate::storage::MAX_RACKS)
+        .map(|n| {
+            rack_item(
+                format!("انسخ إلى الرفّ {}", arabic_digits(u64::from(n))),
+                COPY_TAG + isize::from(n),
+            )
+        })
+        .collect();
+    let racks = new_item("الرفوف", None, "");
+    racks.setSubmenu(Some(&racks_menu));
+
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
     // A line that says what رفّ is doing right now; it is not a command.
@@ -545,6 +609,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     menu.addItem(&new_item("فتح رفّ", Some(sel!(openPanel:)), ""));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&capture);
+    menu.addItem(&racks);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&new_item("الإعدادات…", Some(sel!(openSettings:)), ","));
     menu.addItem(&new_item(
@@ -572,10 +637,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 hour,
                 until_restart,
                 resume,
+                racks,
+                rack_paste,
+                rack_copy,
             },
             rests,
             bird: RefCell::new(Bird::new(mode, reduce_motion())),
             _capture_menu: capture_menu,
+            _racks_menu: racks_menu,
             target,
         });
     });
@@ -586,6 +655,57 @@ static CAPTURE_STOPPED: AtomicBool = AtomicBool::new(false);
 static CAPTURE_DISABLED: AtomicBool = AtomicBool::new(false);
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static PERMISSION_MISSING: AtomicBool = AtomicBool::new(false);
+static PASTE_PERMISSION_NEEDED: AtomicBool = AtomicBool::new(false);
+
+/// «يحتاج إذن اللصق» (ت٩٥): macOS asks before every read رفّ makes, or
+/// refuses them, so nothing copied is kept. The tooltip says so in place of
+/// «رفّ يحفظ ما تنسخه», which would no longer be true.
+pub fn note_paste_permission(needed: bool) {
+    if PASTE_PERMISSION_NEEDED.swap(needed, Ordering::SeqCst) != needed {
+        apply_quiet_state();
+    }
+}
+
+/// The tooltip: the status sentence — or, while capturing, the paste
+/// permission when macOS withholds it — then what a missing Accessibility
+/// permission costs.
+fn tooltip_for(
+    glyph: Glyph,
+    pause: &crate::PauseView,
+    paste_permission_needed: bool,
+    accessibility_missing: bool,
+    racks_on: bool,
+) -> String {
+    let mut tooltip = if paste_permission_needed && glyph == Glyph::Capturing {
+        "رفّ — يحتاج إذن اللصق".to_string()
+    } else {
+        format!("رفّ — {}", status_text(glyph, pause))
+    };
+    if accessibility_missing {
+        tooltip.push_str(if racks_on {
+            " · اللصق التلقائي والرفوف معطّلة"
+        } else {
+            " · اللصق التلقائي معطّل"
+        });
+    }
+    tooltip
+}
+
+/// «الرفوف» on, as the settings last said. Kept here, not read from the
+/// store: the tooltip is rebuilt from inside commands that hold it.
+static RACKS_ON: AtomicBool = AtomicBool::new(false);
+
+fn racks_on() -> bool {
+    RACKS_ON.load(Ordering::SeqCst)
+}
+
+/// The racks were turned on or off: the tooltip names them with what a
+/// missing Accessibility permission costs.
+pub fn note_racks_enabled(on: bool) {
+    if RACKS_ON.swap(on, Ordering::SeqCst) != on {
+        apply_quiet_state();
+    }
+}
 
 /// The capture loop gave up and will not come back this session.
 pub fn note_capture_stopped() {
@@ -646,10 +766,13 @@ fn apply_quiet_state() {
         minutes_left: None,
         ..current_pause()
     };
-    let mut tooltip = format!("رفّ — {}", status_text(glyph, &pause));
-    if PERMISSION_MISSING.load(Ordering::SeqCst) {
-        tooltip.push_str(" · اللصق التلقائي معطّل");
-    }
+    let tooltip = tooltip_for(
+        glyph,
+        &pause,
+        PASTE_PERMISSION_NEEDED.load(Ordering::SeqCst),
+        PERMISSION_MISSING.load(Ordering::SeqCst),
+        racks_on(),
+    );
     macos::dispatch_to_main(move || {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -786,6 +909,61 @@ fn refresh_menu(items: &MenuItems) {
         });
     }
     items.resume.setEnabled(glyph == Glyph::Paused);
+    refresh_racks(items);
+}
+
+/// «الرفوف» as the settings have them: hidden when off, the racks in use
+/// shown, and a paste from an empty one disabled — it would only say so.
+fn refresh_racks(items: &MenuItems) {
+    let (enabled, count, holds) = APP
+        .get()
+        .map(|app| {
+            let state = app.state::<crate::AppState>();
+            let (enabled, count) = {
+                let store = crate::lock_store(&state.store);
+                (store.settings.racks.enabled, store.settings.racks.count)
+            };
+            let holds: Vec<bool> = (1..=crate::storage::MAX_RACKS)
+                .map(|n| state.racks.holds(n))
+                .collect();
+            (enabled, count, holds)
+        })
+        .unwrap_or((false, 0, Vec::new()));
+    items.racks.setHidden(!enabled);
+    for (i, (paste, copy)) in items.rack_paste.iter().zip(&items.rack_copy).enumerate() {
+        let n = i + 1;
+        let shown = n <= usize::from(count);
+        paste.setHidden(!shown);
+        copy.setHidden(!shown);
+        paste.setEnabled(holds.get(i).copied().unwrap_or(false));
+        copy.setEnabled(true);
+    }
+}
+
+/// The rack's tooth in the glyph (ت-٣): a copy lights it, a paste takes from
+/// it. From any thread; drawn on the main one.
+pub fn rack_cue(cue: Cue) {
+    macos::dispatch_to_main(move || {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        NATIVE.with(|cell| {
+            if let Some(native) = cell.get() {
+                start(native, mtm, cue);
+            }
+        });
+    });
+}
+
+/// The glyph's place on screen (points, bottom-left origin), where the racks'
+/// HUD goes under it. Main thread.
+pub fn anchor() -> Option<objc2_foundation::NSRect> {
+    let mtm = MainThreadMarker::new()?;
+    NATIVE.with(|cell| {
+        let native = cell.get()?;
+        let button = native.item.button(mtm)?;
+        Some(button.window()?.frame())
+    })
 }
 
 fn show_menu(mtm: MainThreadMarker) {

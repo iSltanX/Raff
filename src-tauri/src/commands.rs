@@ -151,6 +151,11 @@ pub struct SettingsPayload {
     pub capture_pause: crate::PauseView,
     /// As in `StatePayload`; Settings' words are المرحلة ١١'s (ت٩٥).
     pub paste_permission_needed: bool,
+    /// VoiceOver is on: ⌃⌥ is its modifier, and the racks' tab suggests ⌥⌘
+    /// or the menu instead (ت٩٤، ت٩٩).
+    pub voice_over: bool,
+    /// The racks' shortcuts saved but not registered now (`hotkeys`).
+    pub rack_shortcuts_off: Vec<crate::hotkeys::Action>,
 }
 
 fn pause_view(state: &AppState) -> crate::PauseView {
@@ -167,10 +172,16 @@ pub fn get_settings(
     // The switch shows what macOS will do at the next login, whatever was
     // changed in System Settings since.
     crate::login_item::sync_setting(&app);
+    // Asked before the store is taken: they reach the menu-bar icon, which
+    // must never wait on the store from inside it (review ١).
+    let voice_over = crate::macos::voiceover_enabled();
+    let ax_trusted = ax_trusted_noted();
     let store = crate::lock_store(&state.store);
     Ok(SettingsPayload {
+        voice_over,
+        rack_shortcuts_off: crate::hotkeys::rack_shortcuts_off(&store.settings),
         settings: store.settings.clone(),
-        ax_trusted: ax_trusted_noted(),
+        ax_trusted,
         version: app.package_info().version.to_string(),
         unreadable_settings: store.unreadable_settings,
         capture_alive: state
@@ -189,6 +200,8 @@ pub fn get_state(
 ) -> Result<StatePayload, String> {
     crate::access::require(&window, "get_state")?;
     crate::startup_trace::mark("FRONTEND_CALLED_get_state");
+    // Before the store is taken: it tells the menu-bar icon (review ١).
+    let ax_trusted = ax_trusted_noted();
     let store = crate::lock_store(&state.store);
     let mut pinned: Vec<&crate::storage::ClipItem> = store.pinned.iter().collect();
     pinned.sort_by_key(|i| i.pinned_order.unwrap_or(u32::MAX));
@@ -196,7 +209,7 @@ pub fn get_state(
         pinned: pinned.into_iter().map(ItemDto::from).collect(),
         history: store.history.iter().map(ItemDto::from).collect(),
         settings: store.settings.clone(),
-        ax_trusted: ax_trusted_noted(),
+        ax_trusted,
         version: app.package_info().version.to_string(),
         unreadable_layer: store.unreadable_shelf,
         unreadable_settings: store.unreadable_settings,
@@ -673,6 +686,7 @@ fn apply_settings(
         sync_appearance(&app);
     }
     crate::tray::note_capture_enabled(settings.capture_enabled);
+    crate::tray::note_racks_enabled(settings.racks.enabled);
 
     notify(&app);
     Ok(())
@@ -714,9 +728,9 @@ pub fn restart_app(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), S
 /// that way (live UI audit, issue 1). The panel refuses the same ones
 /// (`hotkeyRefusal` in logic.js).
 ///
-/// The rule is `hotkeys`', shared with the racks' shortcuts, which also
-/// refuse ⌘Tab and ⌘Space. An accelerator that does not read could not be
-/// registered either.
+/// The rule is `hotkeys`', shared with the racks' shortcuts: ⌘Tab and
+/// ⌘Space are refused for every shortcut since the racks went live (ت١١٧).
+/// An accelerator that does not read could not be registered either.
 fn hotkey_refusal(accel: &str) -> Option<&'static str> {
     use crate::hotkeys::{validate, Action, Combo};
     let Some(combo) = Combo::parse(accel) else {

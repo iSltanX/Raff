@@ -79,6 +79,8 @@
   --bg-inverse: #1f2828;
   --inverse-wash: rgba(255, 255, 255, 0.12);
   --danger-on-inverse: #ffa098;
+  /* The racks' HUD warns on the inverse surface (a pause, capture off). */
+  --warning-on-inverse: #e9b271;
 
   /* Lines */
   --line: rgba(0, 0, 0, 0.08);

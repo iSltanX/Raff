@@ -497,14 +497,20 @@ export function hotkeyFromEvent(e) {
 }
 
 /**
- * Why an accelerator cannot be رفّ's global shortcut, or null when it can.
+ * Why an accelerator cannot be one of رفّ's global shortcuts — the panel's or
+ * a rack's — or null when it can.
  *
  * A global shortcut is taken from every app while رفّ runs. With no modifier
  * but ⇧ it would take a capital letter from all typing; ⌘ with C, V, X, A, Z,
- * Q or W, the edit and window commands every app relies on. The backend
- * refuses the same ones (`hotkey_refusal` in commands.rs).
+ * Q or W, the edit and window commands every app relies on; ⌘Tab and
+ * ⌘Space, which switch apps and open Spotlight (ت١١٧: the panel's shortcut
+ * as well as the racks'). The backend refuses the same ones, as
+ * `raff/hotkey-shared` (`hotkey_refusal` in commands.rs, from
+ * `hotkeys::reserved`).
  */
-const SHARED_HOTKEYS = new Set(['c', 'v', 'x', 'a', 'z', 'q', 'w'].map((key) => `super+${key}`));
+const SHARED_HOTKEYS = new Set(
+  ['c', 'v', 'x', 'a', 'z', 'q', 'w', 'tab', 'space'].map((key) => `super+${key}`)
+);
 
 export function hotkeyRefusal(accel) {
   const mods = String(accel).split('+').slice(0, -1);
@@ -512,6 +518,29 @@ export function hotkeyRefusal(accel) {
   if (SHARED_HOTKEYS.has(accel)) return 'shared';
   return null;
 }
+
+/** The most racks there can be, one per digit (`MAX_RACKS` in storage.rs). */
+export const MAX_RACKS = 9;
+
+/** Rack `n`'s shortcuts when none are stored: ⌃⌥N pastes, ⌃⌥⇧N copies
+ *  (`RackShortcuts::default_for`, ت١١٢). */
+export function defaultRackShortcuts(n) {
+  return { copy: `ctrl+alt+shift+${n}`, paste: `ctrl+alt+${n}` };
+}
+
+/** All nine racks' shortcuts, rack N at N − 1, the defaults standing in for
+ *  any not stored (`RackSettings::shortcuts_for`). */
+export function rackShortcutList(stored) {
+  const list = Array.isArray(stored) ? stored : [];
+  return Array.from({ length: MAX_RACKS }, (_, i) => {
+    const keys = list[i];
+    return typeof keys?.copy === 'string' && typeof keys?.paste === 'string'
+      ? { copy: keys.copy, paste: keys.paste }
+      : defaultRackShortcuts(i + 1);
+  });
+}
+
+const sameKeys = (a, b) => a.copy === b.copy && a.paste === b.paste;
 
 /**
  * What an imported backup changes in Settings (IMP-05): preferences only.
@@ -522,15 +551,54 @@ export function hotkeyRefusal(accel) {
  * file with concealed items allowed). Excluded apps only ever grow. The
  * hotkey comes apart, saved on its own after the rest: one this Mac refuses
  * must not take the other preferences down with it.
+ *
+ * «الرفوف» (ت١١٨): whether they are on, how many, and «أعد حافظة النظام»
+ * are preferences, in `patch.racks`; «بلا استعادة» only grows, as the
+ * excluded apps do. Their shortcuts come apart like the panel's, as
+ * `rackShortcuts`: the file's list, or null when it matches this Mac's. They
+ * are saved after everything else, a rack at a time, so one refused leaves
+ * the others standing.
  */
 export function settingsFromBackup(current, file) {
   const patch = {};
   for (const key of ['launchAtLogin', 'learningEnabled', 'appearance', 'followSystem']) {
     if (key in file && file[key] !== current[key]) patch[key] = file[key];
   }
-  const have = current.excludedApps ?? [];
-  const added = (file.excludedApps ?? []).filter((id, i, all) => !have.includes(id) && all.indexOf(id) === i);
-  if (added.length > 0) patch.excludedApps = [...have, ...added];
+  const grown = (have, theirs) => {
+    const added = (theirs ?? []).filter((id, i, all) => !have.includes(id) && all.indexOf(id) === i);
+    return added.length > 0 ? [...have, ...added] : null;
+  };
+  const excludedApps = grown(current.excludedApps ?? [], file.excludedApps);
+  if (excludedApps) patch.excludedApps = excludedApps;
   const hotkey = file.hotkey && file.hotkey !== current.hotkey ? file.hotkey : null;
-  return { patch, hotkey };
+
+  const theirs = file.racks && typeof file.racks === 'object' ? file.racks : null;
+  if (!theirs) return { patch, hotkey, rackShortcuts: null };
+  const ours = current.racks ?? {};
+  const racks = {};
+  if (typeof theirs.enabled === 'boolean' && theirs.enabled !== ours.enabled) racks.enabled = theirs.enabled;
+  if (Number.isInteger(theirs.count) && theirs.count >= 1 && theirs.count <= MAX_RACKS && theirs.count !== ours.count) {
+    racks.count = theirs.count;
+  }
+  if (typeof theirs.restoreClipboard === 'boolean' && theirs.restoreClipboard !== ours.restoreClipboard) {
+    racks.restoreClipboard = theirs.restoreClipboard;
+  }
+  if (typeof theirs.announceNameOnly === 'boolean' && theirs.announceNameOnly !== ours.announceNameOnly) {
+    racks.announceNameOnly = theirs.announceNameOnly;
+  }
+  const noRestoreApps = grown(ours.noRestoreApps ?? [], theirs.noRestoreApps);
+  if (noRestoreApps) racks.noRestoreApps = noRestoreApps;
+  if (Object.keys(racks).length > 0) patch.racks = racks;
+
+  // Only what the file says: a list cut short leaves the racks past it as
+  // they are here.
+  const listed = Array.isArray(theirs.shortcuts)
+    ? theirs.shortcuts
+        .slice(0, MAX_RACKS)
+        .filter((keys) => typeof keys?.copy === 'string' && typeof keys?.paste === 'string')
+        .map(({ copy, paste }) => ({ copy, paste }))
+    : [];
+  const here = rackShortcutList(ours.shortcuts);
+  const differs = listed.some((keys, i) => !sameKeys(keys, here[i]));
+  return { patch, hotkey, rackShortcuts: differs ? listed : null };
 }

@@ -60,6 +60,9 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // shows and empties them, and checks a shortcut being recorded.
     ("get_racks", &["panel", "settings"]),
     ("put_on_rack", &["panel"]),
+    // A chip clicked, or a rack's paste shortcut with the panel shown
+    // (المرحلة ١٢): only the panel pastes.
+    ("paste_from_rack", &["panel"]),
     ("clear_rack", &["panel", "settings"]),
     ("check_hotkey", &["settings"]),
 ];
@@ -210,13 +213,14 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 6] = [
+        const SOURCES: [&str; 7] = [
             include_str!("commands.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
             include_str!("backup.rs"),
             include_str!("racks.rs"),
             include_str!("hotkeys.rs"),
+            include_str!("rack_session.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

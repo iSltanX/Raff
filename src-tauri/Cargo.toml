@@ -52,6 +52,11 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "CGColorSpace",
     "CGContext",
     "CGImage",
+    # The rack engine waits for the user's keys to be let go
+    # (`macos::keys_held`): `CGEventSourceFlagsState` and `KeyState`.
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
 ] }
 objc2-app-kit = { version = "0.3", features = [
     "objc2-core-graphics",

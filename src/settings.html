@@ -65,15 +65,16 @@
         aria-controls="settings-panel-privacy"
         tabindex="-1"
       >الخصوصية</button>
+      <!-- «الرفوف» in «التعلّم»'s place: still five tabs (ت١٠٨). -->
       <button
         type="button"
         class="settings-tab"
-        id="settings-tab-learning"
+        id="settings-tab-racks"
         role="tab"
         aria-selected="false"
-        aria-controls="settings-panel-learning"
+        aria-controls="settings-panel-racks"
         tabindex="-1"
-      >التعلّم</button>
+      >الرفوف</button>
       <button
         type="button"
         class="settings-tab"
@@ -181,7 +182,7 @@
       >
         <div class="page-heading sr-only">
           <h2>الالتقاط</h2>
-          <p>هل يحفظ رفّ ما تنسخه، وكم يحفظ، وإلى متى.</p>
+          <p>هل يحفظ رفّ ما تنسخه، وكم يحفظ، وإلى متى، وما يعدّه من استعمالك.</p>
         </div>
         <!-- Figma 268:182. The switch says what was asked for; the status row
              under it says what is actually happening — off, paused or
@@ -216,6 +217,16 @@
                   <span class="label-title capture-status-text" id="capture-status-text" dir="auto"></span>
                 </div>
                 <span class="capture-status-icon" id="capture-status-icon" aria-hidden="true"></span>
+              </div>
+            </div>
+            <!-- macOS asks, or refuses, before each read of the clipboard
+                 ("Paste from Other Apps"): nothing is saved until it is
+                 allowed (ت٩٥، المرحلة ٤). -->
+            <div class="callout" id="paste-permission" data-tone="warning" role="status" hidden>
+              <span class="callout-icon" id="paste-permission-icon" aria-hidden="true"></span>
+              <div class="callout-body">
+                <span class="callout-title">يحتاج رفّ إذن اللصق</span>
+                <p class="callout-text" id="paste-permission-text" dir="auto">لا يسمح <bdi>macOS</bdi> لرفّ بقراءة ما تنسخه، فلا يحفظ شيئًا. اختر «سماح» لرفّ في إعدادات النظام ← الخصوصية والأمن ← اللصق من تطبيقات أخرى، وإن عرض <bdi>macOS</bdi> «الإنهاء وإعادة الفتح» فاختره.</p>
               </div>
             </div>
           </div>
@@ -272,6 +283,58 @@
                 <div class="row-label">
                   <span class="label-title" dir="auto">المثبّتات والإعدادات في ملف</span>
                   <span class="label-sub is-status" id="backup-status" role="status" aria-live="polite" aria-atomic="true" dir="auto">ملف تحفظه حيث تشاء، بلا صور ولا سجل، ويُستورد على جهاز آخر بلا تكرار.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <!-- «التعلّم» was a tab until «الرفوف» took its place (ت١٠٨): its
+               three rows, as they were, with what is kept and cleared.
+               Figma 269:520. Says what it does — counts — and nothing more:
+               the panel's order is by time, not by use (gap 7, Gate 1). -->
+          <div class="settings-group">
+            <h3 class="group-title">التعلّم</h3>
+            <div class="settings-rows">
+              <div class="row">
+                <button
+                  type="button"
+                  class="switch"
+                  id="learning-toggle"
+                  role="switch"
+                  aria-checked="true"
+                  aria-labelledby="learning-label"
+                ><span class="switch-knob"></span></button>
+                <div class="row-label">
+                  <span class="label-title" id="learning-label" dir="auto">تفعيل التعلّم</span>
+                  <span class="label-sub" dir="auto">يعدّ رفّ مرات نسخ كل عنصر ولصقه، على هذا الجهاز فقط.</span>
+                </div>
+              </div>
+              <div class="row">
+                <button
+                  type="button"
+                  class="push-btn"
+                  id="show-learning"
+                  aria-label="عرض ما تعلّمه رفّ"
+                  aria-describedby="learning-view-label"
+                  aria-expanded="false"
+                >عرض</button>
+                <div class="row-label">
+                  <span class="label-title" id="learning-view-label" dir="auto">ما تعلّمه رفّ حتى الآن</span>
+                </div>
+              </div>
+              <div class="expandable-region learning-view" id="learning-view" hidden></div>
+              <div class="row">
+                <button
+                  type="button"
+                  class="push-btn is-destructive"
+                  id="clear-learning"
+                  data-label="مسح…"
+                  data-confirm="متأكد؟ اضغط للتأكيد"
+                  aria-label="مسح بيانات التعلّم"
+                  aria-describedby="clear-learning-label"
+                >مسح…</button>
+                <div class="row-label">
+                  <span class="label-title" id="clear-learning-label" dir="auto">مسح بيانات التعلّم</span>
+                  <span class="label-sub" dir="auto">لا يُحذف أي عنصر من الحافظة.</span>
                 </div>
               </div>
             </div>
@@ -442,18 +505,18 @@
       </section>
       <section
         class="settings-page"
-        id="settings-panel-learning"
+        id="settings-panel-racks"
         role="tabpanel"
-        aria-labelledby="settings-tab-learning"
+        aria-labelledby="settings-tab-racks"
         tabindex="0"
         hidden
       >
         <div class="page-heading sr-only">
-          <h2>التعلّم</h2>
-          <p>عدّادات استخدام محلية لكل عنصر.</p>
+          <h2>الرفوف</h2>
+          <p>رفوف تنسخ إليها وتلصق منها باختصار، إلى جانب حافظة النظام.</p>
         </div>
-        <!-- Figma 269:520. Says what it does — counts — and nothing more: the
-             panel's order is by time, not by use (gap 7, Gate 1). -->
+        <!-- REPORT §٧.٣، REPORT-2 §٣.٥ و§٣.٧. The switch and the count stay
+             when the racks are off; the rest is about racks that work. -->
         <div class="settings-groups">
           <div class="settings-group">
             <div class="settings-rows">
@@ -461,51 +524,163 @@
                 <button
                   type="button"
                   class="switch"
-                  id="learning-toggle"
+                  id="racks-toggle"
                   role="switch"
                   aria-checked="true"
-                  aria-labelledby="learning-label"
+                  aria-labelledby="racks-label"
+                  aria-describedby="racks-sub"
                 ><span class="switch-knob"></span></button>
                 <div class="row-label">
-                  <span class="label-title" id="learning-label" dir="auto">تفعيل التعلّم</span>
-                  <span class="label-sub" dir="auto">يعدّ رفّ مرات نسخ كل عنصر ولصقه، على هذا الجهاز فقط.</span>
+                  <span class="label-title" id="racks-label" dir="auto">الرفوف</span>
+                  <span class="label-sub" id="racks-sub" dir="auto">انسخ إلى رفّ والصق منه باختصاره، في التطبيق الذي أنت فيه.</span>
                 </div>
               </div>
               <div class="row">
+                <div class="select-wrap">
+                  <select class="select" id="racks-count" aria-labelledby="racks-count-label"></select>
+                </div>
+                <div class="row-label">
+                  <span class="label-title" id="racks-count-label" dir="auto">عدد الرفوف</span>
+                </div>
+              </div>
+              <!-- Optional for pasting from the panel («الخصوصية»), needed
+                   here: a rack copies and pastes by pressing ⌘C and ⌘V for
+                   you (REPORT-2 §٤، ت-٠). -->
+              <div
+                class="row"
+                id="racks-permission"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+              >
                 <button
                   type="button"
                   class="push-btn"
-                  id="show-learning"
-                  aria-label="عرض ما تعلّمه رفّ"
-                  aria-describedby="learning-view-label"
-                  aria-expanded="false"
-                >عرض</button>
+                  id="racks-permission-action"
+                  aria-describedby="racks-permission-label"
+                  hidden
+                >منح الإذن…</button>
                 <div class="row-label">
-                  <span class="label-title" id="learning-view-label" dir="auto">ما تعلّمه رفّ حتى الآن</span>
+                  <span class="label-title" id="racks-permission-label" dir="auto">إذن تسهيل الوصول (لازم للرفوف)</span>
+                  <span class="label-sub" id="racks-permission-sub" dir="auto"></span>
                 </div>
               </div>
-              <div class="expandable-region learning-view" id="learning-view" hidden></div>
+            </div>
+            <!-- ⌃⌥ is VoiceOver's modifier (ت٩٤); ⌥⌘N and ⌥⇧⌘N reached the
+                 racks as the defaults do (ت٩٩). -->
+            <div class="callout" id="voiceover-warning" data-tone="warning" role="status" hidden>
+              <span class="callout-icon" id="voiceover-warning-icon" aria-hidden="true"></span>
+              <div class="callout-body">
+                <span class="callout-title" dir="auto">قد يأخذ <bdi>VoiceOver</bdi> اختصارات الرفوف</span>
+                <p class="callout-text" dir="auto">يستعمل <bdi>VoiceOver</bdi> <bdi>⌃⌥</bdi> معدِّلًا، وهو مفعّل الآن، فقد يلتقط اختصارات الرفوف قبل رفّ. استعمل <bdi>⌥⌘</bdi> مع رقم الرفّ للصق، و<bdi>⌥⇧⌘</bdi> معه للنسخ، أو انسخ والصق من قائمة رفّ في شريط القوائم.</p>
+                <button type="button" class="push-btn" id="voiceover-apply">استعمل <bdi>⌥⌘</bdi></button>
+                <span class="label-sub is-status" id="voiceover-status" role="status" aria-live="polite" aria-atomic="true" dir="auto"></span>
+              </div>
             </div>
           </div>
-          <div class="settings-group">
+          <div class="settings-group" id="racks-cards">
+            <h3 class="group-title" id="racks-cards-title">الرفوف واختصاراتها</h3>
+            <div class="rack-list" id="rack-list" role="list" aria-labelledby="racks-cards-title"></div>
+            <p class="group-hint" id="racks-hint" dir="auto">انقر على اختصار ثم اضغط التركيبة الجديدة.</p>
+          </div>
+          <div class="settings-group" id="racks-clipboard">
+            <h3 class="group-title">الحافظة</h3>
             <div class="settings-rows">
               <div class="row">
                 <button
                   type="button"
-                  class="push-btn is-destructive"
-                  id="clear-learning"
-                  data-label="مسح…"
-                  data-confirm="متأكد؟ اضغط للتأكيد"
-                  aria-label="مسح بيانات التعلّم"
-                  aria-describedby="clear-learning-label"
-                >مسح…</button>
+                  class="checkbox"
+                  id="restore-toggle"
+                  role="checkbox"
+                  aria-checked="true"
+                  aria-labelledby="restore-label"
+                  aria-describedby="restore-sub"
+                ></button>
                 <div class="row-label">
-                  <span class="label-title" id="clear-learning-label" dir="auto">مسح بيانات التعلّم</span>
-                  <span class="label-sub" dir="auto">لا يُحذف أي عنصر من الحافظة.</span>
+                  <span class="label-title" id="restore-label" dir="auto">أعد حافظة النظام كما كانت</span>
+                  <span class="label-sub" id="restore-sub" dir="auto">بعد النسخ إلى رفّ أو اللصق منه تعود حافظتك كما كانت. وبدونه يبقى عليها محتوى الرفّ.</span>
                 </div>
+              </div>
+              <!-- §٧.٢: VoiceOver hears what the HUD shows, or the rack's name alone. -->
+              <div class="row">
+                <button
+                  type="button"
+                  class="checkbox"
+                  id="announce-toggle"
+                  role="checkbox"
+                  aria-checked="false"
+                  aria-labelledby="announce-label"
+                  aria-describedby="announce-sub"
+                ></button>
+                <div class="row-label">
+                  <span class="label-title" id="announce-label" dir="auto">يقول <bdi>VoiceOver</bdi> اسم الرفّ وحده</span>
+                  <span class="label-sub" id="announce-sub" dir="auto">بعد كل نسخ أو لصق يسمع «على الرفّ ٢» دون ما نُسخ. وبدونه يسمع مطلع المحتوى أيضًا.</span>
+                </div>
+              </div>
+              <!-- «بلا استعادة» (ت١١٠): empty until real apps are measured
+                   (المرحلة ١٤); built as «التطبيقات المستبعَدة» is. -->
+              <div class="row">
+                <button
+                  type="button"
+                  class="push-btn"
+                  id="manage-no-restore"
+                  aria-label="إدارة تطبيقات «بلا استعادة»"
+                  aria-describedby="no-restore-label"
+                  aria-expanded="false"
+                >إدارة…</button>
+                <div class="row-label">
+                  <span class="label-title" id="no-restore-label" dir="auto">بلا استعادة</span>
+                  <span class="label-sub" dir="auto">في هذه التطبيقات يبقى محتوى الرفّ على الحافظة بعد اللصق، لأن بعضها يقرأ متأخرًا.</span>
+                </div>
+              </div>
+              <div class="expandable-region excluded-manager" id="no-restore-manager" hidden>
+                <ul class="excluded-list" id="no-restore-list" aria-label="بلا استعادة"></ul>
+                <div
+                  class="inline-error"
+                  id="no-restore-running-error"
+                  role="alert"
+                  aria-live="assertive"
+                  aria-atomic="true"
+                  hidden
+                >
+                  <span>تعذّر تحميل التطبيقات العاملة.</span>
+                  <button type="button" class="inline-retry" id="retry-no-restore-running">إعادة المحاولة</button>
+                </div>
+                <div class="excluded-add" id="no-restore-add">
+                  <div class="select-wrap is-latin">
+                    <select class="select is-latin" id="no-restore-running" aria-label="التطبيقات العاملة الآن"></select>
+                  </div>
+                  <button type="button" class="push-btn" id="add-no-restore">إضافة</button>
+                </div>
+                <div class="excluded-add excluded-add-manual">
+                  <input
+                    type="text"
+                    class="text-input is-latin"
+                    id="no-restore-bundle"
+                    dir="ltr"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="com.microsoft.Excel"
+                    aria-label="معرّف حزمة تطبيق"
+                    aria-describedby="no-restore-manual-hint"
+                  />
+                  <button type="button" class="push-btn" id="add-no-restore-manual">إضافة</button>
+                </div>
+                <p class="excluded-hint" id="no-restore-manual-hint" dir="auto">
+                  لتطبيق مغلق الآن، أو يعمل في شريط القوائم: اكتب معرّف حزمته.
+                </p>
+                <div
+                  class="inline-error"
+                  id="no-restore-manual-error"
+                  role="alert"
+                  aria-live="assertive"
+                  aria-atomic="true"
+                  hidden
+                ><span id="no-restore-manual-error-text"></span></div>
               </div>
             </div>
           </div>
+          <p class="page-note" id="racks-note" dir="auto">ما على الرفوف لا يُحفظ على القرص، وتفرغ حين تُنهي رفّ.</p>
         </div>
       </section>
       <section

@@ -122,6 +122,9 @@ pub struct RackSettings {
     /// «بلا استعادة» (ت١١٠): bundle ids whose clipboard is left as the rack
     /// wrote it. Empty until real apps are measured (المرحلة ١٤).
     pub no_restore_apps: Vec<String>,
+    /// VoiceOver hears the rack's name and not what is on it (§٧.٢،
+    /// المرحلة ١١): off, so it hears both, as the HUD shows them.
+    pub announce_name_only: bool,
 }
 
 impl Default for RackSettings {
@@ -132,6 +135,7 @@ impl Default for RackSettings {
             shortcuts: (1..=MAX_RACKS).map(RackShortcuts::default_for).collect(),
             restore_clipboard: true,
             no_restore_apps: Vec::new(),
+            announce_name_only: false,
         }
     }
 }
@@ -214,6 +218,7 @@ pub struct RackPatch {
     pub shortcuts: Option<Vec<RackShortcuts>>,
     pub restore_clipboard: Option<bool>,
     pub no_restore_apps: Option<Vec<String>>,
+    pub announce_name_only: Option<bool>,
 }
 
 impl RackPatch {
@@ -233,6 +238,9 @@ impl RackPatch {
         }
         if let Some(value) = self.no_restore_apps {
             next.no_restore_apps = value;
+        }
+        if let Some(value) = self.announce_name_only {
+            next.announce_name_only = value;
         }
         next
     }
@@ -5164,6 +5172,7 @@ mod tests {
                     .collect(),
                 restore_clipboard: false,
                 no_restore_apps: vec!["com.microsoft.Excel".into()],
+                announce_name_only: true,
             },
             settings_recovered: false,
         };
@@ -5257,6 +5266,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "announceNameOnly",
                 "count",
                 "enabled",
                 "noRestoreApps",

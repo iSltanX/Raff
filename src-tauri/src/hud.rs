@@ -1,0 +1,368 @@
+//! The racks' feedback (§٧.٢، م-ر٢): a HUD under the menu-bar glyph, the same
+//! words to VoiceOver, the rack's tooth in the glyph, and the windows told.
+//!
+//! - **The HUD** is a non-activating panel that never takes the mouse or the
+//!   key, 300 × 56 under the glyph, so it covers no text and the app pasted
+//!   into keeps its window active. Flat, on `--bg-inverse`: the rack's tooth,
+//!   «على الرفّ ٢» and 40 characters of the content, for 1.2 s; a failure
+//!   stays 4 s in the danger tone with its reason and its step, a state the
+//!   user chose (a pause) in the warning tone. Like the panel it stays
+//!   ordered in, transparent and click-through, so WebKit never suspends it.
+//! - **VoiceOver** does not read a non-activating panel, so the same text is
+//!   announced: one text, high priority for a failure. A secret never enters
+//!   a rack, so none is ever said.
+//! - Content crosses only to the HUD's own window (`emit_to`), never to the
+//!   others, and is gone from it when the next message comes.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use objc2::msg_send;
+use objc2::runtime::AnyObject;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_nspanel::{ManagerExt, WebviewWindowExt};
+
+use crate::bird::Cue;
+use crate::macos;
+use crate::rack_session::{arabic_number, Event, Why};
+
+pub const HUD_LABEL: &str = "hud";
+const WIDTH: f64 = 300.0;
+const HEIGHT: f64 = 56.0;
+/// Between the menu bar and the HUD's top edge.
+const GAP: f64 = 6.0;
+/// How long a success stays, and a failure or a warning.
+const SHOWN_OK: Duration = Duration::from_millis(1200);
+const SHOWN_LONG: Duration = Duration::from_millis(4000);
+/// NSWindowStyleMaskNonActivatingPanel.
+const NON_ACTIVATING: i32 = 1 << 7;
+/// Above the panel (25): a HUD may come while it is open.
+const LEVEL: i32 = 26;
+
+/// The message now on show: a later one replaces it, and the timer of an
+/// earlier one finds another number and leaves it be.
+static SHOWING: AtomicU64 = AtomicU64::new(0);
+
+/// What the HUD page shows.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HudMessage {
+    /// `ok`, `warning` or `danger`.
+    pub tone: &'static str,
+    /// `copy` or `paste`.
+    pub action: &'static str,
+    pub rack: u8,
+    pub title: String,
+    pub detail: String,
+}
+
+impl HudMessage {
+    fn duration(&self) -> Duration {
+        if self.tone == "ok" {
+            SHOWN_OK
+        } else {
+            SHOWN_LONG
+        }
+    }
+
+    /// What VoiceOver says: the title, then the content when there is one
+    /// — unless asked for the rack's name alone (`announce_name_only`).
+    pub fn spoken(&self, name_only: bool) -> String {
+        if name_only || self.detail.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{}: {}", self.title, self.detail)
+        }
+    }
+}
+
+/// The HUD's words for a rack event, or `None` for one it does not show.
+pub fn message(event: &Event) -> Option<HudMessage> {
+    match event {
+        Event::Copied { n, glimpse } => Some(HudMessage {
+            tone: "ok",
+            action: "copy",
+            rack: *n,
+            title: format!("على الرفّ {}", arabic_number(*n)),
+            detail: glimpse.clone(),
+        }),
+        Event::Pasted { n, glimpse } => Some(HudMessage {
+            tone: "ok",
+            action: "paste",
+            rack: *n,
+            title: format!("من الرفّ {}", arabic_number(*n)),
+            detail: glimpse.clone(),
+        }),
+        Event::Failed { paste, n, why } => Some(HudMessage {
+            tone: if why.is_warning() {
+                "warning"
+            } else {
+                "danger"
+            },
+            action: if *paste { "paste" } else { "copy" },
+            rack: *n,
+            title: why.say(),
+            detail: String::new(),
+        }),
+        Event::PanelKey { .. } => None,
+    }
+}
+
+/// Where a rack event goes: the HUD and VoiceOver, the glyph's tooth, and the
+/// windows — or, with the panel shown, the panel alone.
+pub fn on_rack_event(app: &AppHandle, event: Event) {
+    match &event {
+        Event::Copied { n, .. } => {
+            crate::tray::rack_cue(Cue::Copy(*n));
+            // Settings and the panel show what the racks hold.
+            let _ = app.emit("raff://changed", ());
+        }
+        Event::Pasted { n, .. } => crate::tray::rack_cue(Cue::Paste(*n)),
+        Event::Failed {
+            why: Why::NoAccessibility,
+            ..
+        } => crate::tray::note_permission(false),
+        Event::Failed { .. } => {}
+        Event::PanelKey { paste, n } => {
+            // The panel answers it (المرحلة ١٢): the selected row onto rack n.
+            let kind = if *paste { "paste" } else { "copy" };
+            let _ = app.emit_to(
+                crate::panel::PANEL_LABEL,
+                "raff://rack-shortcut",
+                serde_json::json!({ "kind": kind, "n": n }),
+            );
+            return;
+        }
+    }
+    if let Some(message) = message(&event) {
+        let name_only = {
+            let state = app.state::<crate::AppState>();
+            let on = crate::lock_store(&state.store)
+                .settings
+                .racks
+                .announce_name_only;
+            on
+        };
+        macos::announce(&message.spoken(name_only), message.tone != "ok");
+        show(app, message);
+    }
+}
+
+/// Makes the HUD's window, hidden, once at launch.
+pub fn init(app: &AppHandle) {
+    let built = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("hud.html".into()))
+        .title("رفّ")
+        .inner_size(WIDTH, HEIGHT)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .closable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .visible(false)
+        .focused(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .build();
+    let window = match built {
+        Ok(window) => window,
+        Err(err) => {
+            eprintln!("raff: the racks' HUD could not be made: {err}");
+            return;
+        }
+    };
+    let panel = match window.to_panel() {
+        Ok(panel) => panel,
+        Err(err) => {
+            eprintln!("raff: the racks' HUD could not become a panel: {err}");
+            return;
+        }
+    };
+    panel.set_level(LEVEL);
+    panel.set_style_mask(NON_ACTIVATING);
+    if let Ok(ns) = window.ns_window() {
+        use objc2_app_kit::NSWindowCollectionBehavior as Behaviour;
+        let behaviour = Behaviour::CanJoinAllSpaces
+            | Behaviour::FullScreenAuxiliary
+            | Behaviour::Stationary
+            | Behaviour::IgnoresCycle;
+        // SAFETY: the HUD's live NSWindow, on the main thread (`setup`).
+        unsafe {
+            let _: () = msg_send![&*(ns as *mut AnyObject), setCollectionBehavior: behaviour];
+        }
+    }
+    panel.set_hides_on_deactivate(false);
+    panel.set_ignore_mouse_events(true);
+    panel.set_alpha_value(0.0);
+    panel.order_front_regardless();
+}
+
+/// Shows `message` under the glyph for its time.
+fn show(app: &AppHandle, message: HudMessage) {
+    let id = SHOWING.fetch_add(1, Ordering::SeqCst) + 1;
+    let duration = message.duration();
+    // The timer first: a HUD with no way to go is not shown at all.
+    let handle = app.clone();
+    let timer = std::thread::Builder::new()
+        .name("rack-hud".into())
+        .spawn(move || {
+            std::thread::sleep(duration);
+            macos::dispatch_to_main(move || conceal(&handle, id));
+        });
+    if timer.is_err() {
+        eprintln!("raff: no thread to time the racks' HUD; not shown");
+        return;
+    }
+    // The words go to the HUD's window alone; it is shown on the next turn
+    // of the main queue, once the page has them.
+    let _ = app.emit_to(HUD_LABEL, "raff://hud", &message);
+    let handle = app.clone();
+    macos::dispatch_to_main(move || present(&handle));
+}
+
+fn present(app: &AppHandle) {
+    let Ok(panel) = app.get_webview_panel(HUD_LABEL) else {
+        return;
+    };
+    if let Some(window) = app.get_webview_window(HUD_LABEL) {
+        if let (Ok(ns), Some(anchor)) = (window.ns_window(), crate::tray::anchor()) {
+            place(ns as *mut AnyObject, anchor);
+        }
+    }
+    panel.set_alpha_value(1.0);
+    panel.order_front_regardless();
+}
+
+/// Hides message `id`, on the main thread — unless a newer one came since —
+/// and empties the page: a rack's content does not wait in a hidden window
+/// for the next message, nor show for a frame under it (review ١٠).
+fn conceal(app: &AppHandle, id: u64) {
+    if SHOWING.load(Ordering::SeqCst) != id {
+        return;
+    }
+    if let Ok(panel) = app.get_webview_panel(HUD_LABEL) {
+        panel.set_alpha_value(0.0);
+    }
+    let _ = app.emit_to(
+        HUD_LABEL,
+        "raff://hud",
+        &HudMessage {
+            tone: "ok",
+            action: "copy",
+            rack: 0,
+            title: String::new(),
+            detail: String::new(),
+        },
+    );
+}
+
+/// The HUD's frame for the glyph's `anchor` (screen points, bottom-left
+/// origin) on a screen whose visible frame is `screen`: centred under the
+/// glyph, `GAP` below the menu bar, and kept on the screen.
+pub fn frame_under(anchor: NSRect, screen: NSRect) -> NSRect {
+    let centre = anchor.origin.x + anchor.size.width / 2.0;
+    let min_x = screen.origin.x + 8.0;
+    let max_x = (screen.origin.x + screen.size.width - WIDTH - 8.0).max(min_x);
+    let x = (centre - WIDTH / 2.0).clamp(min_x, max_x);
+    let y = anchor.origin.y - GAP - HEIGHT;
+    NSRect::new(NSPoint::new(x, y), NSSize::new(WIDTH, HEIGHT))
+}
+
+/// Moves the HUD's window under `anchor`. Main thread.
+fn place(ns: *mut AnyObject, anchor: NSRect) {
+    if ns.is_null() {
+        return;
+    }
+    // SAFETY: `ns` is the HUD's live NSWindow, used on the main thread.
+    unsafe {
+        let screen: *mut AnyObject = msg_send![&*ns, screen];
+        let visible: NSRect = if screen.is_null() {
+            anchor
+        } else {
+            msg_send![&*screen, visibleFrame]
+        };
+        let frame = frame_under(anchor, visible);
+        let _: () = msg_send![&*ns, setFrame: frame, display: true];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_says_its_rack_and_its_content_for_a_moment() {
+        let m = message(&Event::Copied {
+            n: 2,
+            glimpse: "مرحبًا".into(),
+        })
+        .unwrap();
+        assert_eq!(m.title, "على الرفّ ٢");
+        assert_eq!(m.detail, "مرحبًا");
+        assert_eq!(m.tone, "ok");
+        assert_eq!(m.duration(), SHOWN_OK);
+        assert_eq!(m.spoken(false), "على الرفّ ٢: مرحبًا");
+        assert_eq!(m.spoken(true), "على الرفّ ٢", "the name alone, when asked");
+        let p = message(&Event::Pasted {
+            n: 3,
+            glimpse: "x".into(),
+        })
+        .unwrap();
+        assert_eq!(p.title, "من الرفّ ٣");
+        assert_eq!(p.action, "paste");
+    }
+
+    #[test]
+    fn a_failure_stays_longer_with_its_reason_and_a_chosen_state_is_a_warning() {
+        let m = message(&Event::Failed {
+            paste: true,
+            n: 2,
+            why: Why::Empty(2),
+        })
+        .unwrap();
+        assert_eq!(m.tone, "danger");
+        assert_eq!(m.title, "الرفّ ٢ فارغ.");
+        assert_eq!(m.duration(), SHOWN_LONG);
+        assert_eq!(m.spoken(false), "الرفّ ٢ فارغ.", "the reason alone");
+        let w = message(&Event::Failed {
+            paste: false,
+            n: 1,
+            why: Why::Paused,
+        })
+        .unwrap();
+        assert_eq!(w.tone, "warning");
+        assert_eq!(w.duration(), SHOWN_LONG);
+        assert!(message(&Event::PanelKey { paste: false, n: 1 }).is_none());
+    }
+
+    #[test]
+    fn the_hud_sits_under_the_glyph_and_stays_on_the_screen() {
+        let screen = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1440.0, 875.0));
+        let glyph = NSRect::new(NSPoint::new(1000.0, 875.0), NSSize::new(36.0, 24.0));
+        let f = frame_under(glyph, screen);
+        assert_eq!(f.origin.x, 1018.0 - WIDTH / 2.0, "centred under it");
+        assert_eq!(f.origin.y, 875.0 - GAP - HEIGHT, "just below the menu bar");
+        assert_eq!((f.size.width, f.size.height), (WIDTH, HEIGHT));
+        // A glyph at the screen's edge: the HUD stays whole on the screen.
+        let edge = NSRect::new(NSPoint::new(1420.0, 875.0), NSSize::new(20.0, 24.0));
+        let f = frame_under(edge, screen);
+        assert_eq!(f.origin.x + WIDTH, 1440.0 - 8.0);
+    }
+
+    /// Source contract: the content goes to the HUD's window alone, and the
+    /// HUD never takes the mouse or the key.
+    #[test]
+    fn content_goes_to_the_hud_alone_and_the_hud_takes_nothing() {
+        let src = include_str!("hud.rs");
+        let production = src.split("\n#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(production.contains("app.emit_to(HUD_LABEL, \"raff://hud\""));
+        assert!(!production.contains("app.emit(\"raff://hud\""));
+        assert!(production.contains("set_ignore_mouse_events(true)"));
+        assert!(production.contains("set_style_mask(NON_ACTIVATING)"));
+        assert!(!production.contains("make_key"));
+        assert!(!production.contains(".show()"));
+    }
+}

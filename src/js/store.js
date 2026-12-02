@@ -95,6 +95,10 @@ export const api = {
   // A history or pinned row onto rack `n` (from 1).
   putOnRack: (n, id) => invoke('put_on_rack', { n, id }),
   clearRack: (n) => invoke('clear_rack', { n }),
+  // The panel's paste from a rack (المرحلة ١٢): `true` once pasted, `false`
+  // with no app to paste into; refusals by code (raff/racks-off,
+  // raff/no-such-rack, raff/rack-empty, raff/needs-accessibility).
+  pasteFromRack: (n, plain = false) => invoke('paste_from_rack', { n, plain }),
   // The refusals and warnings a shortcut being recorded would meet;
   // `target` is `{ kind: 'panel' }` or `{ kind: 'copy' | 'paste', n }`.
   checkHotkey: (accel, target) => invoke('check_hotkey', { accel, target }),

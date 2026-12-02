@@ -85,7 +85,9 @@ body {
 #settings-tab-general { --tab-icon: url('assets/icons/general.svg'); }
 #settings-tab-capture { --tab-icon: url('assets/icons/capture.svg'); }
 #settings-tab-privacy { --tab-icon: url('assets/icons/privacy.svg'); }
-#settings-tab-learning { --tab-icon: url('assets/icons/learning.svg'); }
+/* «الرفوف»: a case of three shelves, drawn as the other tab icons are (a
+   16px grid, a 1.5 stroke). Inline: the build ships an allowlist of files. */
+#settings-tab-racks { --tab-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='2' width='11' height='12' rx='2'/><path d='M2.5 6h11M2.5 10h11'/></svg>"); }
 #settings-tab-about { --tab-icon: url('assets/icons/about.svg'); }
 
 .settings-tab:hover {
@@ -164,6 +166,13 @@ body {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
+}
+
+/* The label keeps the reading start even when its row's control is hidden
+   (a permission already granted): alone, it would follow the reversed row
+   to the far end. */
+.settings-rows > .row > .row-label {
+  margin-inline-end: auto;
 }
 
 .label-title {
@@ -437,6 +446,8 @@ body {
 .hotkey-badge.recording {
   border-color: var(--accent);
   background: var(--accent-soft);
+  /* «اضغط الاختصار…» is Arabic: its ellipsis ends it on the left. */
+  direction: rtl;
   font-family: var(--font-ui);
   font-size: var(--text-small);
   font-weight: 400;
@@ -752,4 +763,97 @@ body {
   display: flex;
   flex: none;
   gap: var(--space-8);
+}
+
+/* ─── «الرفوف» (المرحلة ١١، REPORT §٧.٣) ─────────────────────────────── */
+
+/* A warning saved with its shortcut, beside the refusals' danger tone. */
+.label-sub.warning {
+  color: var(--warning-ink);
+}
+
+/* VoiceOver's callout: its action at the reading start, not stretched. */
+#voiceover-warning .push-btn {
+  justify-self: start;
+  margin-top: var(--space-4);
+}
+
+/* One card per rack: what is on it and «أفرغ» above, its two shortcuts
+   below. The same card and line as every group on these pages. */
+.rack-list {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.settings-rows > .rack-head {
+  min-height: 44px;
+}
+
+.rack-head .row-label {
+  flex: 1;
+}
+
+.rack-title {
+  font-weight: 700;
+}
+
+/* The content on one line, cut at its end; where it came from and when
+   stays whole beside it. */
+.rack-preview {
+  display: flex;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.rack-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+
+.rack-meta {
+  flex: none;
+}
+
+.rack-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-16);
+}
+
+.rack-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-24);
+}
+
+.rack-key {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.rack-key-label {
+  min-width: 32px;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+/* A shortcut saved and not taken at launch: said under the keys, in the
+   danger tone its badge wears. */
+.rack-note {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--line-tight);
+  color: var(--danger-ink);
+}
+
+.group-hint {
+  margin: var(--space-8) 0 0;
+  font-size: var(--text-caption);
+  line-height: var(--line-tight);
+  color: var(--ink-3);
 }

@@ -222,7 +222,8 @@ test('Settings exposes recoverable, announced IPC failures', async (t) => {
   });
 
   await t.test('clear-learning failure is handled, announced, and retryable', async () => {
-    byId('settings-tab-learning').click();
+    // «التعلّم»'s rows are at the end of «الالتقاط» (ت١٠٨).
+    byId('settings-tab-capture').click();
     backend.failClearLearning(true);
     const clearLearning = byId('clear-learning');
     clearLearning.click();
