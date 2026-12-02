@@ -31,6 +31,10 @@ serde_json = "1"
 plist = "1"
 uuid = { version = "1", features = ["v4"] }
 base64 = "0.22"
+# The locked rack checks a key record (a SHA-256 over it) before the record
+# goes anywhere near the Secure Enclave. Already in the tree through tauri,
+# so Cargo.lock gains no package.
+sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "tiff", "jpeg"] }
 # The in-app report's one POST. Pinned to the version tauri-plugin-updater
 # already brings, with the features already in the tree — rustls on ring, no
