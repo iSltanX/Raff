@@ -94,8 +94,13 @@ test('metaLine joins source and time like the reference', () => {
 test('hotkeyDisplay renders macOS symbols in convention order', () => {
   assert.equal(hotkeyDisplay('shift+super+v'), '⇧⌘V');
   assert.equal(hotkeyDisplay('super+shift+v'), '⇧⌘V');
-  assert.equal(hotkeyDisplay('ctrl+alt+space'), '⌃⌥space');
+  // RA-009: a named key as macOS names it, not as the accelerator spells it.
+  assert.equal(hotkeyDisplay('ctrl+alt+space'), '⌃⌥Space');
+  assert.equal(hotkeyDisplay('super+space'), '⌘Space');
+  assert.equal(hotkeyDisplay('super+tab'), '⌘Tab');
+  assert.equal(hotkeyDisplay('escape'), 'Esc');
   assert.equal(hotkeyDisplay('cmd+F1'), '⌘F1');
+  assert.equal(hotkeyDisplay('alt+super+f12'), '⌥⌘F12');
 });
 
 test('hotkeyFromEvent builds accelerators and rejects invalid combos', () => {

@@ -458,6 +458,8 @@ const MOD_SYMBOLS = [
   [/^shift$/, '⇧'],
 ];
 const MOD_ORDER = { '⌃': 0, '⌥': 1, '⇧': 2, '⌘': 3 };
+/** Named keys as macOS menus write them (RA-009): «⌘Space», not «⌘space». */
+const KEY_NAMES = Object.freeze({ space: 'Space', tab: 'Tab', escape: 'Esc', return: 'Return' });
 
 /** "shift+super+v" → "⇧⌘V" (modifier order follows macOS convention). */
 export function hotkeyDisplay(accel) {
@@ -467,7 +469,7 @@ export function hotkeyDisplay(accel) {
   for (const part of parts) {
     const symbol = MOD_SYMBOLS.find(([re]) => re.test(part.toLowerCase()))?.[1];
     if (symbol) mods.push(symbol);
-    else key = part.length === 1 ? part.toUpperCase() : part;
+    else key = part.length === 1 || /^f\d+$/iu.test(part) ? part.toUpperCase() : (KEY_NAMES[part.toLowerCase()] ?? part);
   }
   mods.sort((a, b) => MOD_ORDER[a] - MOD_ORDER[b]);
   return mods.join('') + key;
