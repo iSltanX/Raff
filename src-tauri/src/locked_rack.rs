@@ -27,9 +27,8 @@
 //!   or foreign blob is told apart here and never handed over.
 //! - One call at a time (`LockedRack::sep`).
 //!
-//! Step one built this module and `bridge` on their own, with a fake enclave.
-//! Step two wires them in through `rack_locked.rs`: the keys in
-//! `racks/locked/`, the paste path, the «الرفوف» tab and the panel.
+//! `rack_locked.rs` wires them in: the keys in `racks/locked/`, the paste
+//! path, the «الرفوف» tab and the panel. The tests use a fake enclave.
 
 #[path = "locked_rack_bridge.rs"]
 pub mod bridge;
