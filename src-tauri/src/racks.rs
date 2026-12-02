@@ -487,13 +487,15 @@ impl RackStore {
     /// The racks at launch: what `<data_dir>/racks/` holds, within the racks'
     /// settings — or nothing, emptied, when «أفرغ الرفوف عند إعادة التشغيل» is
     /// on. A folder that does not read costs the racks their content, not the
-    /// launch.
+    /// launch. The tests' door: the app opens with `open_full`.
+    #[cfg(test)]
     pub fn open(data_dir: &Path, settings: &RackSettings) -> Self {
         Self::open_with(data_dir, settings, false)
     }
 
     /// `open`, told whether `settings` stand in for a `settings.json` that did
     /// not read (`Settings::settings_recovered`).
+    #[cfg(test)]
     pub fn open_with(data_dir: &Path, settings: &RackSettings, recovered: bool) -> Self {
         Self::open_full(data_dir, settings, recovered, None)
     }

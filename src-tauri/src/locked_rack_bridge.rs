@@ -5,13 +5,10 @@
 //! and only under `LockedRack`'s `sep` lock; the bridge itself never checks
 //! a blob by handing it to the Secure Enclave.
 
-use super::{
-    DeviceId, Enclave, Error, KeyPair, LockEvent, LockedRack, Mode, RawKey, Secret, Verified,
-};
+use super::{DeviceId, Enclave, Error, KeyPair, LockEvent, Mode, RawKey, Secret, Verified};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::{self, NonNull};
 use std::sync::OnceLock;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 // Mirrors the LR_* codes in swift/LockedRack.swift.
 const LR_OK: i32 = 0;
@@ -299,10 +296,12 @@ pub fn device_id() -> Result<DeviceId, Error> {
 /// or foreign blob). The keys live in memory only, and an SE key is not a
 /// keychain item, so nothing is left behind.
 ///
-/// Run by hand and once, through the ignored test below or a probe build;
-/// no shipped path calls it.
-#[allow(dead_code)]
+/// Run by hand and once, through the ignored test below; it is not in the
+/// shipped build at all.
+#[cfg(test)]
 pub fn self_check(log: &mut dyn FnMut(&str, String)) -> Result<(), String> {
+    use super::LockedRack;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
     fn expect(ok: bool, what: &str) -> Result<(), String> {
         if ok {
             Ok(())
