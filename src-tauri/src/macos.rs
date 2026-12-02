@@ -183,6 +183,7 @@ pub(crate) mod test_clipboard {
         static PASTEBOARD: RefCell<Option<Retained<NSPasteboard>>> = const { RefCell::new(None) };
         static TOUCHES: Cell<usize> = const { Cell::new(0) };
         static CMD_V: Cell<usize> = const { Cell::new(0) };
+        static CMD_C: Cell<usize> = const { Cell::new(0) };
     }
 
     pub(crate) fn policy() -> Option<Clipboard> {
@@ -206,8 +207,27 @@ pub(crate) mod test_clipboard {
         }
     }
 
-    pub(crate) fn note_cmd_v() {
-        CMD_V.set(CMD_V.get() + 1);
+    pub(crate) fn note_cmd(key: u16) {
+        if key == super::KEY_V {
+            CMD_V.set(CMD_V.get() + 1);
+        } else {
+            CMD_C.set(CMD_C.get() + 1);
+        }
+    }
+
+    /// Every ⌘ press other than ⌘V the code would have sent in this run.
+    pub(crate) fn cmd_c() -> usize {
+        CMD_C.get()
+    }
+
+    /// One pasteboard user at a time across the test threads (see `run`).
+    /// The rack engine's tests take it too: theirs are private pasteboards
+    /// as well, and AppKit's type cache is shared.
+    pub(crate) fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Runs `body` as a process under `policy`, with a private pasteboard
@@ -220,15 +240,13 @@ pub(crate) mod test_clipboard {
     /// cache (SIGSEGV in `_updateTypeCacheIfNeeded`, once in 18 full runs,
     /// 2026-10-22). The app itself reads the pasteboard from one thread.
     pub(crate) fn run(policy: Clipboard, body: impl FnOnce()) -> (usize, usize) {
-        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _turn = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _turn = one_at_a_time();
         let private = NSPasteboard::pasteboardWithUniqueName();
         POLICY.set(Some(policy));
         PASTEBOARD.set(Some(private.clone()));
         TOUCHES.set(0);
         CMD_V.set(0);
+        CMD_C.set(0);
         body();
         let touched = (TOUCHES.get(), CMD_V.get());
         POLICY.set(None);
@@ -786,13 +804,23 @@ pub fn activate_app(pid: i32) {
 /// Synthesizes ⌘V in the frontmost app. Requires the Accessibility permission;
 /// without it the events are silently dropped by macOS.
 pub fn send_cmd_v() -> bool {
+    send_cmd(KEY_V)
+}
+
+/// ⌘ with `key` (`KEY_C` or `KEY_V`) in the frontmost app, as a hand presses
+/// it — the rack engine's ⌘C and ⌘V as much as the panel's paste. Nothing in
+/// a test run of رفّ (ت٤٨).
+pub fn send_cmd(key: u16) -> bool {
     if clipboard() == Clipboard::Inert {
         return false;
     }
-    post_cmd_v()
+    post_cmd(key)
 }
 
-const KEY_V: u16 = 9; // kVK_ANSI_V
+/// kVK_ANSI_C and kVK_ANSI_V: an ANSI layout's places, as `send_cmd_v` has
+/// always assumed (§٨.٦, Dvorak).
+pub const KEY_C: u16 = 8;
+pub const KEY_V: u16 = 9;
 const KEY_COMMAND: u16 = 55; // kVK_Command
 
 /// What one event of the paste keystroke is.
@@ -836,53 +864,59 @@ impl Stroke {
 /// paste (`CGEventSourceFlagsState`) until the next modifier event — measured
 /// live in Raff-lab ت-٤, where the lab's next step refused 6/6 for keys still
 /// held, and 0 of 105 pastes left ⌘ held once ⌘ went down and up of its own.
-const CMD_V: [Stroke; 4] = [
-    Stroke {
-        kind: StrokeKind::Modifier,
-        key: KEY_COMMAND,
-        command: true,
-        pause_ms: 6,
-    },
-    Stroke {
-        kind: StrokeKind::KeyDown,
-        key: KEY_V,
-        command: true,
-        pause_ms: 25,
-    },
-    Stroke {
-        kind: StrokeKind::KeyUp,
-        key: KEY_V,
-        command: true,
-        pause_ms: 0,
-    },
-    Stroke {
-        kind: StrokeKind::Modifier,
-        key: KEY_COMMAND,
-        command: false,
-        pause_ms: 0,
-    },
-];
+const fn cmd_strokes(key: u16) -> [Stroke; 4] {
+    [
+        Stroke {
+            kind: StrokeKind::Modifier,
+            key: KEY_COMMAND,
+            command: true,
+            pause_ms: 6,
+        },
+        Stroke {
+            kind: StrokeKind::KeyDown,
+            key,
+            command: true,
+            pause_ms: 25,
+        },
+        Stroke {
+            kind: StrokeKind::KeyUp,
+            key,
+            command: true,
+            pause_ms: 0,
+        },
+        Stroke {
+            kind: StrokeKind::Modifier,
+            key: KEY_COMMAND,
+            command: false,
+            pause_ms: 0,
+        },
+    ]
+}
+
+#[cfg(test)]
+const CMD_V: [Stroke; 4] = cmd_strokes(KEY_V);
 
 /// Tests never press keys in another app: the press is only counted.
 #[cfg(test)]
-fn post_cmd_v() -> bool {
-    test_clipboard::note_cmd_v();
+fn post_cmd(key: u16) -> bool {
+    test_clipboard::note_cmd(key);
     true
 }
 
 #[cfg(not(test))]
-fn post_cmd_v() -> bool {
+fn post_cmd(key: u16) -> bool {
     use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGEventType};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 
     let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
         return false;
     };
+    let strokes = cmd_strokes(key);
     // Every event is made before any is posted: a ⌘ pressed and then never
     // released, because a later event could not be made, is the very fault
     // the sequence is shaped to avoid.
-    let mut events = Vec::with_capacity(CMD_V.len());
-    for stroke in CMD_V {
+    let mut events = Vec::with_capacity(strokes.len());
+    for stroke in strokes {
         let Ok(event) = CGEvent::new_keyboard_event(source.clone(), stroke.key, stroke.is_press())
         else {
             return false;
@@ -1018,6 +1052,185 @@ pub fn ax_prompt() -> bool {
         )]);
         AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef())
     }
+}
+
+// ─── For the rack engine (م-ر٢، `rack_session.rs`) ───────────────────────────
+
+/// The system pasteboard the racks dance on, or `None` in a test run of رفّ
+/// (ت٤٨): the one gate every touch of it passes.
+pub(crate) fn rack_pasteboard() -> Option<Retained<NSPasteboard>> {
+    general_pasteboard()
+}
+
+/// Whether a modifier, or `key` itself, is still held as the system keeps
+/// it. A rack's ⌘C with ⌃ still down reaches a terminal as ⌃C, and ⌥⌘C
+/// opens Chrome's developer tools (§٨.٣).
+pub fn keys_held(key: Option<u16>) -> bool {
+    use objc2_core_graphics::{CGEventFlags, CGEventSource, CGEventSourceStateID};
+    let modifiers = CGEventFlags::MaskShift
+        | CGEventFlags::MaskControl
+        | CGEventFlags::MaskAlternate
+        | CGEventFlags::MaskCommand;
+    let state = CGEventSourceStateID::HIDSystemState;
+    CGEventSource::flags_state(state).intersects(modifiers)
+        || key.is_some_and(|key| CGEventSource::key_state(state, key))
+}
+
+/// Waits for every modifier and `key` to be let go: a look every 8 ms, up to
+/// `cap`. `Ok` with how long it took, or `Err` with how long it waited.
+pub fn wait_released(key: Option<u16>, cap: Duration) -> Result<Duration, Duration> {
+    let started = Instant::now();
+    loop {
+        if !keys_held(key) {
+            return Ok(started.elapsed());
+        }
+        if started.elapsed() >= cap {
+            return Err(started.elapsed());
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+/// What has the keyboard focus, as far as a rack's copy needs to know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusedField {
+    /// A password field (`AXSecureTextField`): no ⌘C.
+    Secure,
+    /// Anything else, or nothing at all.
+    Other,
+    /// Accessibility could not say. A rack's copy fails closed on it (REPORT-2
+    /// §٤, observation ١٥: the lab let it through).
+    Unknown,
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXUIElementCreateSystemWide() -> core_foundation::base::CFTypeRef;
+    fn AXUIElementCopyAttributeValue(
+        element: core_foundation::base::CFTypeRef,
+        attribute: core_foundation::string::CFStringRef,
+        value: *mut core_foundation::base::CFTypeRef,
+    ) -> i32;
+    fn AXUIElementSetMessagingTimeout(
+        element: core_foundation::base::CFTypeRef,
+        seconds: f32,
+    ) -> i32;
+}
+
+/// kAXErrorNoValue and kAXErrorAttributeUnsupported: asked, and answered
+/// that there is none — not a failure to answer.
+const AX_NO_VALUE: i32 = -25212;
+const AX_UNSUPPORTED: i32 = -25205;
+/// How long one question may wait for an app that does not answer. AX's own
+/// default is six seconds, which a key press cannot wait.
+const AX_TIMEOUT_SECONDS: f32 = 0.25;
+
+/// One attribute of an AX element, or the error AX gave.
+fn ax_attribute(
+    element: core_foundation::base::CFTypeRef,
+    name: &'static str,
+) -> Result<core_foundation::base::CFType, i32> {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::string::CFString;
+    let attribute = CFString::from_static_string(name);
+    let mut value: core_foundation::base::CFTypeRef = std::ptr::null();
+    // SAFETY: `element` is a live AX element for the whole call, `attribute`
+    // a live CFString, and `value` is filled with a reference this side owns
+    // (the Copy rule), wrapped under the create rule just below.
+    let status = unsafe {
+        AXUIElementCopyAttributeValue(element, attribute.as_concrete_TypeRef(), &mut value)
+    };
+    match status {
+        0 if !value.is_null() => Ok(unsafe { CFType::wrap_under_create_rule(value) }),
+        0 => Err(AX_NO_VALUE),
+        other => Err(other),
+    }
+}
+
+/// Whether the focused element, anywhere on the Mac, is a password field.
+/// Secure Input alone is not asked: «Secure Keyboard Entry» in Terminal is
+/// common, and refusing on it would take the racks from every terminal.
+pub fn focused_field() -> FocusedField {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::string::CFString;
+    // SAFETY: the system-wide element is created under the create rule and
+    // wrapped at once, so it is released when `system` goes.
+    let system = unsafe {
+        let raw = AXUIElementCreateSystemWide();
+        if raw.is_null() {
+            return FocusedField::Unknown;
+        }
+        CFType::wrap_under_create_rule(raw)
+    };
+    // SAFETY: a live AX element and a plain number.
+    unsafe { AXUIElementSetMessagingTimeout(system.as_CFTypeRef(), AX_TIMEOUT_SECONDS) };
+    let focused = match ax_attribute(system.as_CFTypeRef(), "AXFocusedUIElement") {
+        Ok(focused) => focused,
+        // Nothing has the focus: no field, secret or not.
+        Err(AX_NO_VALUE) => return FocusedField::Other,
+        Err(_) => return FocusedField::Unknown,
+    };
+    match ax_attribute(focused.as_CFTypeRef(), "AXSubrole") {
+        Ok(subrole) => match subrole.downcast::<CFString>() {
+            Some(name) if name == CFString::from_static_string("AXSecureTextField") => {
+                FocusedField::Secure
+            }
+            _ => FocusedField::Other,
+        },
+        // A password field always says it is one.
+        Err(AX_NO_VALUE | AX_UNSUPPORTED) => FocusedField::Other,
+        Err(_) => FocusedField::Unknown,
+    }
+}
+
+/// VoiceOver is on (ت٩٤): ⌃⌥ is its modifier, and it may take the racks'
+/// default shortcuts before رفّ sees them.
+pub fn voiceover_enabled() -> bool {
+    NSWorkspace::sharedWorkspace().isVoiceOverEnabled()
+}
+
+/// Says `text` through VoiceOver, which does not read a non-activating HUD
+/// (§٧.٢): one text, high priority for a failure. Nothing when VoiceOver is
+/// off — macOS drops it — and nothing in tests.
+pub fn announce(text: &str, urgent: bool) {
+    if cfg!(test) {
+        return;
+    }
+    let text = text.to_owned();
+    dispatch_to_main(move || {
+        use objc2_app_kit::{
+            NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+            NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey,
+            NSAccessibilityPriorityLevel,
+        };
+        use objc2_foundation::{NSDictionary, NSNumber};
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let app = NSApplication::sharedApplication(mtm);
+        let priority = if urgent {
+            NSAccessibilityPriorityLevel::High
+        } else {
+            NSAccessibilityPriorityLevel::Medium
+        };
+        let words = NSString::from_str(&text);
+        let level = NSNumber::new_isize(priority.0);
+        // SAFETY: AppKit's own constants, alive for the whole process.
+        let (announcement, priority_key, notification) = unsafe {
+            (
+                NSAccessibilityAnnouncementKey,
+                NSAccessibilityPriorityKey,
+                NSAccessibilityAnnouncementRequestedNotification,
+            )
+        };
+        let info: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(
+            &[announcement, priority_key],
+            &[words.as_ref() as &AnyObject, level.as_ref() as &AnyObject],
+        );
+        // SAFETY: the application object is a valid accessibility element,
+        // and the dictionary holds the announcement's two documented keys.
+        unsafe { NSAccessibilityPostNotificationWithUserInfo(&app, notification, Some(&info)) };
+    });
 }
 
 #[cfg(test)]
@@ -1511,6 +1724,28 @@ mod tests {
     /// with no ⌘ key of its own, left macOS saying ⌘ was held after the paste
     /// (`CGEventSourceFlagsState`), until the next modifier event. The modifier
     /// state is what the last event posted said, so the last must say none.
+    /// The rack engine's ⌘C goes through the same press as the panel's ⌘V,
+    /// and a test run of رفّ sends neither (ت٤٨).
+    #[test]
+    fn the_racks_copy_key_is_the_same_press_and_a_test_run_sends_none() {
+        let mut copies = 0;
+        let (_, pastes) = test_clipboard::run(Clipboard::Real, || {
+            assert!(send_cmd(KEY_C));
+            assert!(send_cmd_v());
+            copies = test_clipboard::cmd_c();
+        });
+        assert_eq!((copies, pastes), (1, 1));
+        let mut copies = 1;
+        let (_, pastes) = test_clipboard::run(Clipboard::Inert, || {
+            assert!(!send_cmd(KEY_C));
+            assert!(!send_cmd_v());
+            copies = test_clipboard::cmd_c();
+        });
+        assert_eq!((copies, pastes), (0, 0));
+        assert_eq!(cmd_strokes(KEY_C)[1].key, KEY_C);
+        assert!(!cmd_strokes(KEY_C)[3].command, "⌘ let go after C too");
+    }
+
     #[test]
     fn the_paste_keystroke_leaves_command_released() {
         let mut held = false;
@@ -1552,9 +1787,12 @@ mod tests {
     #[test]
     fn the_real_press_posts_the_sequence_and_nothing_else_makes_keys() {
         let src = include_str!("macos.rs");
-        let start = src.find("#[cfg(not(test))]\nfn post_cmd_v()").unwrap();
+        let start = src
+            .find("#[cfg(not(test))]\nfn post_cmd(key: u16)")
+            .unwrap();
         let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
-        assert!(body.contains("for stroke in CMD_V"), "{body}");
+        assert!(body.contains("let strokes = cmd_strokes(key);"), "{body}");
+        assert!(body.contains("for stroke in strokes"), "{body}");
         assert!(body.contains("CGEventType::FlagsChanged"), "{body}");
         let made = body.find("new_keyboard_event").unwrap();
         let posted = body.find(".post(").unwrap();

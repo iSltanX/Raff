@@ -1,0 +1,105 @@
+/* The racks' HUD (REPORT §٧.٢): 300 × 56, flat on the inverse surface, a 1px
+   line and no shadow. The window is transparent only so the corners stay
+   round; the surface itself is opaque. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+.hud {
+  box-sizing: border-box;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: 0 var(--space-16);
+  background: var(--bg-inverse);
+  border: 1px solid var(--inverse-wash);
+  border-radius: var(--radius-lg);
+  color: var(--ink-inverse);
+  font-family: var(--font-ui);
+}
+
+/* The shadda of «المدّ»: its cup, and three teeth — 1 right, 2 middle,
+   3 left, as in the menu-bar glyph. The rack's tooth alone at full
+   strength; a rack past the third has its number in the title. */
+.hud-mark {
+  flex: none;
+  width: 28px;
+  height: 20px;
+  fill: var(--accent-on-inverse);
+}
+
+.hud-mark .tooth {
+  opacity: 0.32;
+}
+
+.hud[data-tooth='1'] .tooth[data-tooth='1'],
+.hud[data-tooth='2'] .tooth[data-tooth='2'],
+.hud[data-tooth='3'] .tooth[data-tooth='3'],
+.hud[data-tooth='all'] .tooth {
+  opacity: 1;
+}
+
+.hud[data-tone='warning'] .hud-mark {
+  fill: var(--warning-on-inverse);
+}
+
+.hud[data-tone='danger'] .hud-mark {
+  fill: var(--danger-on-inverse);
+}
+
+.hud-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.hud-title,
+.hud-detail {
+  margin: 0;
+  /* Under the title even when the content is Latin (a link): the HUD's
+     lines share the interface's edge. */
+  text-align: right;
+}
+
+.hud-title {
+  font-family: var(--font-heading);
+  font-size: var(--text-body);
+  font-weight: 700;
+  line-height: 1.35;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A reason and its step may take two lines; it stays four seconds. */
+.hud[data-tone='warning'] .hud-title,
+.hud[data-tone='danger'] .hud-title {
+  font-weight: 600;
+  font-size: var(--text-small);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.hud-detail {
+  font-size: var(--text-small);
+  line-height: 1.4;
+  opacity: 0.78;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.hud-detail:empty {
+  display: none;
+}

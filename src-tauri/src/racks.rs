@@ -60,6 +60,79 @@ impl RackContent {
             placed_at,
         }
     }
+
+    /// What a rack's copy read (`pb_snapshot::read_rack`), or `None` when it
+    /// holds nothing a rack keeps: text first, as a capture does, then a
+    /// picture — a TIFF becomes PNG under the capture's pixel budget.
+    pub fn from_pasteboard(
+        read: &crate::pb_snapshot::Read,
+        source: &crate::macos::FrontApp,
+        placed_at: u64,
+    ) -> Option<Self> {
+        use crate::pb_snapshot::{HTML, PNG, RTF, TEXT, TIFF};
+        let data = |t: &str| {
+            read.item
+                .iter()
+                .find(|(kind, _)| kind.as_str() == t)
+                .map(|(_, bytes)| bytes.as_slice())
+        };
+        let utf8 = |t: &str| data(t).map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+        let base = |kind, text| Self {
+            kind,
+            text,
+            html: None,
+            rtf: None,
+            png: None,
+            source_app: source.name.clone(),
+            source_app_bundle_id: source.bundle_id.clone(),
+            placed_at,
+        };
+        if let Some(text) = utf8(TEXT).filter(|t| !t.trim().is_empty()) {
+            let mut content = base(crate::storage::detect_kind(&text), text);
+            content.html = utf8(HTML);
+            content.rtf = data(RTF).map(<[u8]>::to_vec);
+            return Some(content);
+        }
+        let (png, decoded) = crate::monitor::decode_capture(
+            data(PNG).map(<[u8]>::to_vec),
+            data(TIFF).map(<[u8]>::to_vec),
+        )?;
+        let label = format!("صورة {}×{}", decoded.width(), decoded.height());
+        let mut content = base(ItemKind::Image, label);
+        content.png = Some(png);
+        Some(content)
+    }
+
+    /// The pasteboard item a paste from the rack writes: the text with its
+    /// HTML and RTF, or the picture alone.
+    pub fn to_item(&self) -> crate::pb_snapshot::Item {
+        use crate::pb_snapshot::{HTML, PNG, RTF, TEXT};
+        if let Some(png) = &self.png {
+            return vec![(PNG.into(), png.clone())];
+        }
+        let mut item = vec![(TEXT.to_string(), self.text.as_bytes().to_vec())];
+        if let Some(html) = &self.html {
+            item.push((HTML.into(), html.as_bytes().to_vec()));
+        }
+        if let Some(rtf) = &self.rtf {
+            item.push((RTF.into(), rtf.clone()));
+        }
+        item
+    }
+
+    /// What the HUD and VoiceOver say of it: at most `max` characters of the
+    /// text, on one line, or that it is a picture.
+    pub fn glimpse(&self, max: usize) -> String {
+        if self.png.is_some() {
+            return "صورة".into();
+        }
+        let line: String = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut out: String = line.chars().take(max).collect();
+        if line.chars().count() > max {
+            out.push('…');
+        }
+        out
+    }
 }
 
 /// Overwrites `bytes` in a way the compiler keeps.
@@ -161,6 +234,17 @@ impl RackStore {
         // Overwritten outside the lock.
         drop(old);
         Ok(())
+    }
+
+    /// Whether rack `n` holds something (the menu-bar menu).
+    pub fn holds(&self, n: u8) -> bool {
+        Self::index(n).is_some_and(|i| self.slots()[i].is_some())
+    }
+
+    /// A copy of what rack `n` holds, for a paste from it.
+    pub fn get(&self, n: u8) -> Option<RackContent> {
+        let i = Self::index(n)?;
+        self.slots()[i].clone()
     }
 
     /// «أفرغ»: rack `n` holds nothing after this.

@@ -183,7 +183,23 @@ impl OwnWrites {
 
     /// A panic under the gate must not turn every later copy and poll into
     /// one: the record is a single count, valid or harmlessly stale.
-    fn hold(&self) -> MutexGuard<'_, Option<isize>> {
+    ///
+    /// The rack engine holds it for a whole copy — snapshot, ⌘C, read,
+    /// restore — and records the restore's count before letting go: a poll
+    /// waits here meanwhile, then finds that count and reads nothing of what
+    /// showed in between (§١٠). A restore's deadline only tries it
+    /// (`try_hold`): it runs with the rack session locked, and a capture
+    /// read may hold the gate for as long as an app takes to deliver.
+    pub(crate) fn try_hold(&self) -> Option<MutexGuard<'_, Option<isize>>> {
+        match self.0.try_lock() {
+            Ok(held) => Some(held),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// The gate, waited for.
+    pub(crate) fn hold(&self) -> MutexGuard<'_, Option<isize>> {
         self.0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -464,6 +480,7 @@ fn poll_once(app: &AppHandle, watch: &mut Watch) {
             let state = app.state::<AppState>();
             let access = ask_access(&SystemPasteboard, &state.own_writes);
             if PASTE_PERMISSION.note(access) {
+                tray::note_paste_permission(PASTE_PERMISSION.needed());
                 let _ = app.emit("raff://changed", ());
             }
         }
@@ -529,6 +546,8 @@ fn settle(app: &AppHandle, watch: &mut Watch, looked: Looked, late: bool) {
         } else {
             eprintln!("raff: macOS lets رفّ read the clipboard again");
         }
+        // The tooltip says it (ت٩٥).
+        tray::note_paste_permission(PASTE_PERMISSION.needed());
         let _ = app.emit("raff://changed", ());
     }
     if let Look::Read(reading) = found {
@@ -827,7 +846,7 @@ fn write_image_files(
 /// PNG is preferred; a TIFF-only clipboard is decoded once and re-encoded, and
 /// that same decode is handed back rather than decoding the PNG we just wrote —
 /// the old path decoded the pixels twice for every TIFF capture.
-fn decode_capture(
+pub(crate) fn decode_capture(
     png: Option<Vec<u8>>,
     tiff: Option<Vec<u8>>,
 ) -> Option<(Vec<u8>, image::DynamicImage)> {

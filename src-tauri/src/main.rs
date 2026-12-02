@@ -10,12 +10,15 @@ mod bird;
 mod commands;
 mod diagnostics;
 mod hotkeys;
+mod hud;
 mod login_item;
 mod macos;
 mod monitor;
 mod ocr;
 mod panel;
 mod paste;
+mod pb_snapshot;
+mod rack_session;
 mod racks;
 mod report;
 mod report_image;
@@ -388,6 +391,7 @@ fn main() {
             let shortcuts = hotkeys::wanted(&store.settings);
             let open_welcome = should_open_welcome(store.settings.first_run_shown);
             let capture_enabled = store.settings.capture_enabled;
+            let racks_enabled = store.settings.racks.enabled;
             // Applied directly on `App` (not a cloned AppHandle): at this point
             // in `setup`, `App::set_theme` takes the synchronous runtime path
             // and sets NSApp.appearance immediately, before any window below
@@ -421,8 +425,13 @@ fn main() {
             // known at launch rather than flying to it.
             tray::note_permission(macos::ax_trusted());
             tray::note_capture_enabled(capture_enabled);
+            tray::note_racks_enabled(racks_enabled);
             tray::create(&handle)?;
             startup_trace::mark("tray_created_ICON_NOW_VISIBLE");
+            // The rack engine and its HUD, before any shortcut can reach them.
+            rack_session::init(&handle);
+            hud::init(&handle);
+            startup_trace::mark("rack_engine_ready");
             hotkeys::init(&handle);
             hotkeys::register_at_launch(&shortcuts);
             startup_trace::mark("hotkey_registered");
@@ -459,10 +468,14 @@ fn main() {
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     startup_trace::mark("activation_policy_set__entering_run_loop");
 
-    app.run(|_app_handle, event| {
-        if let tauri::RunEvent::Ready = event {
+    app.run(|_app_handle, event| match event {
+        tauri::RunEvent::Ready => {
             startup_trace::mark("run_loop_READY__events_now_processed");
         }
+        // Quitting mid-paste must not leave a rack's content, or a restored
+        // password waiting to be cleared, on the user's clipboard.
+        tauri::RunEvent::Exit => rack_session::flush(),
+        _ => {}
     });
 }
 

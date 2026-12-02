@@ -549,6 +549,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "announceNameOnly",
                 "count",
                 "enabled",
                 "noRestoreApps",

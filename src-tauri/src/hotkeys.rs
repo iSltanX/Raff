@@ -13,9 +13,11 @@
 //!   it cannot — app shortcuts, and ⌃⇧⌘3, which the trial lets through; and a
 //!   warning names what is taken but still allowed (⌥ alone, VoiceOver).
 //!   Refusals and warnings are codes: the pages own the words.
-//! - **The racks wait for their engine.** Until it arrives (المرحلة ١١) their
-//!   shortcuts are checked among themselves only, and nothing registers them:
-//!   a key taken from every app must do something.
+//! - **The racks are live** (المرحلة ١١): their shortcuts are registered with
+//!   the panel's, checked against it, and answered by the rack engine
+//!   (`rack_session`). One saved before they were live that repeats the
+//!   panel's is left out at launch, the panel keeping its own, and Settings
+//!   says which (`rack_shortcuts_off`): the way in is never lost to a rack.
 //!
 //! Registration happens on the main thread, where the commands and the
 //! plugin's own handler run.
@@ -27,8 +29,8 @@ use serde::{Deserialize, Serialize};
 use crate::storage::{RackSettings, Settings};
 
 /// Whether the racks' shortcuts are registered and checked against the
-/// panel's. Off until the rack engine can answer them (المرحلة ١١).
-pub const RACKS_LIVE: bool = false;
+/// panel's: since the rack engine can answer them (المرحلة ١١).
+pub const RACKS_LIVE: bool = true;
 
 // ─── Combos ──────────────────────────────────────────────────────────────────
 
@@ -177,10 +179,6 @@ impl Action {
     fn may_lack_modifier(self) -> bool {
         matches!(self, Action::ChordDigit(_) | Action::ChordCancel)
     }
-
-    fn is_rack(self) -> bool {
-        matches!(self, Action::Copy(_) | Action::Paste(_))
-    }
 }
 
 /// Why a shortcut is refused, or what it takes that it should not. Codes and
@@ -235,14 +233,14 @@ impl Issue {
 /// recorder's own ⌘V, pressed to paste into a field, once became the shortcut
 /// (live UI audit, issue 1).
 const EDIT_KEYS: [&str; 7] = ["c", "v", "x", "a", "z", "q", "w"];
-/// And these switch apps and open Spotlight. Refused for the racks, as in the
-/// prototype; the panel's shortcut keeps the rule it has always had.
+/// And these switch apps and open Spotlight: refused for the racks, as in the
+/// prototype, and for the panel's shortcut too since the racks went live
+/// (ت١١٧).
 const SYSTEM_KEYS: [&str; 2] = ["tab", "space"];
 
-fn reserved(action: Action, combo: &Combo) -> bool {
+fn reserved(combo: &Combo) -> bool {
     combo.mods == Mods::CMD
-        && (EDIT_KEYS.contains(&combo.key())
-            || (action.is_rack() && SYSTEM_KEYS.contains(&combo.key())))
+        && (EDIT_KEYS.contains(&combo.key()) || SYSTEM_KEYS.contains(&combo.key()))
 }
 
 /// What a known app or the system does with `combo`, as a code, or `None`.
@@ -287,7 +285,7 @@ pub fn validate(wanted: &[(Action, Combo)], voiceover: bool) -> Vec<(Action, Iss
         if combo.lacks_modifier() && !action.may_lack_modifier() {
             out.push((*action, Issue::NoModifier { accel: accel() }));
         }
-        if reserved(*action, combo) {
+        if reserved(combo) {
             out.push((*action, Issue::Reserved { accel: accel() }));
         }
         if combo.mods == Mods::OPT || combo.mods == Mods::OPT.with(Mods::SHIFT) {
@@ -345,8 +343,40 @@ fn groups(settings: &Settings, racks_live: bool) -> Vec<Vec<(Action, Combo)>> {
 
 /// The first group: everything once the racks are live and on, else the
 /// panel's shortcut alone — the racks wait for their engine, or are off.
+///
+/// A combo asked twice keeps its first: the panel's before any rack's, a
+/// rack's paste before its copy. That is the shortcut saved before the racks
+/// were live which repeats the panel's — the rule now refuses it in Settings,
+/// but a file from before has it — and it costs that rack alone, not every
+/// rack with it (المرحلة ٩، «للمراحل التالية»).
 fn wanted_with(settings: &Settings, racks_live: bool) -> Vec<(Action, Combo)> {
-    groups(settings, racks_live).swap_remove(0)
+    let mut seen = BTreeSet::new();
+    groups(settings, racks_live)
+        .swap_remove(0)
+        .into_iter()
+        .filter(|(action, combo)| {
+            let first = seen.insert(combo.clone());
+            if !first {
+                eprintln!("raff: {action:?} repeats {} and is left out", combo.accel());
+            }
+            first
+        })
+        .collect()
+}
+
+/// The racks' shortcuts `settings` asks for that are not registered now:
+/// left out at launch for repeating the panel's, or refused by macOS.
+/// Settings names them on their cards.
+pub fn rack_shortcuts_off(settings: &Settings) -> Vec<Action> {
+    if !(RACKS_LIVE && settings.racks.enabled) {
+        return Vec::new();
+    }
+    let live: BTreeSet<Action> = lock(&ACTIONS).values().copied().collect();
+    rack_shortcuts(&settings.racks)
+        .into_iter()
+        .map(|(action, _)| action)
+        .filter(|action| !live.contains(action))
+        .collect()
 }
 
 /// The shortcuts `settings` registers.
@@ -615,26 +645,34 @@ pub fn apply(wanted: &[(Action, Combo)]) -> Result<(), String> {
     }
 }
 
-/// At launch: everything `wanted`, or, if that fails, the panel's shortcut
-/// alone — the way in is not lost with a rack's. A shortcut saved before
-/// these rules is registered as saved.
+/// At launch: everything `wanted`, less what macOS will not register — each
+/// such shortcut is left out alone and the rest tried again, so the way in
+/// is never lost with a rack's, nor every rack with one. A shortcut saved
+/// before these rules is registered as saved.
 fn launch<B: Backend>(
     registry: &mut Registry<B>,
     wanted: &[(Action, Combo)],
 ) -> Result<(), String> {
-    let Err(first) = registry.apply(wanted) else {
-        return Ok(());
-    };
-    eprintln!("raff: the shortcuts could not all be registered: {first:?}");
-    let panel: Vec<_> = wanted
-        .iter()
-        .filter(|(action, _)| *action == Action::Panel)
-        .cloned()
-        .collect();
-    registry
-        .apply(&panel)
-        .map(|_| ())
-        .map_err(|e| format!("{e:?}"))
+    let mut wanted = wanted.to_vec();
+    let mut left_out = Vec::new();
+    // Each round leaves one out, so this ends.
+    for _ in 0..=wanted.len() {
+        let combo = match registry.apply(&wanted) {
+            Ok(_) => break,
+            Err(ApplyError::Unavailable(combo, why)) => {
+                eprintln!("raff: {} could not be registered: {why}", combo.accel());
+                combo
+            }
+            Err(ApplyError::Duplicate(combo)) => combo,
+        };
+        wanted.retain(|(_, c)| *c != combo);
+        left_out.push(combo.accel());
+    }
+    if left_out.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("left out: {}", left_out.join(", ")))
+    }
 }
 
 pub fn register_at_launch(wanted: &[(Action, Combo)]) {
@@ -650,12 +688,16 @@ pub fn register_at_launch(wanted: &[(Action, Combo)]) {
 
 fn dispatch(app: &tauri::AppHandle, combo: &Combo) {
     let action = lock(&ACTIONS).get(combo).copied();
+    // The key to wait for, beside the modifiers, before ⌘C or ⌘V is sent.
+    let key = || carbon::key_code(combo.key()).and_then(|code| u16::try_from(code).ok());
     match action {
         Some(Action::Panel) => crate::panel::toggle(app),
-        // Never registered before the engine (`RACKS_LIVE`, المرحلة ١١) and
-        // the chord (المرحلة ١٣).
-        Some(Action::Copy(_) | Action::Paste(_) | Action::ChordDigit(_) | Action::ChordCancel)
-        | None => {}
+        // Handed to a thread of its own at once (`rack_session::start`):
+        // the plugin holds its lock while this runs.
+        Some(Action::Copy(n)) => crate::rack_session::start(false, n, key()),
+        Some(Action::Paste(n)) => crate::rack_session::start(true, n, key()),
+        // The chord is المرحلة ١٣'s; nothing registers it yet.
+        Some(Action::ChordDigit(_) | Action::ChordCancel) | None => {}
     }
 }
 
@@ -669,11 +711,9 @@ pub enum Target {
 }
 
 /// «كشف التعارض» for a shortcut being recorded: the refusals and warnings it
-/// would meet beside رفّ's other shortcuts, then the exclusive trial if
-/// nothing refused it. Settings words them (المرحلة ١١). Sync, so on the main
-/// thread, where Carbon registers.
-///
-/// VoiceOver's warning waits for المرحلة ١١ too, with `isVoiceOverEnabled`.
+/// would meet beside رفّ's other shortcuts — VoiceOver's among them while it
+/// is on (ت٩٤) — then the exclusive trial if nothing refused it. Settings
+/// words them. Sync, so on the main thread, where Carbon registers.
 #[tauri::command]
 pub fn check_hotkey(
     window: tauri::WebviewWindow,
@@ -692,7 +732,8 @@ pub fn check_hotkey(
     };
     let combo = Combo::parse(&accel).ok_or(crate::commands::err::HOTKEY_UNAVAILABLE)?;
     let settings = crate::lock_store(&state.store).settings.clone();
-    let mut issues = check_with(&settings, action, &combo, RACKS_LIVE, false);
+    let voiceover = crate::macos::voiceover_enabled();
+    let mut issues = check_with(&settings, action, &combo, RACKS_LIVE, voiceover);
     if !issues.iter().any(Issue::refuses) {
         let trial = match REGISTRY.get() {
             Some(registry) => lock(registry).trial_exclusive(&combo),
@@ -1086,10 +1127,17 @@ mod tests {
                 "⌘{key} for a rack"
             );
         }
-        // ⌘Tab and ⌘Space join the list for the racks; the panel's shortcut
-        // keeps exactly the rule it had (no visible change, المرحلة ٩).
+        // ⌘Tab and ⌘Space: refused for the panel's shortcut too since the
+        // racks went live (ت١١٧).
         for key in ["tab", "space"] {
-            assert!(refused(&[(Action::Panel, Combo::new(Mods::CMD, key))]).is_empty());
+            let combo = Combo::new(Mods::CMD, key);
+            assert_eq!(
+                refused(&[(Action::Panel, combo.clone())]),
+                [Issue::Reserved {
+                    accel: combo.accel()
+                }],
+                "⌘{key} for the panel"
+            );
         }
         assert!(refused(&[(Action::Panel, c("super+v"))]).len() == 1);
         // With ⇧ or another modifier it is no longer the edit command.
@@ -1202,7 +1250,7 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_register_the_panel_and_wait_for_the_engine() {
+    fn the_defaults_register_the_panel_and_the_racks() {
         let s = Settings::default();
         assert_eq!(
             wanted_with(&s, false),
@@ -1222,9 +1270,10 @@ mod tests {
             wanted_with(&off, true),
             [(Action::Panel, c("shift+super+v"))]
         );
-        // And until the engine (المرحلة ١١ changes this line), nothing but
-        // the panel's shortcut is registered.
-        assert_eq!(wanted(&s), wanted_with(&s, false));
+        // The engine is here (المرحلة ١١): the racks are registered with the
+        // panel's shortcut.
+        assert_eq!(wanted(&s), wanted_with(&s, true));
+        assert_eq!(wanted(&s).len(), 7);
     }
 
     #[test]
@@ -1323,17 +1372,41 @@ mod tests {
     fn at_launch_a_rack_that_will_not_register_does_not_cost_the_panel() {
         let mut r = Registry::new(Fake::default());
         r.backend.fail.push(Combo::new(CA, "2"));
-        assert_eq!(launch(&mut r, &defaults()), Ok(()));
         assert_eq!(
-            r.live().iter().collect::<Vec<_>>(),
-            [(&c("shift+super+v"), &Action::Panel)],
+            launch(&mut r, &defaults()),
+            Err("left out: ctrl+alt+2".into()),
+            "said in the log"
+        );
+        assert_eq!(
+            r.live().get(&c("shift+super+v")),
+            Some(&Action::Panel),
             "the way in stays"
         );
-        assert_eq!(r.backend.held, [c("shift+super+v")]);
+        // That one alone is left out, not every rack with it.
+        assert_eq!(r.live().len(), 6, "{:?}", r.live());
+        assert!(!r.live().values().any(|a| *a == Action::Paste(2)));
+        assert!(r.live().values().any(|a| *a == Action::Copy(2)));
         // And all of them when all register.
         let mut r = Registry::new(Fake::default());
         assert_eq!(launch(&mut r, &defaults()), Ok(()));
         assert_eq!(r.live().len(), 7);
+    }
+
+    /// المرحلة ٩, «للمراحل التالية»: a panel shortcut saved on ⌃⌥1 before the
+    /// racks were live keeps the panel, and costs rack 1's paste alone — not
+    /// every rack, as a duplicate in one transaction would.
+    #[test]
+    fn a_panel_shortcut_saved_on_a_racks_default_costs_that_rack_alone() {
+        let s = settings_with(|s| s.hotkey = "ctrl+alt+1".into());
+        let live = wanted_with(&s, true);
+        assert_eq!(live[0], (Action::Panel, c("ctrl+alt+1")), "the panel first");
+        assert!(!live.iter().any(|(a, _)| *a == Action::Paste(1)));
+        assert!(live.contains(&(Action::Copy(1), c("ctrl+alt+shift+1"))));
+        assert_eq!(live.len(), 6);
+        let mut r = Registry::new(Fake::default());
+        assert_eq!(launch(&mut r, &live), Ok(()));
+        assert_eq!(r.live().len(), 6, "registered whole, no fallback");
+        assert_eq!(r.live().get(&c("ctrl+alt+1")), Some(&Action::Panel));
     }
 
     /// Review ١: a modifier is not a key, and a rack's shortcut holds to the

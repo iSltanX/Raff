@@ -71,6 +71,11 @@ static LAST_RESIGN_HIDE_MS: AtomicU64 = AtomicU64::new(0);
 /// ordered in (fully transparent and click-through) while "hidden" — see
 /// `present` / `conceal` — so AppKit's `isVisible` no longer answers this.
 static SHOWN: AtomicBool = AtomicBool::new(false);
+/// The panel's own NSWindow. `canBecomeKeyWindow` is replaced on the whole
+/// RawNSPanel class, which the racks' HUD is too: only this one may take
+/// the key, and only while shown (review ٧).
+static PANEL_WINDOW: std::sync::atomic::AtomicPtr<AnyObject> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// Comfortably above the AppKit resign-key -> Tauri click-up delivery gap
 /// (single-digit to low double-digit milliseconds in practice), while short
 /// enough that a deliberate, separate reopen click — which takes a human
@@ -323,6 +328,9 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     // window is transparent only so the opaque CSS surface keeps its 16pt
     // corners; a 1px line, not a shadow, separates it from what is behind.
     let panel = window.to_panel()?;
+    if let Some(ns) = ns_window(&window) {
+        PANEL_WINDOW.store(ns, Ordering::Release);
+    }
     guard_key_status();
     panel.set_level(PANEL_LEVEL);
     panel.set_style_mask(STYLE_MASK_NON_ACTIVATING_PANEL);
@@ -379,6 +387,12 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Whether the panel is presented to the user. With it shown, a rack's
+/// shortcut is the panel's to answer, and no ⌘C or ⌘V is sent (§٨.٦).
+pub fn is_shown() -> bool {
+    SHOWN.load(Ordering::Acquire)
+}
+
 /// Whether the panel may take the key: only while it is shown (ت٤٧).
 fn accepts_key(shown: bool) -> bool {
     shown
@@ -393,8 +407,9 @@ fn accepts_key(shown: bool) -> bool {
 fn guard_key_status() {
     use objc2::runtime::{AnyClass, Bool, Imp, Sel};
 
-    extern "C-unwind" fn can_become_key(_this: &AnyObject, _cmd: Sel) -> Bool {
-        Bool::new(accepts_key(SHOWN.load(Ordering::Acquire)))
+    extern "C-unwind" fn can_become_key(this: &AnyObject, _cmd: Sel) -> Bool {
+        let panel = std::ptr::eq(this, PANEL_WINDOW.load(Ordering::Acquire));
+        Bool::new(panel && accepts_key(SHOWN.load(Ordering::Acquire)))
     }
     let selector = objc2::sel!(canBecomeKeyWindow);
     let Some(class) = AnyClass::get(c"RawNSPanel") else {
@@ -718,14 +733,23 @@ mod tests {
         let class = AnyClass::get(c"RawNSPanel").unwrap();
         // Never initialised: only its answer is asked, which reads no state.
         let panel: *mut AnyObject = unsafe { msg_send![class, alloc] };
-        let asks = |shown: bool| {
+        // The racks' HUD is a RawNSPanel too (review ٧).
+        let hud: *mut AnyObject = unsafe { msg_send![class, alloc] };
+        PANEL_WINDOW.store(panel, Ordering::Release);
+        let asks = |window: *mut AnyObject, shown: bool| {
             SHOWN.store(shown, Ordering::Release);
-            let answer: Bool = unsafe { msg_send![panel, canBecomeKeyWindow] };
+            let answer: Bool = unsafe { msg_send![window, canBecomeKeyWindow] };
             answer.as_bool()
         };
-        assert!(!asks(false), "hidden, it does not take the key");
-        assert!(asks(true), "shown, it does");
+        assert!(!asks(panel, false), "hidden, it does not take the key");
+        assert!(asks(panel, true), "shown, it does");
+        assert!(
+            !asks(hud, true),
+            "the HUD never does, the panel shown or not"
+        );
+        assert!(!asks(hud, false));
         SHOWN.store(false, Ordering::Release);
+        PANEL_WINDOW.store(std::ptr::null_mut(), Ordering::Release);
         // Runtime IMPs, not Rust functions: their addresses are the identity.
         let window_answer_now = window
             .instance_method(objc2::sel!(canBecomeKeyWindow))

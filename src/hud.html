@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>رفّ</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="hud.css" />
+</head>
+<body>
+  <!-- The racks' HUD (REPORT §٧.٢): under the menu-bar glyph, never takes the
+       mouse or the key. VoiceOver hears the same words as an announcement
+       (hud.rs), since it does not read a non-activating panel. -->
+  <div class="hud" id="hud" data-tone="ok" aria-hidden="true">
+    <svg class="hud-mark" id="hud-mark" viewBox="-0.7 -1.1 6.4 4.5" aria-hidden="true">
+      <defs>
+        <clipPath id="hud-cup"><rect x="-0.4" y="1.567" width="5.8" height="1.933" /></clipPath>
+        <clipPath id="hud-t1"><rect x="4.219" y="-0.8" width="0.831" height="2.627" /></clipPath>
+        <clipPath id="hud-t2"><rect x="2.085" y="-0.8" width="0.831" height="2.627" /></clipPath>
+        <clipPath id="hud-t3"><rect x="-0.05" y="-0.8" width="0.831" height="2.627" /></clipPath>
+        <path id="hud-shadda" d="M0 0L0 1.567A1.433 1.433 0 0 0 2.5 2.523A1.433 1.433 0 0 0 5 1.567L5 0L4.269 0L4.269 1.567A0.702 0.702 0 0 1 2.865 1.567L2.865 0.5L2.135 0.5L2.135 1.567A0.702 0.702 0 0 1 0.731 1.567L0.731 0Z" />
+      </defs>
+      <use href="#hud-shadda" clip-path="url(#hud-cup)" />
+      <use class="tooth" data-tooth="1" href="#hud-shadda" clip-path="url(#hud-t1)" />
+      <use class="tooth" data-tooth="2" href="#hud-shadda" clip-path="url(#hud-t2)" />
+      <use class="tooth" data-tooth="3" href="#hud-shadda" clip-path="url(#hud-t3)" />
+    </svg>
+    <div class="hud-text">
+      <p class="hud-title" id="hud-title" dir="auto"></p>
+      <p class="hud-detail" id="hud-detail" dir="auto"></p>
+    </div>
+  </div>
+  <script type="module" src="js/hud.js"></script>
+</body>
+</html>
