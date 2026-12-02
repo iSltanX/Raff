@@ -190,6 +190,20 @@ export function filterItems(items, query, alsoMatchIds = null, nowMs = Date.now(
   });
 }
 
+/** One character through `normalizeArabic`, remembered: a text repeats a few
+ *  dozen characters, so the five replacements run once for each. Bounded, as
+ *  pasted text can bring any character. */
+const FOLDED = new Map();
+function foldChar(ch) {
+  let piece = FOLDED.get(ch);
+  if (piece === undefined) {
+    piece = normalizeArabic(ch);
+    if (FOLDED.size > 4096) FOLDED.clear();
+    FOLDED.set(ch, piece);
+  }
+  return piece;
+}
+
 /**
  * Where a normalised phrase occurs in `text` as it was copied: `[start, end)`
  * pairs of indices into `text`, for marking the match in yellow.
@@ -202,11 +216,13 @@ export function filterItems(items, query, alsoMatchIds = null, nowMs = Date.now(
 export function highlightRanges(text, phrase) {
   const needle = String(phrase ?? '');
   const source = String(text ?? '');
-  if (!needle) return [];
+  // Every drawn row is asked on every keystroke: most have no match, and the
+  // whole-text fold the filter itself uses says so at once.
+  if (!needle || !normalizeArabic(source).includes(needle)) return [];
   let folded = '';
   const from = [];
   for (let at = 0; at < source.length; at++) {
-    const piece = normalizeArabic(source[at]);
+    const piece = foldChar(source[at]);
     folded += piece;
     for (let k = 0; k < piece.length; k++) from.push(at);
   }
@@ -214,7 +230,7 @@ export function highlightRanges(text, phrase) {
   for (let hit = folded.indexOf(needle); hit !== -1; hit = folded.indexOf(needle, hit + needle.length)) {
     const start = from[hit];
     let end = from[hit + needle.length - 1] + 1;
-    while (end < source.length && normalizeArabic(source[end]) === '') end++;
+    while (end < source.length && foldChar(source[end]) === '') end++;
     ranges.push([start, end]);
   }
   return ranges;

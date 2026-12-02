@@ -4,7 +4,8 @@
 // The row (re-imagining 2026-12, phase 7; report §7.1): no type box — the
 // content says its kind (a link's domain in ink, code in mono, a picture's
 // thumbnail and size), the source and time follow it on its line, and ⌘1–9
-// stand at its end. Pinned first, then the day panels «اليوم» «أمس» «أقدم».
+// stand at its end. One timeline in the day panels «اليوم» «أمس» «أقدم», the
+// pinned marked in place, so ⌘1 stays the newest copy.
 
 import { api, on } from './store.js';
 import {
@@ -173,7 +174,12 @@ function syncActiveOption() {
  * same words twice are still two announcements. `stillWanted` lets a caller
  * drop words that went stale in between.
  */
-function announce(message, { urgent = false, stillWanted = () => true } = {}) {
+/** The pending «N results» announcement (`announceCountSoon`). */
+let countTimer = null;
+
+function announce(message, { urgent = false, stillWanted = () => true, count = false } = {}) {
+  // Anything else said meanwhile outranks a count about to be said.
+  if (!count) clearTimeout(countTimer);
   const region = urgent ? alertAnnouncerEl : feedbackAnnouncerEl;
   region.textContent = '';
   queueMicrotask(() => {
@@ -202,18 +208,15 @@ function appendText(parent, text, phrase) {
 
 /**
  * A web link as the row shows it: its host in ink, then what follows it —
- * path, query, fragment — quieter. The scheme goes; anything that is not an
- * http(s) address with a host is shown as copied.
+ * path, query, fragment — quieter. Cut from the text as copied, never through
+ * a URL parser, which would show «/wiki/رف» as «%D8%B1…» and an Arabic domain
+ * in punycode. Only the scheme goes; anything that is not one http(s) address
+ * on one line is shown as copied.
  */
 function linkParts(text) {
-  try {
-    const url = new URL(text.trim());
-    if (!/^https?:$/u.test(url.protocol) || !url.host) return null;
-    const rest = `${url.pathname === '/' ? '' : url.pathname}${url.search}${url.hash}`;
-    return { host: url.host, rest };
-  } catch {
-    return null;
-  }
+  const match = /^https?:\/\/([^\s/?#]+)(\S*)$/iu.exec(String(text ?? '').trim());
+  if (!match) return null;
+  return { host: match[1], rest: match[2] === '/' ? '' : match[2] };
 }
 
 const BRAND = Symbol('brand-mark');
@@ -354,7 +357,7 @@ function buildContent(row, item, phrase) {
     size.className = 'image-size';
     // The thumbnail already says it to a screen reader («صورة ١٢٠٠×٨٠٠»).
     size.setAttribute('aria-hidden', 'true');
-    size.textContent = arabicDigits(item.text);
+    appendText(size, arabicDigits(item.text), phrase);
     const missing = document.createElement('span');
     missing.className = 'preview-missing';
     missing.textContent = unavailableNote(item.id);
@@ -394,11 +397,27 @@ function buildContent(row, item, phrase) {
   return title;
 }
 
+/** Where the phrase, or failing it an app «من:» named, occurs in a source. */
+function sourceRanges(source, phrase, apps) {
+  const byPhrase = phrase ? highlightRanges(source, phrase) : [];
+  if (byPhrase.length > 0) return byPhrase;
+  for (const app of apps) {
+    const ranges = highlightRanges(source, app);
+    if (ranges.length > 0) return ranges;
+  }
+  return [];
+}
+
 /** «المصدر · الوقت», right after the content. A screen reader hears a comma
  *  where the eye sees the dot. */
-function buildMeta(item) {
+function buildMeta(item, phrase, apps) {
   const meta = document.createElement('span');
   meta.className = 'row-meta';
+  // Where the content ends, for the ear: the eye has the gap.
+  const after = document.createElement('span');
+  after.className = 'sr-only';
+  after.textContent = '، ';
+  meta.append(after);
   if (item.isPinned) {
     // Pinned, marked in place for the eye; «مثبّت» is said at the row's start.
     const flag = document.createElement('span');
@@ -411,7 +430,8 @@ function buildMeta(item) {
     const source = document.createElement('span');
     source.className = 'row-source';
     source.dir = 'auto';
-    source.textContent = item.sourceApp;
+    // A row found by its app («من: Safari», or the phrase itself) shows why.
+    appendMarked(source, item.sourceApp, sourceRanges(item.sourceApp, phrase, apps));
     const dot = document.createElement('span');
     dot.className = 'row-dot';
     dot.setAttribute('aria-hidden', 'true');
@@ -428,7 +448,7 @@ function buildMeta(item) {
   return meta;
 }
 
-function buildRow(item, index, phrase = '') {
+function buildRow(item, index, phrase = '', apps = []) {
   const row = document.createElement('div');
   row.className = 'row';
   row.id = `raff-option-${index + 1}`;
@@ -437,6 +457,10 @@ function buildRow(item, index, phrase = '') {
   row.setAttribute('role', 'option');
   row.setAttribute('aria-selected', String(item.id === selectedId));
   if (index < QUICK_SLOTS) row.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
+  // Counted in the whole list, as ⌘1–9 and the announced count are — not
+  // within its day panel, which is a group of the listbox.
+  row.setAttribute('aria-posinset', String(index + 1));
+  row.setAttribute('aria-setsize', String(visible.length));
   if (item.id === selectedId) row.classList.add('selected');
   // Pinned is a row STATE (a pin mark beside its source, and the pin button
   // on hover says it with aria-pressed), so it keeps its place in time.
@@ -455,7 +479,7 @@ function buildRow(item, index, phrase = '') {
   }
   const line = document.createElement('div');
   line.className = 'row-line';
-  line.append(buildContent(row, item, phrase), buildMeta(item));
+  line.append(buildContent(row, item, phrase), buildMeta(item, phrase, apps));
 
   // A pinned item's name, above what it holds, in one column with it (IMP-07).
   if (item.isPinned && item.label) {
@@ -476,15 +500,14 @@ function buildRow(item, index, phrase = '') {
 
   // ── ⌘1–9 always on the row, quiet (report §7.1). Keys are Latin, as
   // printed on the key, and isolated from the Arabic around them.
-  const parts = [preview];
-  if (index < QUICK_SLOTS) {
-    const slot = document.createElement('kbd');
-    slot.className = 'row-index';
-    slot.dir = 'ltr';
-    slot.setAttribute('aria-hidden', 'true');
-    slot.textContent = `⌘${index + 1}`;
-    parts.push(slot);
-  }
+  // Past the ninth the slot stays, empty, so every row's end lines up and the
+  // hover buttons cover the same room on each.
+  const slot = document.createElement('kbd');
+  slot.className = 'row-index';
+  slot.dir = 'ltr';
+  slot.setAttribute('aria-hidden', 'true');
+  slot.textContent = index < QUICK_SLOTS ? `⌘${index + 1}` : '';
+  const parts = [preview, slot];
 
   // ── the mouse's buttons, over the row's end on hover. The keyboard has the
   // same actions on ⌥P, ⌘⌫, ⌥↑↓ and in the preview, so they stay out of the
@@ -492,6 +515,9 @@ function buildRow(item, index, phrase = '') {
   const actions = document.createElement('div');
   actions.className = 'row-actions';
   actions.setAttribute('aria-hidden', 'true');
+  // A press never takes the focus from the search: it would land inside a
+  // part of the page hidden from a screen reader.
+  actions.addEventListener('mousedown', (e) => e.preventDefault());
 
   const pinBtn = document.createElement('button');
   pinBtn.type = 'button';
@@ -594,6 +620,7 @@ function isGrid() {
 
 function buildCard(row, item, index) {
   row.classList.add('is-card');
+  // posinset/setsize are set by buildRow before it hands the card over.
   const media = document.createElement('div');
   media.className = 'card-media';
   const missing = document.createElement('span');
@@ -848,7 +875,7 @@ function renderList() {
   }
 
   setListStructure(true);
-  const phrase = parseQuery(query).text;
+  const { text: phrase, sources: apps } = parseQuery(query);
   const fragment = document.createDocumentFragment();
   // The «مثبّت» filter is arranged, not dated, and the images grid would
   // lose its three columns to a heading: neither has day panels.
@@ -856,7 +883,7 @@ function renderList() {
   let panel = null;
   let panelKey = null;
   visible.forEach((item, index) => {
-    const row = buildRow(item, index, phrase);
+    const row = buildRow(item, index, phrase, apps);
     if (!panels) {
       fragment.append(row);
       return;
@@ -1008,13 +1035,17 @@ function renderCaptureStrip() {
   // with its words in it is not reliably read — so its words go through the
   // permanent regions: alert when رفّ stopped, status otherwise.
   if (status.text === shownStripText && !captureStripEl.hidden) return;
-  shownStripText = status.text;
   captureStripEl.hidden = false;
   captureStripEl.dataset.tone = status.tone;
-  announce(status.text, {
-    urgent: status.tone === 'danger',
-    stillWanted: () => shownStripText === status.text,
-  });
+  // Said only to a panel on screen: a hidden one is still laid out. Until it
+  // is said, it counts as not shown, so the first render on screen says it.
+  if (isShown) {
+    shownStripText = status.text;
+    announce(status.text, {
+      urgent: status.tone === 'danger',
+      stillWanted: () => shownStripText === status.text,
+    });
+  }
   document.getElementById('capture-strip-icon').replaceChildren(createIcon(status.icon));
   document.getElementById('capture-strip-text').textContent = status.text;
   const action = document.getElementById('capture-strip-action');
@@ -1105,6 +1136,8 @@ function syncShortcutBar() {
       ? [
           ['↑↓', 'تنقّل'],
           ['↵', 'اختيار'],
+          ['⌘C', 'نسخ'],
+          ['⌥P', selected.isPinned ? 'إلغاء التثبيت' : 'تثبيت'],
           ['Esc', 'مسح البحث'],
         ]
       : [['Esc', 'مسح البحث']];
@@ -1908,6 +1941,8 @@ async function askForDeepMatches(forQuery) {
     if (token !== deepSearchToken) return;
     deepMatches = { query: forQuery, ids: new Set(ids) };
     render();
+    // What Rust found widens the count: say it once typing has paused.
+    if (query === forQuery) announceCountSoon();
   } catch (err) {
     diag('search:deep-failed', err);
   }
@@ -2652,8 +2687,9 @@ window.addEventListener('keydown', (e) => {
     undoLastDelete();
     return;
   }
+  // With a query too (phase 7): the row's buttons left the tab order, so in
+  // search these keys are the keyboard's only way to the item.
   if (
-    !query &&
     selectedId &&
     e.altKey &&
     !e.metaKey &&
@@ -2667,7 +2703,6 @@ window.addEventListener('keydown', (e) => {
   }
   // By the key's place (`code`), as ⌥P: the same key in every layout.
   if (
-    !query &&
     selectedId &&
     e.altKey &&
     !e.metaKey &&
@@ -2681,9 +2716,11 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.key === 'Backspace') {
     // A text field (the search input) owns ⌘⌫ for native delete-to-start while
-    // it contains a query. With an empty query, the contextual selected-row
-    // delete is genuinely enabled even while search retains DOM focus.
-    if (query || (isWritable(document.activeElement) && searchEl.value.length > 0)) return;
+    // there is text before its caret. With the caret at the start (or no
+    // query), ⌘⌫ deletes nothing there, so it deletes the selected row — in
+    // search too, now that the row's own button is out of the tab order.
+    const caretAtStart = searchEl.selectionStart === 0 && searchEl.selectionEnd === 0;
+    if (searchEl.value.length > 0 && !caretAtStart) return;
     e.preventDefault();
     // Held down, each repeat would delete the next row and make the previous
     // delete final, leaving «تراجع» only the last one.
@@ -2768,9 +2805,7 @@ window.addEventListener('keydown', (e) => {
       return;
   }
   if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyC') {
-    // Search mode deliberately exposes only navigation, Choose and Clear.
-    // Do not leave an undisclosed row-copy action live behind that toolbar.
-    if (query) return;
+    // In search too (phase 7), as ⌥P and ⌘⌫: the keyboard's way to the item.
     // Preserve native copy for an actual text selection in the search field.
     // With no selection, ⌘C remains Raff's fast copy-item shortcut even though
     // the panel deliberately keeps search focused while it is open.
@@ -2799,7 +2834,6 @@ window.addEventListener('keydown', (e) => {
 /** How many results a search found, said once typing has paused. */
 const RESULTS = ['نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة'];
 const COUNT_PAUSE_MS = 400;
-let countTimer = null;
 
 function announceCountSoon() {
   clearTimeout(countTimer);
@@ -2808,6 +2842,7 @@ function announceCountSoon() {
     if (!asked.trim() || phase !== 'ready') return;
     announce(visible.length ? arabicCount(visible.length, RESULTS) : 'لا نتائج', {
       stillWanted: () => query === asked,
+      count: true,
     });
   }, COUNT_PAUSE_MS);
 }
@@ -2847,6 +2882,8 @@ on('panel://shown', async () => {
   searchEl.value = '';
   selectedId = null;
   clearTimeout(countTimer);
+  // The strip says itself again to whoever opens the panel now.
+  shownStripText = null;
   resetPreview();
   setFilter('all');
   setQuickSlotsVisible(false);

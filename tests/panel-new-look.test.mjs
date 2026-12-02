@@ -92,3 +92,27 @@ test('the settings icon is a gear, not sliders that read as a filter', () => {
   assert.match(svg, /<circle/u);
   assert.doesNotMatch(svg, /M2 4\.5h6\.5/u);
 });
+
+// From the independent UI and accessibility reviews (phase 7).
+test('hover buttons take room from the line, so source and time are never cut mid-word', () => {
+  assert.match(panel, /\.row:hover \.row-preview,\s*\.row:focus-within \.row-preview\s*\{[^}]*padding-inline-end:\s*28px;/u);
+  assert.match(
+    panel,
+    /\.row\.has-reorder:hover \.row-preview,\s*\.row\.has-reorder:focus-within \.row-preview\s*\{[^}]*padding-inline-end:\s*88px;/u
+  );
+});
+
+test('the line’s quiet text takes --ink-2 on the hover tone, where --ink-3 falls under AA in Light', () => {
+  const over = (base, alpha) => {
+    const [r, g, b] = [1, 3, 5].map((at) => parseInt(base.slice(at, at + 2), 16));
+    return `#${[r, g, b].map((c) => Math.round(c * (1 - alpha)).toString(16).padStart(2, '0')).join('')}`;
+  };
+  const hover = over(token(LIGHT, '--bg-glass'), 0.045);
+  assert.ok(contrast(token(LIGHT, '--ink-3'), hover) < 4.5, 'the reason for the rule still holds');
+  assert.ok(contrast(token(LIGHT, '--ink-2'), hover) >= 4.5);
+  assert.match(panel, /\.row:hover \.row-meta,\s*\.row:hover \.row-time,\s*\.row:hover \.link-rest\s*\{[^}]*color:\s*var\(--ink-2\);/u);
+});
+
+test('a day panel’s name starts where the rows’ text does', () => {
+  assert.match(rule('.day-head') ?? '', /padding:\s*var\(--space-12\) calc\(var\(--space-8\) \+ 1px\) var\(--space-4\);/u);
+});

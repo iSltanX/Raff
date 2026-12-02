@@ -111,6 +111,20 @@ test('panel: the new rows, day panels, search and announcements', async (t) => {
     });
   });
 
+  await t.test('each option says its place in the whole list, not in its day panel', () => {
+    const rows = [...list.querySelectorAll('.row')];
+    rows.forEach((r, index) => {
+      assert.equal(r.getAttribute('aria-posinset'), String(index + 1), r.dataset.id);
+      assert.equal(r.getAttribute('aria-setsize'), String(rows.length));
+    });
+  });
+
+  await t.test('the ear hears where the content ends: a comma before the source', () => {
+    const meta = row('t1').querySelector('.row-meta');
+    assert.equal(meta.firstElementChild.className, 'sr-only');
+    assert.equal(meta.firstElementChild.textContent, '، ');
+  });
+
   await t.test('the hover buttons are the mouse’s: out of the tab order and the accessibility tree', () => {
     const actions = row('t1').querySelector('.row-actions');
     assert.equal(actions.getAttribute('aria-hidden'), 'true');
@@ -137,12 +151,16 @@ test('panel: the new rows, day panels, search and announcements', async (t) => {
   await t.test('«من:» narrows by the app, and a day word by the day', async () => {
     await type('من: Safari');
     assert.deepEqual(ids(), ['l1', 'y1']);
-    assert.equal(list.querySelectorAll('mark').length, 0, 'an app is no phrase to mark');
+    // Found by their app: the app is what is marked, and nothing else.
+    assert.deepEqual(
+      [...list.querySelectorAll('mark')].map((mark) => [mark.closest('.row').dataset.id, mark.parentElement.className, mark.textContent]),
+      [['l1', 'row-source', 'Safari'], ['y1', 'row-source', 'Safari']]
+    );
     await type('أمس');
     assert.deepEqual(ids(), ['y1']);
     await type('من: Safari github');
     assert.deepEqual(ids(), ['y1']);
-    assert.deepEqual([...row('y1').querySelectorAll('mark')].map((mark) => mark.textContent), ['github']);
+    assert.deepEqual([...row('y1').querySelectorAll('mark')].map((mark) => mark.textContent), ['github', 'Safari']);
   });
 
   await t.test('no results says what was searched and how to search', async () => {

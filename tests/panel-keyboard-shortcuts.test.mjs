@@ -322,20 +322,27 @@ test('panel keyboard contract: navigation, actions, search routing, and native e
     const cut = press(dom, { key: 'x', code: 'KeyX', metaKey: true });
     const paste = press(dom, { key: 'v', code: 'KeyV', metaKey: true });
     search.setSelectionRange(search.value.length, search.value.length);
-    const hiddenCopy = press(dom, { key: 'c', code: 'KeyC', metaKey: true });
-    const hiddenPin = press(dom, { key: 'p', code: 'KeyP', altKey: true });
-    const hiddenDelete = press(dom, { key: 'Backspace', metaKey: true });
+    const caretDelete = press(dom, { key: 'Backspace', metaKey: true });
     await flush();
 
     assert.equal(copy.defaultPrevented, false, '⌘C remains native while editing search');
     assert.equal(selectAll.defaultPrevented, false, '⌘A remains native while editing search');
     assert.equal(cut.defaultPrevented, false, '⌘X remains native while editing search');
     assert.equal(paste.defaultPrevented, false, '⌘V remains native while editing search');
-    assert.equal(hiddenCopy.defaultPrevented, false, 'collapsed-caret ⌘C stays inert/native in search');
-    assert.equal(hiddenPin.defaultPrevented, false, 'undisclosed ⌥P is disabled in search');
-    assert.equal(hiddenDelete.defaultPrevented, false, 'undisclosed ⌘⌫ is disabled in search');
-    assert.equal(fake.invokeCount('copy_item'), copiesBefore, 'search copy never copies a clipboard row');
+    assert.equal(caretDelete.defaultPrevented, false, '⌘⌫ deletes the typed text while text precedes the caret');
+    assert.equal(fake.invokeCount('copy_item'), copiesBefore, 'copying selected search text never copies a row');
     assert.equal(fake.invokeCount('toggle_pin'), pinsBefore, 'editing shortcuts never pin a row');
+
+    // Phase 7: the row's buttons left the tab order, so in search the keys
+    // the footer shows are the keyboard's way to the item — ⌘C with no text
+    // selected, and ⌥P.
+    const rowCopy = press(dom, { key: 'c', code: 'KeyC', metaKey: true });
+    const rowPin = press(dom, { key: 'p', code: 'KeyP', altKey: true });
+    await flush();
+    assert.equal(rowCopy.defaultPrevented, true);
+    assert.equal(fake.invokeCount('copy_item'), copiesBefore + 1, 'collapsed-caret ⌘C copies the selected result');
+    assert.equal(rowPin.defaultPrevented, true);
+    assert.equal(fake.invokeCount('toggle_pin'), pinsBefore + 1, '⌥P pins the selected result');
 
     setSearch(dom, '');
   });

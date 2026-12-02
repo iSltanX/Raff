@@ -265,7 +265,8 @@ mark {
   display: flex;
   align-items: center;
   gap: var(--space-8);
-  padding: var(--space-12) var(--space-4) var(--space-4);
+  /* Its name starts where the rows' text does: their 8 padding and 1 edge. */
+  padding: var(--space-12) calc(var(--space-8) + 1px) var(--space-4);
   font-size: var(--text-small);
   line-height: var(--line-tight);
   color: var(--ink-3);
@@ -489,6 +490,29 @@ mark {
   pointer-events: auto;
 }
 
+/* The buttons cover the ⌘ slot (24 + its 8 gap) and some of the line: the
+   line gives that much room up, so its text ends in «…» and its source and
+   time stay whole, never cut mid-word. Two buttons: 4 + 2 × 28 + 2 + 4 from
+   the edge = 66, less the slot's 33 = 28 (on the grid). Four in «مثبّت»: 126,
+   so 88. */
+.row:hover .row-preview,
+.row:focus-within .row-preview {
+  padding-inline-end: 28px;
+}
+
+.row.has-reorder:hover .row-preview,
+.row.has-reorder:focus-within .row-preview {
+  padding-inline-end: 88px;
+}
+
+/* On the hover tone --ink-3 reads at 4.47:1 in Light, under AA: the line's
+   quiet parts take --ink-2 there. */
+.row:hover .row-meta,
+.row:hover .row-time,
+.row:hover .link-rest {
+  color: var(--ink-2);
+}
+
 .row-action {
   display: grid;
   place-items: center;
@@ -601,7 +625,8 @@ mark {
 }
 
 .state-title {
-  font-family: var(--font-heading);
+  /* A searched Latin word in «لا نتائج تطابق «…»» is Inter, as everywhere. */
+  font-family: 'Raff Latin', var(--font-heading);
   font-size: var(--text-title);
   font-weight: 600;
   line-height: var(--line-title);
