@@ -13,6 +13,7 @@ import {
   hotkeyFromEvent,
   hotkeyRefusal,
   rackShortcutList,
+  racksEmptiedLine,
   settingsFromBackup,
 } from './logic.js';
 import { ACCESSIBILITY, ALERT, CAPTURE_OFF, CLEAR, KEYBOARD, LOCK, PAUSE, createIcon } from './icons.js';
@@ -1714,6 +1715,7 @@ el('import-backup').addEventListener('click', () =>
     const { patch, hotkey, rackShortcuts } = settingsFromBackup(settings, result.settings ?? {}, {
       racksInFile: result.racksInFile !== false,
     });
+    const racksBefore = racksOf(settings);
     const applied = Object.keys(patch).length > 0 ? await save(() => patch) : true;
     const hotkeyApplied = hotkey ? await save(() => ({ hotkey })) : true;
     // The racks' shortcuts last, after the panel's (ت١١٨).
@@ -1723,6 +1725,9 @@ el('import-backup').addEventListener('click', () =>
     let settingsLine = applied
       ? 'وطُبّقت تفضيلاته، وبقي الالتقاط والخصوصية والاحتفاظ كما هنا.'
       : 'ولم تُطبَّق تفضيلاته.';
+    // What its racks emptied here, the locked ones too (ت١٤٣(٤)).
+    const emptied = applied ? racksEmptiedLine(racksBefore, patch.racks) : '';
+    if (emptied) settingsLine += ` ${emptied}`;
     if (!hotkeyApplied) settingsLine += ' ولم يُطبَّق اختصاره.';
     if (refusedRacks.length === 1) {
       settingsLine += ` ولم يُطبَّق اختصارا ${rackName(refusedRacks[0])}.`;

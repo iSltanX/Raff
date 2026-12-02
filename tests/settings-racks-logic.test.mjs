@@ -7,6 +7,7 @@ import {
   defaultRackShortcuts,
   hotkeyRefusal,
   rackShortcutList,
+  racksEmptiedLine,
   settingsFromBackup,
 } from '../src/js/logic.js';
 
@@ -41,6 +42,19 @@ test('the racks default to ⌃⌥N to paste and ⌃⌥⇧N to copy, nine of them
   assert.deepEqual(list[0], { copy: 'alt+shift+super+1', paste: 'alt+super+1' });
   assert.deepEqual(list[1], defaultRackShortcuts(2), 'a missing rack has its defaults');
   assert.deepEqual(rackShortcutList(undefined), nine());
+});
+
+// ت١٤٣(٤): what a file's racks empty here is said in the import's line.
+test('racksEmptiedLine: fewer racks, or racks off, say what was emptied', () => {
+  const five = { enabled: true, count: 5 };
+  assert.equal(racksEmptiedLine(five, undefined), '', 'nothing of the racks changed');
+  assert.equal(racksEmptiedLine(five, { count: 7 }), '', 'more racks empty none');
+  assert.equal(racksEmptiedLine(five, { restoreClipboard: false }), '');
+  assert.equal(racksEmptiedLine(five, { count: 4 }), 'وعدد الرفوف في الملف ٤، فأُفرغ الرفّ ٥.');
+  assert.equal(racksEmptiedLine(five, { count: 3 }), 'وعدد الرفوف في الملف ٣، فأُفرغ الرفّان ٤ و٥.');
+  assert.equal(racksEmptiedLine({ enabled: true, count: 9 }, { count: 3 }), 'وعدد الرفوف في الملف ٣، فأُفرغت الرفوف من ٤ إلى ٩.');
+  assert.equal(racksEmptiedLine(five, { enabled: false }), 'والرفوف معطّلة في الملف، فعُطّلت هنا وأُفرغت كلها.');
+  assert.equal(racksEmptiedLine({ enabled: false, count: 5 }, { count: 3 }), '', 'racks already off hold nothing');
 });
 
 test('settingsFromBackup: an old file without racks changes none of them', () => {

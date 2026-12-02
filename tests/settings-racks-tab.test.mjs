@@ -470,5 +470,25 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.doesNotMatch(byId('backup-status').textContent, /الرفّ ١|الرفّ ٤/u);
   });
 
+  // ت١٤٣(٤): a file with fewer racks empties those past its count, and the
+  // import's line says so.
+  await t.test('a backup with fewer racks says which it emptied', async () => {
+    const here = structuredClone(fake.state.settings);
+    assert.equal(here.racks.count, 5, 'five racks by now, from the count test above');
+    fake.importNext({
+      imported: true,
+      added: 0,
+      skipped: 0,
+      settings: { ...here, racks: { ...here.racks, count: 2 } },
+      racksInFile: true,
+    });
+    await click('import-backup');
+    assert.deepEqual(saves().at(-1), { racks: { count: 2 } });
+    assert.match(
+      byId('backup-status').textContent,
+      /وطُبّقت تفضيلاته.*وعدد الرفوف في الملف ٢، فأُفرغت الرفوف من ٣ إلى ٥\./u
+    );
+  });
+
   assert.deepEqual(uncaught, []);
 });

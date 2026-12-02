@@ -606,3 +606,21 @@ export function settingsFromBackup(current, file, { racksInFile = true } = {}) {
   const differs = listed.some((keys, i) => !sameKeys(keys, here[i]));
   return { patch, hotkey, rackShortcuts: differs ? listed : null };
 }
+
+/**
+ * What an imported file's racks empty here, for the import's own line
+ * (ت١١٦، ت١٤٣(٤)): racks turned off empty every one, fewer racks empty those
+ * past the new count — the locked ones too. '' when none is emptied.
+ * `before` is the racks as they were; `patchRacks` what the import saved.
+ */
+export function racksEmptiedLine(before, patchRacks) {
+  if (!patchRacks || before?.enabled === false) return '';
+  if (patchRacks.enabled === false) return 'والرفوف معطّلة في الملف، فعُطّلت هنا وأُفرغت كلها.';
+  const count = patchRacks.count;
+  if (!Number.isInteger(count) || !(count < before.count)) return '';
+  const [first, last] = [count + 1, before.count];
+  let what = `أُفرغت الرفوف من ${arabicDigits(first)} إلى ${arabicDigits(last)}`;
+  if (first === last) what = `أُفرغ الرفّ ${arabicDigits(first)}`;
+  else if (last === first + 1) what = `أُفرغ الرفّان ${arabicDigits(first)} و${arabicDigits(last)}`;
+  return `وعدد الرفوف في الملف ${arabicDigits(count)}، ف${what}.`;
+}
