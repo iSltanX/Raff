@@ -619,37 +619,34 @@ mod tests {
     }
 
     /// The policy above, held in every module rather than only for the store
-    /// (RAFF-AUD-004): production code never unwraps a lock it takes.
+    /// (RAFF-AUD-004): production code never unwraps a lock it takes. Every
+    /// `.rs` file in `src/` is read, so a module added later is held to it
+    /// too; a file only a test declares (`#[cfg(test)]` and `#[path]`) is not
+    /// production code.
     #[test]
     fn no_production_code_unwraps_a_lock() {
-        let modules = [
-            ("commands.rs", include_str!("commands.rs")),
-            ("diagnostics.rs", include_str!("diagnostics.rs")),
-            ("hotkeys.rs", include_str!("hotkeys.rs")),
-            ("macos.rs", include_str!("macos.rs")),
-            ("main.rs", include_str!("main.rs")),
-            ("monitor.rs", include_str!("monitor.rs")),
-            ("panel.rs", include_str!("panel.rs")),
-            ("paste.rs", include_str!("paste.rs")),
-            ("racks.rs", include_str!("racks.rs")),
-            ("rack_disk.rs", include_str!("rack_disk.rs")),
-            ("rack_locked.rs", include_str!("rack_locked.rs")),
-            ("rack_wipe.rs", include_str!("rack_wipe.rs")),
-            ("report.rs", include_str!("report.rs")),
-            ("report_image.rs", include_str!("report_image.rs")),
-            ("startup_trace.rs", include_str!("startup_trace.rs")),
-            ("storage.rs", include_str!("storage.rs")),
-            ("tray.rs", include_str!("tray.rs")),
-            ("updater.rs", include_str!("updater.rs")),
-        ];
-        for (name, source) in modules {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let sources: Vec<(String, String)> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
+            .map(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                (name, std::fs::read_to_string(&path).unwrap())
+            })
+            .collect();
+        let test_only: Vec<String> = sources
+            .iter()
+            .flat_map(|(_, source)| source.split("#[cfg(test)]\n#[path = \"").skip(1))
+            .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+            .collect();
+        assert!(test_only.iter().any(|name| name == "locked_rack_fake.rs"));
+        let mut read = 0;
+        for (name, source) in sources.iter().filter(|(name, _)| !test_only.contains(name)) {
             // Up to the first test module — not the first `#[cfg(test)]`, which
             // may be a one-line test hook inside production code.
             let production = source.split("\n#[cfg(test)]\nmod ").next().unwrap();
-            assert!(
-                production.len() < source.len(),
-                "{name} has a test module to stop at"
-            );
             let compact: String = production.chars().filter(|c| !c.is_whitespace()).collect();
             for raw in [".lock().unwrap()", ".lock().expect("] {
                 assert!(
@@ -657,7 +654,9 @@ mod tests {
                     "{name} still takes a lock with `{raw}`"
                 );
             }
+            read += 1;
         }
+        assert!(read >= 30, "only {read} modules read in {}", dir.display());
     }
 
     #[test]
