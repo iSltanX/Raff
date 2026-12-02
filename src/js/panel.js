@@ -1238,9 +1238,10 @@ document.fonts?.ready?.then(() => fitLegend()).catch(() => {});
 //
 // The engine is phase 11's. Until it registers the racks' shortcuts they
 // reach the panel's own keydown; once it does, Rust takes them first and
-// says so with `raff://rack-key` while the panel is up (the contract in
-// side-session notes, phase12-engine-contract.md). The paste itself goes
-// through `api.pasteFromRack`, which phase 11 adds with its command.
+// says so with `raff://rack-shortcut` while the panel is up (phase 11's
+// `hud.rs`: `{ kind: 'copy' | 'paste', n }`, and no key sent). The paste
+// itself goes through `api.pasteFromRack`, asked of phase 11 with its
+// command (side-session notes, phase12-engine-contract.md).
 
 /** More than this, and the folders show their numbers only. */
 const RACK_CHIPS_WITH_TEXT = 3;
@@ -3770,8 +3771,9 @@ on('panel://shown', async () => {
 // send one word per repeat, those that follow each other closely are one.
 const RACK_KEY_REPEAT_MS = 400;
 let lastRackKey = { key: '', at: 0 };
-on('raff://rack-key', (event) => {
-  const { action, n } = event?.payload ?? {};
+on('raff://rack-shortcut', (event) => {
+  // Phase 11 names the deed `kind` (`hud.rs`, `Event::PanelKey`).
+  const { kind: action, n } = event?.payload ?? {};
   if (!isShown) return;
   const key = `${action}:${n}`;
   const at = Date.now();

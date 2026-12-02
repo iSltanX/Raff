@@ -8,7 +8,7 @@
 //   - علاج تعثّر المهمة ٣ (ت١١٢): وصفّ محدّد، يعرض كل ملفّ اختصار الوضع عليه،
 //     لا اختصار اللصق.
 //   - اختصار النسخ إلى رفّ، والصف محدّد في اللوحة، يضع الصف عليه
-//     (`put_on_rack`)، من المفتاح نفسه أو من `raff://rack-key` حين يأخذه Rust.
+//     (`put_on_rack`)، من المفتاح نفسه أو من `raff://rack-shortcut` حين يأخذه Rust (المرحلة ١١).
 //   - النقر يلصق من الرفّ، واختصار اللصق كذلك، عبر المحرّك (المرحلة ١١).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -128,9 +128,9 @@ test('panel: the racks sit above the footer, and take a row from history', async
     assert.equal(fake.invokeCount('paste_item'), 0, 'nothing pasted');
   });
 
-  await t.test('Rust’s word for the same key does the same (`raff://rack-key`)', async () => {
+  await t.test('Rust’s word for the same key does the same (`raff://rack-shortcut`, phase 11’s own)', async () => {
     const before = fake.invokeCount('put_on_rack');
-    fake.emit('raff://rack-key', { action: 'copy', n: 1 });
+    fake.emit('raff://rack-shortcut', { kind: 'copy', n: 1 });
     await flush(10);
     assert.equal(fake.invokeCount('put_on_rack'), before + 1);
     assert.deepEqual(fake.invocationArgs('put_on_rack').at(-1), { n: 1, id: 'a' });
@@ -193,7 +193,7 @@ test('panel: the racks sit above the footer, and take a row from history', async
     await flush(6);
     assert.deepEqual(fake.invocationArgs('paste_from_rack').at(-1), { n: 1, plain: false });
     const count = fake.invokeCount('paste_from_rack');
-    fake.emit('raff://rack-key', { action: 'paste', n: 2 });
+    fake.emit('raff://rack-shortcut', { kind: 'paste', n: 2 });
     await flush(6);
     assert.equal(fake.invokeCount('paste_from_rack'), count + 1);
   });
@@ -278,19 +278,19 @@ test('panel: the racks sit above the footer, and take a row from history', async
     const count = () => fake.invokeCount('paste_from_rack');
     fake.emit('panel://hidden');
     let before = count();
-    fake.emit('raff://rack-key', { action: 'paste', n: 2 });
+    fake.emit('raff://rack-shortcut', { kind: 'paste', n: 2 });
     await flush(6);
     assert.equal(count(), before, 'not while hidden');
     fake.emit('panel://shown');
     await flush(10);
     before = count();
-    fake.emit('raff://rack-key', { action: 'paste', n: 7 });
-    fake.emit('raff://rack-key', { action: 'cut', n: 2 });
+    fake.emit('raff://rack-shortcut', { kind: 'paste', n: 7 });
+    fake.emit('raff://rack-shortcut', { kind: 'cut', n: 2 });
     await flush(6);
     assert.equal(count(), before, 'no such rack, no such deed');
-    fake.emit('raff://rack-key', { action: 'paste', n: 2 });
+    fake.emit('raff://rack-shortcut', { kind: 'paste', n: 2 });
     await flush(6);
-    fake.emit('raff://rack-key', { action: 'paste', n: 2 });
+    fake.emit('raff://rack-shortcut', { kind: 'paste', n: 2 });
     await flush(6);
     assert.equal(count(), before + 1, 'a held key is one press');
   });
