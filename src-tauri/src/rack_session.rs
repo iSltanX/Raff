@@ -28,6 +28,12 @@
 //! app marks nothing of its own, so the lab's guard has no product form. And
 //! a quit by signal (`kill`) is not flushed: only رفّ's own quit is.
 //!
+//! **A locked rack** (المرحلة ١٣ب): a copy is sealed as it lands, never
+//! asking, and its text is never said («••••»). A paste opens it first —
+//! the owner is asked once per session, and a cancel touches nothing — then
+//! goes out as any paste does, marked `ConcealedType` and `TransientType`, and
+//! is cleared after `wipe_after` if nothing was written since (ت١٠٩).
+//!
 //! The lab's fourteen review fixes come with their tests: the deferred
 //! deadline (١), the user's copy between pastes (٣), a failed restore called
 //! a failure (٤), the pending restore flushed at quit (٥), the provider kept
@@ -44,10 +50,12 @@ use std::time::{Duration, Instant};
 use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 
+use crate::locked_rack::Error as LockError;
 use crate::macos::{FocusedField, FrontApp, PasteAccess, KEY_C, KEY_V};
 use crate::monitor::OwnWrites;
 use crate::pb_snapshot::{self as pb, Budget, Provider, SnapError, Snapshot};
-use crate::racks::{RackContent, RackStore};
+use crate::racks::{RackContent, RackStore, LOCKED_GLIMPSE};
+use crate::storage::RackKind;
 
 // ─── The session ─────────────────────────────────────────────────────────────
 
@@ -402,12 +410,47 @@ pub enum Why {
     Concealed,
     WriteFailed,
     RestoreFailed,
+    /// The owner dismissed the confirmation to open a locked rack.
+    LockCancelled,
+    /// The owner could not be confirmed.
+    LockNotConfirmed,
+    /// A locked rack sealed on another Mac, a restored copy, or under keys
+    /// this Mac no longer holds: it opens nowhere here.
+    LockedElsewhere(u8),
+    /// A locked rack whose sealed bytes or keys changed on disk.
+    LockDamaged(u8),
+    /// This Mac's Secure Enclave would not open a key raff had checked.
+    LockUnusable(u8),
+    /// No Secure Enclave here: a locked rack takes nothing.
+    LockUnavailable,
+    /// Anything else about a locked rack.
+    LockFailed,
 }
 
 /// The rack asked for holds nothing (`paste_from_rack`, المرحلة ١٢).
 pub const RACK_EMPTY: &str = "raff/rack-empty";
 /// The racks need Accessibility, and it is not granted (ت١١١).
 pub const NEEDS_ACCESSIBILITY: &str = "raff/needs-accessibility";
+
+/// A locked rack's refusal, said for rack `n`. A confirmation the system
+/// withdrew reads as dismissed: nothing was pasted either way.
+fn locked_why(n: u8, err: LockError) -> Why {
+    match err {
+        LockError::Cancelled | LockError::NeedsConfirmation => Why::LockCancelled,
+        LockError::NotConfirmed => Why::LockNotConfirmed,
+        LockError::OtherDevice => Why::LockedElsewhere(n),
+        LockError::Damaged => Why::LockDamaged(n),
+        LockError::KeyUnusable => Why::LockUnusable(n),
+        LockError::Unavailable => Why::LockUnavailable,
+        LockError::Bridge { code, message } => {
+            // The bridge's words, never a secret (`LockedRack.swift`).
+            crate::startup_trace::mark_with(|| {
+                format!("RACK locked n={n} bridge {code}: {message}")
+            });
+            Why::LockFailed
+        }
+    }
+}
 
 /// Western digits → Arabic-Indic, as the interface writes numbers.
 pub fn arabic_number(n: u8) -> String {
@@ -471,6 +514,22 @@ impl Why {
             Why::Concealed => "المحتوى سرّي، فلم يُحفظ على الرفّ.".into(),
             Why::WriteFailed => "تعذّرت الكتابة على الحافظة. أعد المحاولة.".into(),
             Why::RestoreFailed => "تعذّرت إعادة حافظتك كما كانت، فبقي عليها محتوى الرفّ.".into(),
+            Why::LockCancelled => "أُلغي التأكيد، فلم يُلصق شيء ولم تُمسّ الحافظة.".into(),
+            Why::LockNotConfirmed => "لم يُتحقَّق منك، فلم يُلصق شيء.".into(),
+            Why::LockedElsewhere(n) => format!(
+                "قُفل الرفّ {} على جهاز آخر، فلا يُفتح هنا. أفرغه من الإعدادات ← الرفوف.",
+                arabic_number(*n)
+            ),
+            Why::LockDamaged(n) => format!(
+                "تلف ما على الرفّ {} المقفل، فلا يُفتح. أفرغه من الإعدادات ← الرفوف.",
+                arabic_number(*n)
+            ),
+            Why::LockUnusable(n) => format!(
+                "تعذّر فتح الرفّ {} المقفل على هذا الجهاز، فلم يُلصق شيء.",
+                arabic_number(*n)
+            ),
+            Why::LockUnavailable => "لا يدعم هذا الجهاز الرفّ المقفل، فلم يُحفظ شيء.".into(),
+            Why::LockFailed => "تعذّر فتح الرفّ المقفل أو قفله، فلم يُمسّ شيء. أعد المحاولة.".into(),
         }
     }
 
@@ -484,6 +543,11 @@ impl Why {
             Why::QueueFull(_) => crate::racks::QUEUE_FULL,
             Why::NoAccessibility => NEEDS_ACCESSIBILITY,
             Why::ClipboardOff => crate::commands::err::CLIPBOARD_OFF,
+            Why::LockCancelled => crate::racks::LOCK_CANCELLED,
+            Why::LockNotConfirmed => crate::racks::LOCK_NOT_CONFIRMED,
+            Why::LockedElsewhere(_) => crate::racks::LOCKED_ELSEWHERE,
+            Why::LockDamaged(_) => crate::racks::LOCKED_DAMAGED,
+            Why::LockUnavailable => crate::racks::LOCKED_UNAVAILABLE,
             _ => crate::commands::err::PASTE_FAILED,
         }
     }
@@ -491,7 +555,10 @@ impl Why {
     /// A state the user chose (a pause, capture off, an excluded app) is a
     /// warning; everything else is a failure.
     pub fn is_warning(&self) -> bool {
-        matches!(self, Why::Paused | Why::CaptureOff | Why::Excluded)
+        matches!(
+            self,
+            Why::Paused | Why::CaptureOff | Why::Excluded | Why::LockCancelled
+        )
     }
 }
 
@@ -662,16 +729,24 @@ impl<P: Platform> Engine<P> {
     /// A promise left on the clipboard when S could not come back: written
     /// out as plain data first, so a paste from it is not empty once the
     /// promise forgets (review ٤). Only if the count is still the promise's.
-    fn settle_promise(&self, board: &NSPasteboard, provider: &Provider, c1: isize) {
+    fn settle_promise(self: &Arc<Self>, board: &NSPasteboard, provider: &Provider, c1: isize) {
         let mut held = self.platform.gate().hold();
+        let mut secret_left = None;
         if board.changeCount() == c1 {
             let item = Wiped(provider.payload());
             if let Some(count) = pb::write_marked(board, std::slice::from_ref(&item.0)) {
                 *held = Some(count);
+                // A locked rack's content stays marked, and goes in its time.
+                if item.0.iter().any(|(t, _)| t == pb::CONCEALED) {
+                    secret_left = Some(count);
+                }
             }
         }
         drop(held);
         provider.forget();
+        if let Some(count) = secret_left {
+            self.schedule_wipe(count);
+        }
     }
 
     /// Gives S back under the held gate if the count is still C1, trying the
@@ -819,6 +894,11 @@ impl<P: Platform> Engine<P> {
         if self.platform.racks().is_full(n) {
             return Err(Why::QueueFull(n));
         }
+        let locked = self.platform.racks().kind_of(n) == RackKind::Locked;
+        // So does a locked rack on a Mac that cannot seal.
+        if locked && !self.platform.racks().locked_available() {
+            return Err(Why::LockUnavailable);
+        }
         self.trusted()?;
         // A copy reads what is selected: whatever holds capture back holds
         // this back too (ت١٠٧).
@@ -916,20 +996,28 @@ impl<P: Platform> Engine<P> {
         let content = RackContent::from_pasteboard(&read, &press.front, crate::storage::now_ms())
             .ok_or(Why::NothingCopied)?;
         // «لا تحفظ ما يشبه مفتاحًا سريًا» keeps it off the racks as it does
-        // off the history: the racks are on disk now (review ٢).
+        // off the history: the racks are on disk now (review ٢). Not off a
+        // locked rack, which keeps nothing as text: it is where one goes.
         if rules.skip_secrets
+            && !locked
             && content.png.is_none()
             && crate::secrets::looks_like_secret(&content.text)
         {
             return Err(Why::Concealed);
         }
-        let glimpse = content.glimpse(GLIMPSE);
+        let glimpse = if locked {
+            LOCKED_GLIMPSE.to_string()
+        } else {
+            content.glimpse(GLIMPSE)
+        };
         drop(turn);
         self.platform
             .racks()
             .put(n, content)
             .map_err(|code| match code {
                 crate::racks::QUEUE_FULL => Why::QueueFull(n),
+                crate::racks::LOCKED_UNAVAILABLE => Why::LockUnavailable,
+                crate::racks::LOCK_FAILED => Why::LockFailed,
                 _ => Why::NoSuchRack(n),
             })?;
         let left = self.queue_count(n);
@@ -968,7 +1056,34 @@ impl<P: Platform> Engine<P> {
         if !self.platform.racks().holds(n) {
             return Err(Why::Empty(n));
         }
+        // A locked rack that cannot open here says so before the panel moves.
+        if let Some((_, sealed)) = self.platform.racks().get_sealed(n) {
+            self.platform
+                .racks()
+                .sealed_state(&sealed)
+                .map_err(|err| locked_why(n, err))?;
+        }
         self.trusted()
+    }
+
+    /// A locked rack's content, opened: refused first if it cannot open
+    /// here, then the owner asked if the session needs it — before the
+    /// session, the gate or the clipboard, so a cancel touches nothing.
+    fn open_locked(&self, n: u8) -> Result<(String, RackContent), Why> {
+        let racks = self.platform.racks();
+        let (id, sealed) = racks.get_sealed(n).ok_or(Why::Empty(n))?;
+        racks
+            .sealed_state(&sealed)
+            .map_err(|err| locked_why(n, err))?;
+        // What would refuse anyway refuses before the owner is asked.
+        self.trusted()?;
+        self.board()?;
+        let secret = racks
+            .open_sealed(&sealed)
+            .map_err(|err| locked_why(n, err))?;
+        let content =
+            RackContent::from_sealed_bytes(secret.as_bytes()).ok_or(Why::LockDamaged(n))?;
+        Ok((id, content))
     }
 
     /// A paste from rack `n`, its text alone when `plain` («لصق كنص عادي»).
@@ -996,14 +1111,30 @@ impl<P: Platform> Engine<P> {
             return Ok(Done::Panel);
         }
         // An empty rack is refused first, before anything is asked or touched.
-        let (entry, content) = self.platform.racks().get_first(n).ok_or(Why::Empty(n))?;
-        let glimpse = content.glimpse(GLIMPSE);
-        let item = Wiped(if plain {
+        let locked = self.platform.racks().kind_of(n) == RackKind::Locked;
+        let (entry, content) = if locked {
+            self.open_locked(n)?
+        } else {
+            self.platform.racks().get_first(n).ok_or(Why::Empty(n))?
+        };
+        let glimpse = if locked {
+            LOCKED_GLIMPSE.to_string()
+        } else {
+            content.glimpse(GLIMPSE)
+        };
+        let mut item = if plain {
             content.to_plain_item()
         } else {
             content.to_item()
-        });
+        };
         drop(content);
+        // A password manager's mark: clipboard managers keep none of it, and
+        // it is cleared in its time (ت١٠٩). `TransientType` comes with every
+        // write of رفّ's.
+        if locked {
+            item.push((pb::CONCEALED.into(), Vec::new()));
+        }
+        let item = Wiped(item);
         let bytes: usize = item.0.iter().map(|(_, d)| d.len()).sum();
         self.trusted()?;
         let board = self.board()?;
@@ -1050,6 +1181,12 @@ impl<P: Platform> Engine<P> {
             *held = Some(c1);
             c1
         };
+        // Whatever happens next — the restore, «بلا استعادة», a failure — a
+        // locked rack's content still on the clipboard at `wipe_after` goes,
+        // unless something was written since.
+        if locked {
+            self.schedule_wipe(c1);
+        }
         if let Some(p) = &provider {
             *lock(&self.provider) = Some(p.clone());
         }
@@ -1428,7 +1565,7 @@ pub fn flush() {
 mod tests {
     use super::*;
     use crate::pb_snapshot::testing::{private_board, text, types, write_raw, Private};
-    use crate::pb_snapshot::{CONCEALED, TEXT};
+    use crate::pb_snapshot::{CONCEALED, TEXT, TRANSIENT};
     use objc2::Message;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize};
 
@@ -2678,6 +2815,13 @@ mod tests {
             Why::Concealed,
             Why::WriteFailed,
             Why::RestoreFailed,
+            Why::LockCancelled,
+            Why::LockNotConfirmed,
+            Why::LockedElsewhere(9),
+            Why::LockDamaged(9),
+            Why::LockUnusable(9),
+            Why::LockUnavailable,
+            Why::LockFailed,
         ] {
             let said = why.say();
             assert!(said.ends_with('.'), "{said}");
@@ -2689,5 +2833,168 @@ mod tests {
             );
             assert!(!said.chars().any(|c| c.is_ascii_digit()), "{said}");
         }
+    }
+
+    // ─── The locked rack (المرحلة ١٣ب) ───────────────────────────────────
+
+    use crate::locked_rack::fake::FakeEnclave;
+    use crate::locked_rack::{Error as LockError, REASON_OPEN};
+    use crate::rack_locked::testing::vault;
+    use crate::racks::LOCKED_GLIMPSE;
+    use crate::storage::{RackKind, RackSettings};
+
+    const LOCKED_SECRET: &str = "RAFF-13B-PASTE-SENTINEL";
+
+    fn locked_settings() -> RackSettings {
+        RackSettings {
+            kinds: vec![RackKind::Locked],
+            ..RackSettings::default()
+        }
+    }
+
+    fn locked_rig(fake: &FakeEnclave, cfg: Config) -> Rig {
+        let racks = RackStore::new().with_vault(vault(fake));
+        racks.configure(&locked_settings());
+        rig_with_racks(cfg, racks)
+    }
+
+    fn glimpses(r: &Rig) -> Vec<String> {
+        lock(&r.events)
+            .iter()
+            .filter_map(|e| match e {
+                Event::Copied { glimpse, .. } | Event::Pasted { glimpse, .. } => {
+                    Some(glimpse.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_paste_from_a_locked_rack_asks_once_and_goes_out_marked_secret() {
+        let fake = FakeEnclave::new();
+        let r = locked_rig(&fake, quick());
+        r.put(1, LOCKED_SECRET);
+        assert!(fake.asked().is_empty(), "locking never asks");
+        assert_eq!(r.rack_text(1), None, "no plain copy leaves the store");
+        r.user("RAFF-USER-L");
+        assert_eq!(r.e.check_paste(1), Ok(()));
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert_eq!(
+            lock(&r.e.platform.pasted).last().map(String::as_str),
+            Some(LOCKED_SECRET)
+        );
+        let marks = lock(&r.e.platform.pasted_types).last().cloned().unwrap();
+        assert!(marks.iter().any(|t| t == CONCEALED), "{marks:?}");
+        assert!(marks.iter().any(|t| t == TRANSIENT), "{marks:?}");
+        assert!(r.e.wait_restores(Duration::from_secs(2)));
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-L"));
+        // The session opens it again without asking.
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert!(r.e.wait_restores(Duration::from_secs(2)));
+        assert_eq!(fake.asked(), [REASON_OPEN]);
+        // The HUD and VoiceOver are never told what it holds.
+        assert_eq!(glimpses(&r), [LOCKED_GLIMPSE, LOCKED_GLIMPSE]);
+        assert!(r.rack_text(1).is_none());
+        assert_eq!(fake.bad_blobs(), 0);
+    }
+
+    #[test]
+    fn a_locked_paste_left_on_the_clipboard_is_wiped_unless_the_user_copied() {
+        let fake = FakeEnclave::new();
+        let r = locked_rig(&fake, quick());
+        r.put(1, LOCKED_SECRET);
+        r.e.platform.rules(|rules| rules.restore = false);
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        assert_eq!(r.clip().as_deref(), Some(LOCKED_SECRET), "left, as asked");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(r.clip(), None, "wiped after its time (ت١٠٩)");
+        // A copy of the user's after the paste is theirs: it stays.
+        assert_eq!(r.e.paste(1, r.press()), Ok(Done::Pasted));
+        r.user("RAFF-USER-AFTER");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-AFTER"));
+    }
+
+    #[test]
+    fn a_cancelled_confirmation_pastes_nothing_and_leaves_the_clipboard() {
+        let fake = FakeEnclave::new();
+        let r = locked_rig(&fake, quick());
+        r.put(1, LOCKED_SECRET);
+        let before = r.user("RAFF-USER-C");
+        fake.answer_next(Err(LockError::Cancelled));
+        assert_eq!(r.e.paste(1, r.press()), Err(Why::LockCancelled));
+        assert_eq!(r.cmds(), 0, "no key was sent");
+        assert_eq!(
+            r.p.board.changeCount(),
+            before,
+            "the clipboard was not touched"
+        );
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-C"));
+        fake.answer_next(Err(LockError::NotConfirmed));
+        assert_eq!(r.e.paste(1, r.press()), Err(Why::LockNotConfirmed));
+        assert_eq!(r.p.board.changeCount(), before);
+    }
+
+    #[test]
+    fn a_locked_rack_from_elsewhere_is_refused_before_anyone_is_asked() {
+        let dir = std::env::temp_dir().join(format!("raff-rs-locked-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = FakeEnclave::another_mac();
+        RackStore::open_full(&dir, &locked_settings(), false, Some(vault(&other)))
+            .put(
+                1,
+                RackContent::from_pasteboard(
+                    &pb::Read {
+                        item: vec![(TEXT.into(), LOCKED_SECRET.as_bytes().to_vec())],
+                        concealed: false,
+                    },
+                    &FrontApp::default(),
+                    1,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_settings(), false, Some(vault(&fake)));
+        let r = rig_with_racks(quick(), racks);
+        let before = r.user("RAFF-USER-E");
+        assert_eq!(r.e.check_paste(1), Err(Why::LockedElsewhere(1)));
+        assert_eq!(r.e.paste(1, r.press()), Err(Why::LockedElsewhere(1)));
+        assert!(fake.asked().is_empty());
+        assert!(fake.calls().is_empty());
+        assert_eq!(r.p.board.changeCount(), before);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_copy_to_a_locked_rack_is_sealed_and_never_said() {
+        let fake = FakeEnclave::new();
+        let r = locked_rig(&fake, quick());
+        // «لا تحفظ ما يشبه مفتاحًا سريًا» is about keeping secrets as text: a
+        // locked rack is where one may go.
+        r.e.platform.rules(|rules| rules.skip_secrets = true);
+        let key = "ghp_RAFF13BLOCKEDRACKSENTINEL0123456789ab";
+        assert!(crate::secrets::looks_like_secret(key));
+        r.user("RAFF-USER-K");
+        r.e.platform.select(key, false);
+        assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied));
+        assert!(r.e.platform.racks.holds(1));
+        assert!(r.rack_text(1).is_none());
+        assert_eq!(glimpses(&r), [LOCKED_GLIMPSE]);
+        assert_eq!(r.clip().as_deref(), Some("RAFF-USER-K"));
+        assert!(fake.asked().is_empty(), "adding never asks");
+        // What a password manager marks is still not taken.
+        r.e.platform.select("RAFF-MARKED", true);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::Concealed));
+    }
+
+    #[test]
+    fn without_a_secure_enclave_a_copy_to_a_locked_rack_says_why() {
+        let fake = FakeEnclave::unavailable();
+        let r = locked_rig(&fake, quick());
+        r.e.platform.select("RAFF-NO-SE", false);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::LockUnavailable));
+        assert!(!r.e.platform.racks.holds(1));
     }
 }

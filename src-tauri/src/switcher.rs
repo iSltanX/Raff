@@ -343,10 +343,16 @@ fn glimpse(item: &RackItemView) -> String {
 }
 
 fn card(view: &RackView) -> Card {
+    let locked = view.kind == crate::storage::RackKind::Locked;
     Card {
         n: view.n,
         filled: view.item.is_some(),
-        glimpse: view.item.as_ref().map(glimpse).unwrap_or_default(),
+        // A locked rack is said as one, never by what it holds.
+        glimpse: match &view.item {
+            Some(_) if locked => crate::racks::LOCKED_SAID.into(),
+            Some(item) => glimpse(item),
+            None => String::new(),
+        },
     }
 }
 
@@ -689,6 +695,27 @@ fn close(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A locked card is said as «رفّ مقفل», never by what it holds.
+    #[test]
+    fn a_locked_card_is_said_as_a_locked_rack() {
+        let view = RackView {
+            n: 2,
+            kind: crate::storage::RackKind::Locked,
+            queued: 1,
+            expires_at: None,
+            seal_state: Some("ok"),
+            item: Some(RackItemView {
+                kind: crate::storage::ItemKind::Text,
+                text: crate::racks::LOCKED_GLIMPSE.into(),
+                source_app: String::new(),
+                placed_at: 1,
+                has_image: false,
+            }),
+        };
+        assert_eq!(card(&view).glimpse, crate::racks::LOCKED_SAID);
+        assert!(card(&view).filled);
+    }
 
     fn cards(filled: &[bool]) -> Vec<Card> {
         filled

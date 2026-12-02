@@ -90,7 +90,8 @@ pub const MAX_QUEUE: usize = 20;
 
 /// What a rack is (المرحلة ١٣): a normal one holds one thing; a queue holds up
 /// to `MAX_QUEUE` and pastes them first to last; a temporary one is never
-/// written to disk and empties by itself.
+/// written to disk and empties by itself. A locked one (المرحلة ١٣ب) holds one
+/// thing sealed under this Mac's Secure Enclave, and opens with its owner.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum RackKind {
@@ -98,6 +99,7 @@ pub enum RackKind {
     Normal,
     Queue,
     Temporary,
+    Locked,
 }
 
 /// One rack's two shortcuts, as accelerators (`ctrl+alt+1`).
@@ -149,6 +151,10 @@ pub struct RackSettings {
     /// «الوتر والمبدّل»: ⌃⌥C and ⌃⌥V, then the rack's number; holding ⌃⌥V
     /// opens the switcher. On.
     pub chord: bool,
+    /// «اطلب التأكيد قبل الفتح» (ت١٢٩): on. Off, a locked rack opens without
+    /// asking, still sealed. Not in `RackPatch`: turning it off takes the
+    /// owner's confirmation, so only `set_locked_confirm` changes it.
+    pub locked_confirm: bool,
 }
 
 impl Default for RackSettings {
@@ -164,6 +170,7 @@ impl Default for RackSettings {
             temporary_minutes: 10,
             clear_on_restart: false,
             chord: true,
+            locked_confirm: true,
         }
     }
 }
@@ -5232,6 +5239,9 @@ mod tests {
                 temporary_minutes: 30,
                 clear_on_restart: true,
                 chord: false,
+                // No patch turns it off (`set_locked_confirm` does): the
+                // patch below carries it, and it stays on.
+                locked_confirm: true,
             },
             settings_recovered: false,
         };
@@ -5331,6 +5341,7 @@ mod tests {
                 "count",
                 "enabled",
                 "kinds",
+                "lockedConfirm",
                 "noRestoreApps",
                 "restoreClipboard",
                 "shortcuts",
@@ -5551,6 +5562,33 @@ mod tests {
         // A patch without racks leaves them as they are.
         let next = SettingsPatch::default().applied_to(&settings);
         assert_eq!(next.racks, current);
+    }
+
+    /// «اطلب التأكيد قبل الفتح» is turned off with the owner's confirmation
+    /// (ت١٢٩), so no settings patch reaches it: a page, a backup brought
+    /// back or a script on the bridge leaves it as it is.
+    #[test]
+    fn no_patch_turns_off_the_locked_racks_confirmation() {
+        let current = RackSettings::default();
+        assert!(current.locked_confirm, "on by default");
+        let patch: RackPatch =
+            serde_json::from_str(r#"{"lockedConfirm":false,"count":4}"#).unwrap();
+        let next = patch.applied_to(&current);
+        assert_eq!(next.count, 4, "the rest of the patch applies");
+        assert!(next.locked_confirm, "the confirmation stays on");
+        let settings = Settings::default();
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"racks":{"lockedConfirm":false}}"#).unwrap();
+        assert!(patch.applied_to(&settings).racks.locked_confirm);
+        // A locked rack is a kind of its own, written as one word.
+        assert_eq!(
+            serde_json::to_value(RackKind::Locked).unwrap(),
+            serde_json::json!("locked")
+        );
+        let mut some = RackSettings::default();
+        some.kinds[1] = RackKind::Locked;
+        assert_eq!(some.check(), Ok(()));
+        assert_eq!(some.kind_for(2), RackKind::Locked);
     }
 
     #[test]

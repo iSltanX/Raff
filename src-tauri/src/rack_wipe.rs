@@ -1,118 +1,76 @@
-//! The temporary rack is emptied when the screen locks, when the Mac goes to
-//! sleep and when the user switches to another account (المرحلة ١٣، ت١٢٥).
-//! The timer that ends it after `temporaryMinutes` is `racks::start_expiry`.
+//! The session's end (ت١٢٥ وت١٢٩): when the screen locks, the Mac goes to
+//! sleep, another user switches in or the user logs out, the temporary racks
+//! are emptied and the locked racks' session ends — a dialog asking for the
+//! owner closes, and the next paste from a locked rack asks again.
 //!
-//! Three notifications, one observer, one answer: `RackStore::wipe_temporary`,
-//! and `raff://changed` when something went.
+//! One watcher for both (المرحلة ١٣ب): the locked rack's
+//! (`locked_rack::bridge::watch_system_lock`), whose screen-lock notice is
+//! delivered at once even while رفّ is in the background. The timer that
+//! ends a temporary rack after `temporaryMinutes` is `racks::start_expiry`.
 
 use std::sync::OnceLock;
 
-use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, sel, AnyThread};
-use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
-};
-use objc2_foundation::{
-    NSDistributedNotificationCenter, NSNotification, NSObject, NSObjectProtocol, NSString,
-};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// The distributed notification the system posts when the screen locks.
-const SCREEN_LOCKED: &str = "com.apple.screenIsLocked";
+use crate::locked_rack::LockEvent;
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
-/// Empties the temporary racks and tells the windows if any held something.
-fn wipe(app: &AppHandle) {
+/// The locked racks first, so a dialog up closes before anything else; then
+/// the temporary racks, and the windows told if any held something.
+fn on_lock(app: &AppHandle, event: LockEvent) {
     let state = app.state::<crate::AppState>();
+    state.racks.end_locked_session();
     if state.racks.wipe_temporary() {
         let _ = app.emit("raff://changed", ());
     }
+    crate::startup_trace::mark_with(|| format!("RACK session ended: {event:?}"));
 }
 
-define_class!(
-    // SAFETY:
-    // - The superclass NSObject has no subclassing requirements.
-    // - `WipeObserver` does not implement `Drop`.
-    #[unsafe(super(NSObject))]
-    #[name = "RaffTemporaryRackObserver"]
-    struct WipeObserver;
-
-    impl WipeObserver {
-        #[unsafe(method(raffWipeTemporary:))]
-        fn raff_wipe_temporary(&self, _notification: &NSNotification) {
-            if let Some(app) = APP.get() {
-                wipe(app);
-            }
-        }
-    }
-
-    unsafe impl NSObjectProtocol for WipeObserver {}
-);
-
-impl WipeObserver {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(());
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-/// Once, at launch: registers the three notifications. Registration is
-/// main-thread work, so it hops there.
+/// Once, at launch: the watcher, registered on the main thread.
 pub fn start(app: &AppHandle) {
     if APP.set(app.clone()).is_err() {
         return;
     }
     crate::macos::dispatch_to_main(|| {
-        let observer = WipeObserver::new();
-        let observer_ref: &AnyObject = observer.as_ref();
-        let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
-        // SAFETY: the observer answers `raffWipeTemporary:` with the
-        // (self, NSNotification *) signature the centres post; the names are
-        // AppKit constants or a string; the observer is leaked below, since
-        // the centres hold it unowned.
-        unsafe {
-            workspace.addObserver_selector_name_object(
-                observer_ref,
-                sel!(raffWipeTemporary:),
-                Some(NSWorkspaceWillSleepNotification),
-                None,
-            );
-            workspace.addObserver_selector_name_object(
-                observer_ref,
-                sel!(raffWipeTemporary:),
-                Some(NSWorkspaceSessionDidResignActiveNotification),
-                None,
-            );
-            let name = NSString::from_str(SCREEN_LOCKED);
-            NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object(
-                observer_ref,
-                sel!(raffWipeTemporary:),
-                Some(&name),
-                None,
-            );
+        let watched = crate::locked_rack::bridge::watch_system_lock(|event| {
+            if let Some(app) = APP.get() {
+                on_lock(app, event);
+            }
+        });
+        if let Err(err) = watched {
+            eprintln!("raff: the screen lock is not watched: {err}");
         }
-        std::mem::forget(observer);
     });
 }
 
 #[cfg(test)]
 mod tests {
-    /// The three moments, by their names, and the one answer.
+    /// One watcher (المرحلة ١٣ب): the locked rack's, whose screen-lock notice
+    /// reaches رفّ in the background, ends the temporary racks and the
+    /// locked racks' session alike. No second watcher of this file's own.
     #[test]
-    fn the_three_notifications_all_wipe_the_temporary_racks() {
+    fn one_watcher_ends_the_temporary_racks_and_the_locked_session() {
         let src = include_str!("rack_wipe.rs");
         let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
-        for name in [
-            "com.apple.screenIsLocked",
-            "NSWorkspaceWillSleepNotification",
-            "NSWorkspaceSessionDidResignActiveNotification",
-        ] {
-            assert!(production.contains(name), "{name}");
-        }
-        assert_eq!(production.matches("sel!(raffWipeTemporary:)").count(), 3);
+        assert!(production.contains("watch_system_lock("));
+        assert!(production.contains("end_locked_session()"));
         assert!(production.contains("wipe_temporary()"));
         assert!(production.contains("raff://changed"));
+        assert!(
+            !production.contains("addObserver"),
+            "no second watcher of its own"
+        );
+        let swift = include_str!("../swift/LockedRack.swift");
+        let watch = swift.split("@_cdecl(\"lr_watch_lock\")").nth(1).unwrap();
+        for name in [
+            "com.apple.screenIsLocked",
+            "deliverImmediately",
+            "willSleepNotification",
+            "sessionDidResignActiveNotification",
+            "willPowerOffNotification",
+        ] {
+            assert!(watch.contains(name), "{name}");
+        }
     }
 }

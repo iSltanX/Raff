@@ -21,6 +21,7 @@ mod panel;
 mod paste;
 mod pb_snapshot;
 mod rack_disk;
+mod rack_locked;
 mod rack_session;
 mod rack_wipe;
 mod racks;
@@ -340,6 +341,8 @@ fn main() {
             racks::get_racks,
             racks::put_on_rack,
             racks::clear_rack,
+            racks::seal_onto_rack,
+            racks::set_locked_confirm,
             rack_session::paste_from_rack,
             hotkeys::check_hotkey,
             switcher::switcher_key,
@@ -397,10 +400,14 @@ fn main() {
             // The racks' own folder beside the history's (المرحلة ١٣).
             // Defaults standing in for an unreadable `settings.json` do not
             // cut the racks' folder to their count (review ٣).
-            let racks = racks::RackStore::open_with(
+            // The locked racks' vault (المرحلة ١٣ب): their keys come back
+            // from `racks/locked/` untouched, and nothing reaches the Secure
+            // Enclave until a locked rack is used.
+            let racks = racks::RackStore::open_full(
                 &data_dir,
                 &store.settings.racks,
                 store.settings.settings_recovered,
+                Some(rack_locked::system()),
             );
             startup_trace::mark("storage_loaded");
             let shortcuts = hotkeys::wanted(&store.settings);
@@ -452,7 +459,8 @@ fn main() {
             switcher::init(&handle);
             startup_trace::mark("rack_engine_ready");
             // The temporary racks: emptied when they time out, and when the
-            // screen locks, the Mac sleeps or the user switches (ت١٢٥).
+            // screen locks, the Mac sleeps or the user switches (ت١٢٥); the
+            // locked racks' session ends at the same moments (ت١٢٩).
             racks::start_expiry(&handle);
             rack_wipe::start(&handle);
             hotkeys::init(&handle);
@@ -625,6 +633,7 @@ mod tests {
             ("paste.rs", include_str!("paste.rs")),
             ("racks.rs", include_str!("racks.rs")),
             ("rack_disk.rs", include_str!("rack_disk.rs")),
+            ("rack_locked.rs", include_str!("rack_locked.rs")),
             ("rack_wipe.rs", include_str!("rack_wipe.rs")),
             ("report.rs", include_str!("report.rs")),
             ("report_image.rs", include_str!("report_image.rs")),
