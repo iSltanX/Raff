@@ -33,6 +33,8 @@ pub const FILE: &str = "racks.json";
 /// The locked racks' key records (المرحلة ١٣ب), in a folder of their own.
 pub const LOCKED_DIR: &str = "locked";
 pub const KEYS_FILE: &str = "keys.json";
+/// A folder whose index did not read, put aside beside it (`put_aside`).
+const ASIDE_PREFIX: &str = "racks-unreadable-";
 const VERSION: u32 = 1;
 
 /// The racks' folder inside `data_dir`.
@@ -326,11 +328,28 @@ fn sweep(dir: &Path, with_picture: &HashSet<String>) {
     }
 }
 
-/// Empties the folder, and removes it.
+/// Empties the folder, and removes it — and every folder `put_aside` left
+/// beside it, which holds the racks' text and the locked keys as they were:
+/// «أفرغ الرفوف عند إعادة التشغيل» keeps none of the racks on disk (RA-005).
 pub fn wipe(dir: &Path) {
-    if let Err(err) = fs::remove_dir_all(dir) {
-        if err.kind() != std::io::ErrorKind::NotFound {
-            eprintln!("raff: could not empty {}: {err}", dir.display());
+    let aside = dir
+        .parent()
+        .and_then(|parent| fs::read_dir(parent).ok())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(ASIDE_PREFIX)
+        })
+        .map(|entry| entry.path());
+    for folder in std::iter::once(dir.to_path_buf()).chain(aside) {
+        if let Err(err) = fs::remove_dir_all(&folder) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("raff: could not empty {}: {err}", folder.display());
+            }
         }
     }
 }
@@ -356,7 +375,7 @@ pub fn put_aside(dir: &Path, now_ms: u64) -> bool {
     let Some(parent) = dir.parent() else {
         return false;
     };
-    let aside = parent.join(format!("racks-unreadable-{now_ms}"));
+    let aside = parent.join(format!("{ASIDE_PREFIX}{now_ms}"));
     match fs::rename(dir, &aside) {
         Ok(()) => {
             eprintln!(

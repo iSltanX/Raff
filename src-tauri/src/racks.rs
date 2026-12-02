@@ -2538,6 +2538,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// RA-005: «أفرغ الرفوف عند إعادة التشغيل» promises nothing of the racks
+    /// on disk — the folder put aside when its index did not read included,
+    /// with the racks' text and the locked keys in it.
+    #[test]
+    fn clearing_on_restart_takes_the_folder_put_aside_too() {
+        const PLAIN: &str = "RAFF-RA005-PLAIN-SENTINEL";
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let settings = kinds(&[RackKind::Normal, RackKind::Locked]);
+        let racks = RackStore::open_full(&dir, &settings, false, Some(vault(&fake)));
+        racks.put(1, content(PLAIN)).unwrap();
+        racks.put(2, content(SENTINEL)).unwrap();
+        drop(racks);
+        let index = dir.join("racks/racks.json");
+        let mut bytes = std::fs::read(&index).unwrap();
+        bytes.extend_from_slice(b"\n}damaged");
+        std::fs::write(&index, bytes).unwrap();
+        let aside = |dir: &Path| -> Vec<String> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("racks-unreadable-"))
+                .collect()
+        };
+        let launch = RackStore::open_full(&dir, &settings, false, Some(vault(&fake)));
+        assert_eq!(aside(&dir).len(), 1, "put aside, whole");
+        // Turned on in Settings: the folder put aside goes with the racks'.
+        let clearing = RackSettings {
+            clear_on_restart: true,
+            ..settings.clone()
+        };
+        launch.configure(&clearing);
+        assert!(aside(&dir).is_empty(), "{:?}", aside(&dir));
+        // And at a launch with it on, one put aside meanwhile goes too.
+        std::fs::create_dir_all(dir.join("racks-unreadable-1")).unwrap();
+        std::fs::write(dir.join("racks-unreadable-1/racks.json"), PLAIN).unwrap();
+        drop(RackStore::open_full(
+            &dir,
+            &clearing,
+            false,
+            Some(vault(&fake)),
+        ));
+        assert!(aside(&dir).is_empty(), "{:?}", aside(&dir));
+        assert!(!dir.join("racks").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// A keys file that does not read: what was sealed says «جهاز آخر», and
     /// the next lock makes keys of this Mac's own.
     #[test]
