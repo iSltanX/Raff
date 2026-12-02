@@ -518,6 +518,16 @@
         <!-- REPORT §٧.٣، REPORT-2 §٣.٥ و§٣.٧. The switch and the count stay
              when the racks are off; the rest is about racks that work. -->
         <div class="settings-groups">
+          <!-- Review of RA-002: `racks` in settings.json did not read. Nothing
+               on disk is touched, nothing new is kept, until they are set
+               here and رفّ starts again. -->
+          <div class="callout" id="racks-unreadable" data-tone="warning" role="status" hidden>
+            <span class="callout-icon" id="racks-unreadable-icon" aria-hidden="true"></span>
+            <div class="callout-body">
+              <span class="callout-title">تعذّرت قراءة إعدادات الرفوف</span>
+              <p class="callout-text" dir="auto">حلّت محلها الإعدادات الافتراضية، وما على الرفوف من قبل باقٍ على جهازك لم يُمسّ. وما تضعه عليها الآن لا يبقى بعد إعادة التشغيل: اضبط الرفوف هنا، ثم أعد تشغيل رفّ ليعود حفظها.</p>
+            </div>
+          </div>
           <div class="settings-group">
             <div class="settings-rows">
               <div class="row">

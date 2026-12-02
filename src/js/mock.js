@@ -49,6 +49,9 @@ const RECENT = [
 const params = new URLSearchParams(globalThis.location?.search ?? '');
 let MOCK_PAUSE = params.get('pause') ?? 'off';
 let MOCK_UNREADABLE_SETTINGS = params.get('settings') === 'unreadable';
+// Design review (review of RA-002): `?racks-settings=unreadable` says the
+// racks' own settings did not read, as Rust does in `unreadableRacks`.
+const MOCK_UNREADABLE_RACKS = params.get('racks-settings') === 'unreadable';
 
 let pendingDelete = null;
 let deleteSequence = 0;
@@ -324,6 +327,7 @@ function answer(cmd, args) {
         captureAlive: true,
         capturePause: { kind: MOCK_PAUSE, minutesLeft: MOCK_PAUSE === 'timed' ? 12 : null },
         pastePermissionNeeded: MOCK_PASTE_PERMISSION_NEEDED,
+        unreadableRacks: MOCK_UNREADABLE_RACKS,
       }));
     case 'resume_capture':
       MOCK_PAUSE = 'off';

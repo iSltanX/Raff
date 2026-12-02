@@ -46,6 +46,7 @@ function backend() {
     axTrusted: false,
     voiceOver: true,
     rackShortcutsOff: [{ kind: 'copy', n: 2 }],
+    unreadableRacks: false,
     pastePermissionNeeded: true,
     racks: new Map([
       [1, { type: 'text', text: 'عنوان المكتب: طريق الملك فهد', sourceApp: 'الملاحظات', placedAt: Date.now() - 3 * 60_000, hasImage: false }],
@@ -75,6 +76,7 @@ function backend() {
               pastePermissionNeeded: state.pastePermissionNeeded,
               voiceOver: state.voiceOver,
               rackShortcutsOff: structuredClone(state.rackShortcutsOff),
+              unreadableRacks: state.unreadableRacks,
             });
           case 'update_settings': {
             const reason = refuse(args.settings);
@@ -137,6 +139,7 @@ function backend() {
     importNext(result) {
       nextImport = result;
     },
+    emit,
   };
 }
 
@@ -356,6 +359,27 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.equal(box.hidden, true, 'nothing of the racks is on ⌃⌥ now');
     await click('chord-toggle');
     assert.equal(box.hidden, false);
+  });
+
+  // Review of RA-002: racks settings that did not read leave the racks on
+  // disk untouched and keep nothing new, until they are set here and رفّ
+  // starts again. The tab says so.
+  await t.test('racks settings that did not read are said, with what to do', async () => {
+    const box = byId('racks-unreadable');
+    assert.equal(box.hidden, true, 'nothing to say while they read');
+    fake.state.unreadableRacks = true;
+    fake.emit('raff://changed');
+    await flush();
+    assert.equal(box.hidden, false);
+    assert.equal(box.getAttribute('role'), 'status');
+    assert.equal(box.dataset.tone, 'warning');
+    assert.match(box.textContent, /تعذّرت قراءة إعدادات الرفوف/u);
+    assert.match(box.textContent, /لم يُمسّ/u, 'what was on them is kept');
+    assert.match(box.textContent, /أعد تشغيل/u, 'and the way back');
+    fake.state.unreadableRacks = false;
+    fake.emit('raff://changed');
+    await flush();
+    assert.equal(box.hidden, true);
   });
 
   await t.test('«أعد حافظة النظام كما كانت» is on, and says what it does', async () => {

@@ -1294,6 +1294,9 @@ async function renderRacks(state) {
   }
   // ⌃⌥ is VoiceOver's modifier: the racks' own keys on it, and the chord and
   // the switcher (⌃⌥C, ⌃⌥V) while they are on (ت١٤٣(١)).
+  // Racks settings that did not read this launch (review of RA-002): said
+  // whatever the racks' switch, since the defaults are what it shows.
+  el('racks-unreadable').hidden = state.unreadableRacks !== true;
   const keysOnControlOption = racksUseControlOption(racks);
   const chordOn = racks.chord !== false;
   el('voiceover-warning').hidden = !(racks.enabled && state.voiceOver === true && (keysOnControlOption || chordOn));
@@ -1455,6 +1458,7 @@ el('racks-temp-minutes').addEventListener('change', (e) =>
 );
 el('racks-permission-action').addEventListener('click', askForAccessibility);
 el('voiceover-warning-icon').replaceChildren(createIcon(ACCESSIBILITY));
+el('racks-unreadable-icon').replaceChildren(createIcon(ALERT));
 
 function startRackRecording(n, kind) {
   const badge = rackCards.get(n)?.badges[kind];

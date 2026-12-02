@@ -156,6 +156,9 @@ pub struct SettingsPayload {
     pub voice_over: bool,
     /// The racks' shortcuts saved but not registered now (`hotkeys`).
     pub rack_shortcuts_off: Vec<crate::hotkeys::Action>,
+    /// `racks` in settings.json did not read at this launch: the defaults
+    /// stand in, the racks' folder is held, and the tab says so (RA-002).
+    pub unreadable_racks: bool,
 }
 
 fn pause_view(state: &AppState) -> crate::PauseView {
@@ -180,6 +183,7 @@ pub fn get_settings(
     Ok(SettingsPayload {
         voice_over,
         rack_shortcuts_off: crate::hotkeys::rack_shortcuts_off(&store.settings),
+        unreadable_racks: store.unreadable_racks,
         settings: store.settings.clone(),
         ax_trusted,
         version: app.package_info().version.to_string(),
@@ -1726,6 +1730,18 @@ mod audit_tests {
             .find("state.racks.configure(")
             .expect("the racks are trimmed");
         assert!(kept > saved, "only once saved");
+    }
+
+    /// Racks settings that did not read reach the tab from the store, not
+    /// guessed by the page (review of RA-002).
+    #[test]
+    fn the_settings_payload_carries_racks_that_did_not_read() {
+        let src = include_str!("commands.rs");
+        let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
+        let body = &production[production.find("pub struct SettingsPayload").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        assert!(body.contains("pub unreadable_racks: bool"));
+        assert!(production.contains("unreadable_racks: store.unreadable_racks,"));
     }
 
     /// «يحتاج إذن اللصق» rides in both payloads, read from the monitor's
