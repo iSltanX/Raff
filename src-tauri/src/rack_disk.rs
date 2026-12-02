@@ -362,10 +362,37 @@ pub struct Loaded {
     pub sealed: Vec<(u8, String, Sealed, u64)>,
     /// The locked racks' key records, when `locked/keys.json` reads.
     pub keys: Option<Keyring>,
+    /// `locked/keys.json` is there and does not read: it is to be put aside
+    /// (`put_keys_aside`) before new keys can be written over it (RA-016).
+    pub keys_unreadable: bool,
     pub with_picture: HashSet<String>,
     /// The index is there and does not read: the folder is to be put aside
     /// (`put_aside`), never written over.
     pub unreadable: bool,
+}
+
+/// Moves `locked/keys.json` to `locked/keys.json.unreadable-<ms>` beside it,
+/// whole, as `put_aside` does the index: what was sealed under those keys
+/// may come back with it. `false` when it would not move — then nothing is
+/// to be written there either.
+pub fn put_keys_aside(dir: &Path, now_ms: u64) -> bool {
+    let keys = dir.join(LOCKED_DIR).join(KEYS_FILE);
+    let aside = dir
+        .join(LOCKED_DIR)
+        .join(format!("{KEYS_FILE}.unreadable-{now_ms}"));
+    match fs::rename(&keys, &aside) {
+        Ok(()) => {
+            eprintln!(
+                "raff: the locked racks' keys did not read; kept aside in {}",
+                aside.display()
+            );
+            true
+        }
+        Err(err) => {
+            eprintln!("raff: the locked racks' unreadable keys could not be put aside: {err}");
+            false
+        }
+    }
 }
 
 /// Moves the whole folder to `racks-unreadable-<ms>` beside it, kept for
@@ -396,10 +423,15 @@ pub fn put_aside(dir: &Path, now_ms: u64) -> bool {
 /// there. An item whose picture is gone, or whose id is not one this code
 /// wrote, is left out.
 pub fn load(dir: &Path) -> Loaded {
+    let (keys, keys_unreadable) = match load_keys(dir) {
+        Ok(keys) => (keys, false),
+        Err(()) => (None, true),
+    };
     let mut loaded = Loaded {
         racks: Vec::new(),
         sealed: Vec::new(),
-        keys: load_keys(dir),
+        keys,
+        keys_unreadable,
         with_picture: HashSet::new(),
         unreadable: false,
     };
@@ -488,17 +520,18 @@ pub fn load(dir: &Path) -> Loaded {
     loaded
 }
 
-/// The key records, or `None` when there are none or they do not read: then
-/// what is sealed says «جهاز آخر», and the next lock makes new keys.
-fn load_keys(dir: &Path) -> Option<Keyring> {
+/// The key records, `None` when there are none, or `Err` when the file is
+/// there and does not read — a read that failed, or bytes that do not parse.
+/// Either way what is sealed says «جهاز آخر», and the next lock makes new
+/// keys; a file that did not read is put aside first (RA-016).
+fn load_keys(dir: &Path) -> Result<Option<Keyring>, ()> {
     let path = dir.join(LOCKED_DIR).join(KEYS_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(err) => {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("raff: {} did not read", path.display());
-            }
-            return None;
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {
+            eprintln!("raff: {} did not read", path.display());
+            return Err(());
         }
     };
     let keys = serde_json::from_slice::<StoredKeys>(&bytes)
@@ -511,8 +544,9 @@ fn load_keys(dir: &Path) -> Option<Keyring> {
         });
     if keys.is_none() {
         eprintln!("raff: {} did not read", path.display());
+        return Err(());
     }
-    keys
+    Ok(keys)
 }
 
 #[cfg(test)]

@@ -547,6 +547,11 @@ impl RackStore {
             loaded.racks.clear();
             loaded.sealed.clear();
             loaded.keys = None;
+        } else if loaded.keys_unreadable && !rack_disk::put_keys_aside(&dir, store.now()) {
+            // Keys that did not read are put aside whole before new ones can
+            // be written over them; when they will not move, nothing is
+            // written this launch (RA-016).
+            lock(&store.disk).held = true;
         }
         // The keys go to the vault untouched; nothing is checked or reaches
         // the Secure Enclave until a locked rack is used.
@@ -2585,6 +2590,68 @@ mod tests {
         ));
         assert!(aside(&dir).is_empty(), "{:?}", aside(&dir));
         assert!(!dir.join("racks").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// RA-016: keys.json is whole, and one read of it fails at a launch (an
+    /// I/O error, a permission). It is never written over: put aside whole
+    /// as `keys.json.unreadable-<ms>` before new keys are made, or — when it
+    /// cannot even be moved — nothing is written that launch, and the next
+    /// one opens rack 1 as before.
+    #[test]
+    fn a_keys_file_that_fails_to_read_once_is_never_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path, bits: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        let two = kinds(&[RackKind::Locked, RackKind::Locked]);
+        // Moved aside.
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        RackStore::open_full(&dir, &two, false, Some(vault(&fake)))
+            .put(1, content(SENTINEL))
+            .unwrap();
+        let locked = dir.join("racks/locked");
+        let keys = locked.join("keys.json");
+        let original = std::fs::read(&keys).unwrap();
+        mode(&keys, 0o000);
+        let back = RackStore::open_full(&dir, &two, false, Some(vault(&fake)));
+        back.put(2, content("الرفّ الثاني")).unwrap(); // the next lock
+        drop(back);
+        let aside: Vec<PathBuf> = std::fs::read_dir(&locked)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("keys.json.unreadable-")
+            })
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        mode(&aside[0], 0o600);
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), original, "kept whole");
+        let _ = std::fs::remove_dir_all(&dir);
+        // Not even movable: nothing written that launch.
+        let dir = tmp();
+        RackStore::open_full(&dir, &two, false, Some(vault(&fake)))
+            .put(1, content(SENTINEL))
+            .unwrap();
+        let locked = dir.join("racks/locked");
+        let keys = locked.join("keys.json");
+        let original = std::fs::read(&keys).unwrap();
+        mode(&keys, 0o000);
+        mode(&locked, 0o555);
+        let back = RackStore::open_full(&dir, &two, false, Some(vault(&fake)));
+        let _ = back.put(2, content("الرفّ الثاني"));
+        drop(back);
+        mode(&locked, 0o755);
+        mode(&keys, 0o600);
+        assert_eq!(std::fs::read(&keys).unwrap(), original, "not written over");
+        let later = RackStore::open_full(&dir, &two, false, Some(vault(&fake)));
+        assert_eq!(opened(&later, 1).as_deref(), Some(SENTINEL));
+        assert_eq!(fake.bad_blobs(), 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -57,7 +57,10 @@ mod tests {
         let production = src.split("\n#[cfg(test)]\nmod ").next().unwrap();
         assert!(production.contains("watch_system_lock("));
         assert!(production.contains("end_locked_session()"));
-        assert!(production.contains("rack_session::session_ended()"), "RA-015");
+        assert!(
+            production.contains("rack_session::session_ended()"),
+            "RA-015"
+        );
         assert!(production.contains("wipe_temporary()"));
         assert!(production.contains("raff://changed"));
         assert!(
