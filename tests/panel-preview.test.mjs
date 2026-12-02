@@ -92,6 +92,8 @@ test('panel: the preview opens with intent, previews only, and closes in order',
     assert.match(preview.querySelector('.preview-size').textContent, /حرفًا/u);
     assert.equal(preview.querySelector('.preview-body').textContent, 'اجتماع الفريق الساعة ٤ عصرًا في القاعة الكبيرة');
     assert.match(preview.querySelector('.preview-notes').textContent, /نُسخ ٣ مرات · لُصق ٥ مرات/u);
+    // The «التعلّم» tab is gone (ت١٠٨): the counts are said on their own.
+    assert.doesNotMatch(preview.querySelector('.preview-notes').textContent, /التعلّم/u);
     assert.match(preview.querySelector('.preview-notes').textContent, /يُحذف بعد .* ما لم يُثبَّت/u);
   });
 

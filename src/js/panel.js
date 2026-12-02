@@ -66,6 +66,9 @@ const filtersEl = document.getElementById('filters');
 const captureStripEl = document.getElementById('capture-strip');
 const settingsBtn = document.getElementById('settings-btn');
 const closeBtn = document.getElementById('panel-close');
+// «الرفوف» (phase 12): the band above the footer, and the folders in it.
+const rackShelfEl = document.getElementById('rack-shelf');
+const rackRailEl = document.getElementById('rack-rail');
 
 document.getElementById('search-glyph').replaceChildren(createIcon(SEARCH));
 settingsBtn.replaceChildren(createIcon(SETTINGS));
@@ -76,6 +79,9 @@ searchClearEl.replaceChildren(createIcon(CLEAR));
 const QUICK_SLOTS = 9;
 
 let state = { pinned: [], history: [], settings: null, axTrusted: false };
+/** `get_racks` as last read (phase 9): `{ enabled, racks: [{ n, item }] }`,
+ *  or null when it could not be read — then no chips, and the mark. */
+let racks = null;
 let query = '';
 let filter = 'all';
 let selectedId = null;
@@ -982,6 +988,18 @@ function captureStatus() {
       blocking: true,
     };
   }
+  // macOS asks before every read of the clipboard, or refuses it (phase 4):
+  // nothing is saved. After capture turned off, before a pause (ت٩٥), in the
+  // words of results/phase-4.md; Settings says where to allow it.
+  if (state.pastePermissionNeeded) {
+    return {
+      tone: 'warning',
+      icon: ALERT,
+      text: 'يحتاج رفّ إذن اللصق — لا يُحفظ ما تنسخه',
+      action: { label: 'فتح الإعدادات', run: () => api.openSettings() },
+      blocking: true,
+    };
+  }
   const pause = state.capturePause;
   if (pause && pause.kind && pause.kind !== 'off') {
     const text =
@@ -1151,7 +1169,8 @@ function syncShortcutBar() {
           ['↵', 'اختيار'],
           ['⌘C', 'نسخ'],
           ['⌥P', selected.isPinned ? 'إلغاء التثبيت' : 'تثبيت'],
-          ['Esc', 'مسح البحث'],
+          // Shown last, kept first: the way out of a search (`fitLegend`).
+          ['Esc', 'مسح البحث', -1],
         ]
       : [['Esc', 'مسح البحث']];
   } else if (selected) {
@@ -1170,8 +1189,628 @@ function syncShortcutBar() {
     ];
   }
 
-  footerHintEl.replaceChildren(...actions.map(([keys, label]) => shortcutHint(keys, label)));
+  // Number-only chips have no room for the shortcut that puts a row on them:
+  // the legend says it first instead.
+  const putHint = selected && !independentFocus ? compactPutHint() : null;
+  if (putHint) actions.unshift([...putHint, -2]);
+
+  // Each hint's rank is its place, unless it names another: the order they
+  // are left out in when the chips leave no room (`fitLegend`).
+  footerHintEl.replaceChildren(
+    ...actions.map(([keys, label, rank], index) => {
+      const hint = shortcutHint(keys, label);
+      hint.dataset.rank = String(rank ?? index);
+      return hint;
+    })
+  );
   footerHintEl.hidden = false;
+  renderRackRail();
+  fitLegend();
+}
+
+/** The legend shares the footer with the chips. A hint that no longer fits
+ *  is left out whole, the least needed first — by rank — down to none: never
+ *  half a hint (phase 7's warning). The chips carry their own shortcuts in
+ *  their tooltips and names. */
+function fitLegend() {
+  const hints = [...footerHintEl.children];
+  for (const hint of hints) hint.hidden = false;
+  const byNeed = [...hints].sort((a, b) => Number(b.dataset.rank) - Number(a.dataset.rank));
+  for (const hint of byNeed) {
+    if (footerHintEl.scrollWidth <= footerHintEl.clientWidth) break;
+    hint.hidden = true;
+  }
+}
+
+// Measured with the fallback face, the legend may fit where Almarai and
+// Inter do not: measured again once they are in.
+document.fonts?.ready?.then(() => fitLegend()).catch(() => {});
+
+// ─── «الرفوف في الذيل» (phase 12) ──────────────────────────────────────────
+//
+// Sultan chose shape B in the usability tasks (phase 1): the racks at the
+// panel's foot. Then he drew them as folders, each with what it holds on a
+// sheet standing out of it, and asked for them smaller (2026-12-02): a band
+// above the footer, one folder per rack, and a click pastes from it. What
+// phase 1 showed was not found: putting a history row on a rack. So with a
+// row selected, the folders turn teal and each shows the shortcut that puts
+// the row there (ت١١٢), and that shortcut, pressed in the panel, does.
+//
+// The engine is phase 11's. Until it registers the racks' shortcuts they
+// reach the panel's own keydown; once it does, Rust takes them first and
+// says so with `raff://rack-shortcut` while the panel is up (phase 11's
+// `hud.rs`: `{ kind: 'copy' | 'paste', n }`, and no key sent). The paste
+// itself goes through `api.pasteFromRack`, asked of phase 11 with its
+// command (side-session notes, phase12-engine-contract.md).
+
+/** More than this, and the folders show their numbers only. */
+const RACK_CHIPS_WITH_TEXT = 3;
+/** What of a rack's content a name or a tooltip carries. */
+const RACK_NAME_CHARS = 80;
+/** What a sheet shows, cut in the text and not by the eye: a Latin run in an
+ *  Arabic line is cut by the eye at its start («…7519» for «SA03 8000…7519»),
+ *  so the words are cut here, at their end, and the ellipsis is a guard. */
+const RACK_SHEET_CHARS = 18;
+const RACK_SHEET_CHARS_COMPACT = 8;
+const RACK_GLINT_MS = 700;
+
+/** A rack's shortcuts, as `storage.rs` defaults them where none is saved. */
+function rackShortcuts(n) {
+  const saved = state.settings?.racks?.shortcuts?.[n - 1];
+  return {
+    copy: saved?.copy ?? `ctrl+alt+shift+${n}`,
+    paste: saved?.paste ?? `ctrl+alt+${n}`,
+  };
+}
+
+/** The racks to draw: none while they are off or unknown. */
+function racksInUse() {
+  return racks?.enabled ? racks.racks.filter((rack) => Number.isInteger(rack?.n)) : [];
+}
+
+const rackName = (n) => `الرفّ ${arabicDigits(n)}`;
+const clipText = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const isolate = (keys) => `⁦${keys}⁩`;
+
+/** What a chip says of what a rack holds: a link by its domain, as its row
+ *  says it; anything else by its first words, on one line. */
+function rackPreview(item) {
+  // His drawing's words on an empty folder: what to do with it.
+  if (!item) return { text: 'اسحب عنصرًا هنا', dir: null };
+  const link = item.type === 'link' ? linkParts(item.text) : null;
+  if (link) return { text: link.host.replace(/^www\./iu, ''), dir: 'ltr' };
+  const text = String(item.text ?? '').replace(/\s+/gu, ' ').trim();
+  // A picture's text is its size, as Rust writes it («صورة 1440×900»);
+  // one without says what it is all the same.
+  if (!text && item.type === 'image') return { text: 'صورة', dir: 'auto' };
+  return { text, dir: 'auto' };
+}
+
+/** Why nothing is copied onto a rack from the apps now, if something stops
+ *  it (ت١٠٧): putting a row from history and pasting still work. */
+function rackCopyStop() {
+  if (state.unreadableSettings || state.settings?.captureEnabled === false) return 'off';
+  if (state.pastePermissionNeeded) return 'permission';
+  const kind = state.capturePause?.kind;
+  if (kind === 'timed' || kind === 'untilRestart') return 'paused';
+  return null;
+}
+
+const RACK_COPY_STOPS = Object.freeze({
+  off: 'الالتقاط معطّل، فلا يُنسخ إليه شيء من التطبيقات.',
+  paused: 'الالتقاط موقوف، فلا يُنسخ إليه شيء من التطبيقات.',
+  // Not «لرفّ» here: beside a rack's chip the app's name reads as the rack.
+  permission: 'لا يسمح macOS بقراءة ما تنسخه، فلا يُنسخ إليه شيء من التطبيقات.',
+});
+
+const ARIA_MODIFIERS = Object.freeze({
+  ctrl: 'Control',
+  control: 'Control',
+  alt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift',
+  super: 'Meta',
+  cmd: 'Meta',
+  command: 'Meta',
+  meta: 'Meta',
+});
+
+/** An accelerator as `aria-keyshortcuts` names it: «ctrl+alt+1» → «Control+Alt+1». */
+function ariaKeys(accel) {
+  const parts = String(accel).split('+').map((part) => part.trim()).filter(Boolean);
+  const key = parts.pop() ?? '';
+  const mods = parts.map((part) => ARIA_MODIFIERS[part.toLowerCase()]).filter(Boolean);
+  const name = key.toLowerCase() === 'space' ? 'Space' : key.toUpperCase();
+  return [...mods, name].join('+');
+}
+
+/** The key's place (`code`) a racks' accelerator names: the racks take only
+ *  what the recorder writes — a letter, a digit, F1–F24 or Space (phase 9). */
+function acceleratorCode(key) {
+  if (/^[0-9]$/u.test(key)) return `Digit${key}`;
+  if (/^[a-z]$/u.test(key)) return `Key${key.toUpperCase()}`;
+  if (/^f([1-9]|1[0-9]|2[0-4])$/u.test(key)) return key.toUpperCase();
+  if (key === 'space') return 'Space';
+  return null;
+}
+
+/** Whether `e` is exactly `accel`, by the key's place, as Rust registers it. */
+function matchesAccelerator(e, accel) {
+  const parts = String(accel).toLowerCase().split('+').map((part) => part.trim()).filter(Boolean);
+  const code = acceleratorCode(parts.pop() ?? '');
+  if (!code || e.code !== code) return false;
+  const has = (...names) => parts.some((part) => names.includes(part));
+  return (
+    e.ctrlKey === has('ctrl', 'control') &&
+    e.altKey === has('alt', 'option') &&
+    e.shiftKey === has('shift') &&
+    e.metaKey === has('super', 'cmd', 'command', 'meta')
+  );
+}
+
+/** The rack shortcut `e` is, if any: `{ action: 'copy' | 'paste', n }`. */
+function rackKeyFor(e) {
+  if (e.isComposing) return null;
+  for (const { n } of racksInUse()) {
+    const keys = rackShortcuts(n);
+    if (matchesAccelerator(e, keys.copy)) return { action: 'copy', n };
+    if (matchesAccelerator(e, keys.paste)) return { action: 'paste', n };
+  }
+  return null;
+}
+
+/** The legend's «⌃⌥⇧1–5 إلى رفّ» for number-only chips, when the racks'
+ *  copy shortcuts are one family over their digits; otherwise each chip's
+ *  tooltip carries its own. */
+function compactPutHint() {
+  const list = racksInUse();
+  if (list.length <= RACK_CHIPS_WITH_TEXT) return null;
+  const copies = list.map(({ n }) => rackShortcuts(n).copy);
+  const family = copies[0].replace(/\+[^+]*$/u, '');
+  const oneFamily = copies.every((accel, i) => accel === `${family}+${list[i].n}`);
+  if (!oneFamily) return null;
+  return [`${hotkeyDisplay(`${family}+${list[0].n}`)}–${list.at(-1).n}`, 'إلى رفّ'];
+}
+
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/**
+ * A rack as a folder (Sultan's drawing, 2026-12-02): the sheet standing out
+ * of it holds the start of what is on the rack; the folder's front carries
+ * the kind, the rack's name and its key. Drawn flat, in tone and a 1px line.
+ */
+function buildRackChip(n) {
+  const chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'rack-chip';
+  chip.dataset.n = String(n);
+  const sheet = document.createElement('span');
+  sheet.className = 'rack-sheet';
+  sheet.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.className = 'rack-text';
+  sheet.append(text);
+  const front = document.createElement('span');
+  front.className = 'rack-front';
+  front.setAttribute('aria-hidden', 'true');
+  const kind = document.createElement('span');
+  kind.className = 'rack-kind';
+  const label = document.createElement('span');
+  label.className = 'rack-name';
+  const key = document.createElement('kbd');
+  key.className = 'rack-key';
+  key.dir = 'ltr';
+  front.append(kind, label, key);
+  // The name the screen reader says: what a click does, the rack, and what
+  // it holds — what the folder shows in pieces, in one sentence.
+  const name = document.createElement('span');
+  name.className = 'sr-only';
+  chip.append(sheet, front, name);
+  return chip;
+}
+
+/** The kind's icon on the folder's front; an empty rack's is a plus, drawn
+ *  in CSS (`.rack-kind.is-empty`). Replaced only when the kind changes. */
+function setRackKind(el, item) {
+  const kind = item ? contentTypeIcon(item.type) : null;
+  const want = kind ? kind.asset : 'empty';
+  if (el.dataset.kind === want) return;
+  el.dataset.kind = want;
+  el.classList.toggle('is-empty', !kind);
+  el.replaceChildren(...(kind ? [createIcon(kind.asset)] : []));
+}
+
+function fillRackChip(chip, { n, item }, { target, compact, stop }) {
+  const keys = rackShortcuts(n);
+  const copyKeys = hotkeyDisplay(keys.copy);
+  const pasteKeys = hotkeyDisplay(keys.paste);
+  const preview = rackPreview(item);
+  const held = item ? clipText(preview.text, RACK_NAME_CHARS) : '';
+  const note = !item && stop ? RACK_COPY_STOPS[stop] : null;
+
+  chip.classList.toggle('is-empty', !item);
+  chip.classList.toggle('is-target', target);
+  setRackKind(chip.querySelector('.rack-kind'), item);
+  // Many racks: their numbers only on the front, the rest in the name.
+  setText(chip.querySelector('.rack-name'), compact ? arabicDigits(n) : rackName(n));
+  // The key that does what can be done now (ت١١٢): with a row selected, the
+  // one that puts it here; else a full rack's paste, an empty rack's copy.
+  setText(chip.querySelector('.rack-key'), target || !item ? copyKeys : pasteKeys);
+  const textEl = chip.querySelector('.rack-text');
+  setText(textEl, item ? clipText(preview.text, compact ? RACK_SHEET_CHARS_COMPACT : RACK_SHEET_CHARS) : preview.text);
+  if (preview.dir) textEl.dir = preview.dir;
+  else textEl.removeAttribute('dir');
+  // With a row selected, the name says what its shortcut does too: the
+  // tooltip that says it is not reliably read.
+  const putLine = target ? `. ${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'} بـ ${copyKeys}` : '';
+  setText(
+    chip.querySelector('.sr-only'),
+    (item ? `الصق من ${rackName(n)}: ${held}` : `${rackName(n)} فارغ${note ? `. ${note}` : ''}`) + putLine
+  );
+  chip.setAttribute('aria-keyshortcuts', ariaKeys(keys.paste));
+
+  const lines = [item ? `${rackName(n)}: ${held}` : `${rackName(n)} فارغ`];
+  if (note) lines.push(note);
+  if (item) lines.push(`الصق: ${pasteKeys}`);
+  if (target) lines.push(`${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'}: ${copyKeys}`);
+  else if (!item) lines.push(`${note ? 'ضع عليه صفًّا من السجل' : 'انسخ إليه'}: ${copyKeys}`);
+  if (!item && !target) lines.push('أو اسحب إليه عنصرًا من السجل');
+  const title = lines.join('\n');
+  if (chip.title !== title) chip.title = title;
+}
+
+/** Accessibility is needed to paste from a rack (ت١١١), not to put a row on
+ *  one: a sign at the rail, which leads to it. */
+function buildRackAccessSign() {
+  const sign = document.createElement('button');
+  sign.type = 'button';
+  sign.className = 'rack-access';
+  const label = 'اللصق من الرفوف يحتاج إذن تسهيل الوصول';
+  sign.setAttribute('aria-label', label);
+  sign.title = `${label}\nانقر لمنحه`;
+  sign.append(createIcon(ALERT));
+  return sign;
+}
+
+function grantAccessibility() {
+  api.requestAccessibility().catch(() => {});
+  api.openAccessibilitySettings().catch(() => {});
+}
+
+/**
+ * Draws the chips from `racks` and the selection. Called with the legend —
+ * on every render, selection move and focus change — so the chips are
+ * updated in place: a chip holding focus is never replaced under it.
+ */
+function renderRackRail() {
+  if (!rackRailEl) return;
+  const list = phase === 'ready' ? racksInUse() : [];
+  const shown = list.length > 0;
+  rackRailEl.hidden = !shown;
+  if (rackShelfEl) rackShelfEl.hidden = !shown;
+  // The toasts rise above the band while it is there.
+  panelEl.classList.toggle('has-racks', shown);
+  if (!shown) {
+    if (rackRailEl.firstChild) rackRailEl.replaceChildren();
+    return;
+  }
+  const compact = list.length > RACK_CHIPS_WITH_TEXT;
+  rackRailEl.classList.toggle('is-compact', compact);
+  const stop = rackCopyStop();
+  if (stop) rackRailEl.dataset.capture = stop;
+  else delete rackRailEl.dataset.capture;
+
+  let sign = rackRailEl.querySelector('.rack-access');
+  const needsAccess = state.axTrusted === false;
+  if (needsAccess && !sign) {
+    sign = buildRackAccessSign();
+    rackRailEl.prepend(sign);
+  }
+  if (sign) sign.hidden = !needsAccess;
+
+  const target = Boolean(selectedId) && visible.some((item) => item.id === selectedId);
+  const chips = new Map([...rackRailEl.querySelectorAll('.rack-chip')].map((el) => [Number(el.dataset.n), el]));
+  for (const [n, el] of chips) {
+    if (!list.some((rack) => rack.n === n)) el.remove();
+  }
+  let after = sign;
+  for (const rack of list) {
+    let chip = chips.get(rack.n);
+    if (!chip) chip = buildRackChip(rack.n);
+    // In order, after the sign: a raised count adds chips at the end.
+    if ((after ? after.nextElementSibling : rackRailEl.firstElementChild) !== chip) {
+      if (after) after.after(chip);
+      else rackRailEl.prepend(chip);
+    }
+    fillRackChip(chip, rack, { target, compact, stop });
+    after = chip;
+  }
+}
+
+/** The chip a put reached, lit for a moment. A second glint restarts the
+ *  first, its whole length. */
+const glintTimers = new Map();
+function glintRack(n) {
+  const chip = rackRailEl?.querySelector(`.rack-chip[data-n="${n}"]`);
+  if (!chip) return;
+  clearTimeout(glintTimers.get(n));
+  chip.classList.remove('is-glint');
+  void chip.offsetWidth;
+  chip.classList.add('is-glint');
+  glintTimers.set(
+    n,
+    setTimeout(() => chip.classList.remove('is-glint'), reducedMotion() ? 300 : RACK_GLINT_MS)
+  );
+}
+
+function emptyRackMessage(n) {
+  return `${rackName(n)} فارغ. انسخ إليه بـ ${isolate(hotkeyDisplay(rackShortcuts(n).copy))} من أي تطبيق، أو اسحب إليه عنصرًا من هنا.`;
+}
+
+function offerRackAccess() {
+  showToast('اللصق من الرفوف يحتاج إذن تسهيل الوصول.', ACCESS_TOAST_MS, 'error', {
+    label: 'منح الإذن',
+    onClick: grantAccessibility,
+  });
+}
+
+function rackFailure(err, n) {
+  if (String(err) === 'raff/rack-empty') {
+    showToast(emptyRackMessage(n), ACCESS_TOAST_MS, 'error');
+    // Emptied somewhere the panel did not hear of: show it as it is.
+    refresh();
+  } else if (String(err) === 'raff/needs-accessibility') {
+    offerRackAccess();
+  } else if (RACK_FAILURES_AFTER_HIDING.has(String(err))) {
+    // Failed after the panel went: the HUD says it (phase 11). Said here
+    // too, it would be said twice — the second time by a hidden panel, and
+    // «on the clipboard», which the engine has put back.
+    diag('rack-paste:failed-after-hiding', err);
+  } else {
+    showToast(errorMessage(err), PIN_TOAST_MS, 'error');
+  }
+}
+
+/** What a paste from a rack fails with once the panel has gone (phase 11). */
+const RACK_FAILURES_AFTER_HIDING = new Set(['raff/paste-failed', 'raff/clipboard-off']);
+
+/** «الصق من الرفّ ن»: a chip's click or the paste shortcut, through the
+ *  engine. One paste at a time, the history's included (DS-001). */
+function pasteFromRack(n, plain) {
+  const rack = racksInUse().find((candidate) => candidate.n === n);
+  if (!rack || pasting) return;
+  if (!rack.item) {
+    showToast(emptyRackMessage(n), ACCESS_TOAST_MS, 'error');
+    return;
+  }
+  if (state.axTrusted === false) {
+    offerRackAccess();
+    return;
+  }
+  if (typeof api.pasteFromRack !== 'function') {
+    // Before phase 11 is merged there is no engine to paste with.
+    showToast('اللصق من الرفوف لم يُفعَّل بعد.', PIN_TOAST_MS, 'error');
+    return;
+  }
+  pasting = true;
+  Promise.resolve()
+    .then(() => api.pasteFromRack(n, plain))
+    .finally(() => {
+      pasting = false;
+    })
+    .then((pasted) => {
+      // Pasted: Rust hides the panel. `false` (phase 11, `5940967`): no app
+      // to paste into — the panel was over رفّ itself, or the app in front
+      // changed. Not «on the clipboard»: the engine puts the clipboard back.
+      if (pasted === true) return;
+      showToast(`لم يُلصق من ${rackName(n)}: لا تطبيق يُلصق فيه الآن.`, ACCESS_TOAST_MS, 'error');
+    })
+    .catch((err) => rackFailure(err, n));
+}
+
+/** «ضع المحدَّد على الرفّ ن» (report §7.1): the copy shortcut with a row
+ *  selected. It reads no clipboard, so a pause does not stop it (ت١٠٧). */
+function putSelectedOnRack(n) {
+  const id = visible.some((item) => item.id === selectedId) ? selectedId : null;
+  if (!id) {
+    showToast(
+      `اختر صفًّا بالأسهم أولًا، ثم اضغط ${isolate(hotkeyDisplay(rackShortcuts(n).copy))} ليوضع على ${rackName(n)}.`,
+      ACCESS_TOAST_MS
+    );
+    return;
+  }
+  putRowOnRack(n, id);
+}
+
+/** Puts row `id` on rack `n` — by its shortcut or by a drop — and says so. */
+function putRowOnRack(n, id) {
+  api
+    .putOnRack(n, id)
+    .then(() => {
+      showToast(`على ${rackName(n)}`);
+      glintRack(n);
+    })
+    .catch((err) => rackFailure(err, n));
+}
+
+// ─── A row dragged onto a folder (Sultan, 2026-12-02: «نعم، السحب») ────────
+//
+// The way with no shortcut to put a history row on a rack; his drawing wrote
+// «اسحب عنصرًا هنا» on the empty one. Drawn with the mouse's own events, in
+// this page alone: an HTML drag would write the row onto the system's drag
+// pasteboard, for whatever it is dropped on. A press that moves past a few
+// points drags; one that does not is the click it always was. While a row is
+// dragged it is the selection, so every folder shows itself as a target and
+// the key that would do the same. A drop on a folder puts the row there and
+// is no click: WebKit sends the release's click to the row it began on.
+
+const ROW_DRAG_START = 6;
+/** `{ id, x, y, ghost, over }` from a row's press; `ghost` once it moves. */
+let rowDrag = null;
+let swallowClick = false;
+/** Set when a drag is called off with the button perhaps still down. */
+let swallowNextRelease = false;
+
+function startRowDrag(drag) {
+  const row = [...listEl.querySelectorAll('.row[data-id]')].find((el) => el.dataset.id === drag.id);
+  const item = visible.find((candidate) => candidate.id === drag.id);
+  if (!row || !item) return false;
+  hoverIntent.cancel();
+  if (previewWant?.mode === 'hover') requestPreview(null);
+  setSelection(drag.id);
+  const ghost = document.createElement('div');
+  ghost.className = 'drag-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  // As the row says it: text only, never markup.
+  ghost.textContent = clipText(rackPreview(item).text, RACK_NAME_CHARS);
+  // Its own direction, so Latin words are cut at their end, not their start.
+  ghost.dir = 'auto';
+  document.body.append(ghost);
+  drag.ghost = ghost;
+  panelEl.classList.add('is-dragging-row');
+  return true;
+}
+
+/** Over the pointer, and inside the panel: a copy cut off by the window's
+ *  edge says less than one moved a little to stay whole. */
+const GHOST_MARGIN = 8;
+function moveRowDrag(drag, e) {
+  const { offsetWidth: width, offsetHeight: height } = drag.ghost;
+  const most = Math.max(GHOST_MARGIN, window.innerWidth - width - GHOST_MARGIN);
+  const left = Math.min(Math.max(e.clientX - width / 2, GHOST_MARGIN), most);
+  drag.ghost.style.left = `${Math.round(left)}px`;
+  drag.ghost.style.top = `${Math.round(Math.max(e.clientY - height - GHOST_MARGIN, GHOST_MARGIN))}px`;
+  const over = e.target?.closest?.('#rack-rail .rack-chip') ?? null;
+  if (over === drag.over) return;
+  drag.over?.classList.remove('is-drop');
+  over?.classList.add('is-drop');
+  drag.over = over;
+}
+
+function endRowDrag(drag) {
+  drag.ghost?.remove();
+  drag.over?.classList.remove('is-drop');
+  panelEl.classList.remove('is-dragging-row');
+}
+
+listEl.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const row = e.target.closest?.('.row[data-id]');
+  if (!row || e.target.closest('button') || racksInUse().length === 0) return;
+  rowDrag = { id: row.dataset.id, x: e.clientX, y: e.clientY, ghost: null, over: null };
+});
+
+window.addEventListener('mousemove', (e) => {
+  const drag = rowDrag;
+  if (!drag) return;
+  // No button down: the release happened where the page could not hear it
+  // (another window, a system menu). The press is over, and so is the drag.
+  if (e.buttons === 0) {
+    cancelRowDrag();
+    return;
+  }
+  if (!drag.ghost) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < ROW_DRAG_START) return;
+    if (!startRowDrag(drag)) {
+      rowDrag = null;
+      return;
+    }
+  }
+  e.preventDefault();
+  moveRowDrag(drag, e);
+});
+
+/** The click that follows this release is the drag's, wherever it lands. */
+function swallowThisClick() {
+  swallowClick = true;
+  setTimeout(() => {
+    swallowClick = false;
+  }, 0);
+}
+
+// A new press is a press of its own: whatever a called-off drag left to
+// swallow was never released here, and must not take this one's click.
+window.addEventListener(
+  'mousedown',
+  () => {
+    swallowNextRelease = false;
+  },
+  true
+);
+
+window.addEventListener(
+  'mouseup',
+  (e) => {
+    // Only the button that pressed lets go of the row.
+    if (e.button !== 0) return;
+    if (swallowNextRelease) {
+      swallowNextRelease = false;
+      swallowThisClick();
+    }
+    const drag = rowDrag;
+    rowDrag = null;
+    if (!drag?.ghost) return;
+    const chip = e.target?.closest?.('#rack-rail .rack-chip') ?? drag.over;
+    endRowDrag(drag);
+    swallowThisClick();
+    if (chip) putRowOnRack(Number(chip.dataset.n), drag.id);
+  },
+  true
+);
+
+window.addEventListener(
+  'click',
+  (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  true
+);
+
+/** Esc, a lost focus, a hidden panel: the drag ends where it was, nothing put. */
+function cancelRowDrag() {
+  const drag = rowDrag;
+  rowDrag = null;
+  if (!drag?.ghost) return false;
+  endRowDrag(drag);
+  // The button may still be down: its release's click is the drag's too,
+  // or WebKit hands it to the row and pastes what was just called off.
+  swallowNextRelease = true;
+  return true;
+}
+window.addEventListener('blur', cancelRowDrag);
+
+/** A rack's shortcut, from the panel's keys or from Rust. `false` when there
+ *  is no such rack in use, and nothing was done. */
+function handleRackKey(action, n) {
+  if (!racksInUse().some((rack) => rack.n === n)) return false;
+  if (action === 'copy') {
+    // As the preview's keys: an item previewed by hover is the one meant.
+    if (previewWant && previewWant.id !== selectedId) setSelection(previewWant.id);
+    putSelectedOnRack(n);
+  } else if (action === 'paste') {
+    pasteFromRack(n, false);
+  }
+  return true;
+}
+
+if (rackRailEl) {
+  // A press on a chip leaves the focus in search, as a row's buttons do.
+  rackRailEl.addEventListener('mousedown', (e) => {
+    if (e.button === 0 && e.target.closest?.('button')) e.preventDefault();
+  });
+  rackRailEl.addEventListener('click', (e) => {
+    if (e.target.closest?.('.rack-access')) {
+      grantAccessibility();
+      return;
+    }
+    const chip = e.target.closest?.('.rack-chip');
+    if (chip) pasteFromRack(Number(chip.dataset.n), e.altKey);
+  });
 }
 
 // A press on the list holds re-renders back until its click has landed.
@@ -1680,6 +2319,10 @@ const ERROR_MESSAGES = {
   'raff/label-too-long': 'الاسم أطول من ٤٠ حرفًا.',
   'raff/label-not-pinned': 'التسمية للمثبّتات فقط. ثبّته أولًا بـ⁦⌥P⁩.',
   'raff/clipboard-off': 'هذه نسخة تجربة من رفّ، فلا تصل إلى الحافظة.',
+  // The racks (phase 9 codes; `raff/rack-empty` names its rack, so it is
+  // worded where it is met).
+  'raff/racks-off': 'الرفوف معطّلة. فعّلها من الإعدادات.',
+  'raff/no-such-rack': 'لا رفّ بهذا الرقم. غيّر عدد الرفوف من الإعدادات.',
 };
 
 /**
@@ -2026,8 +2669,19 @@ async function refresh({ retry = false } = {}) {
       diag('refresh:retry', attempt);
     }
     try {
-      const next = await api.getState();
+      // The racks beside the state: what cannot be read of them only takes
+      // the chips away, never the list.
+      const [next, nextRacks] = await Promise.all([
+        api.getState(),
+        Promise.resolve()
+          .then(() => api.getRacks())
+          .catch((err) => {
+            diag('racks:failed', err);
+            return null;
+          }),
+      ]);
       if (token !== refreshToken) return 'superseded'; // a newer refresh already won
+      racks = nextRacks && Array.isArray(nextRacks.racks) ? nextRacks : null;
       // Keep local, immediately-painted mutations stable while their serialized
       // native commands are still in flight. The authoritative refresh after
       // each command clears these overlays.
@@ -2382,7 +3036,8 @@ function fillPreview(item) {
     item.copyCount > 0 ? `نُسخ ${arabicCount(item.copyCount, TIMES)}` : null,
     item.pasteCount > 0 ? `لُصق ${arabicCount(item.pasteCount, TIMES)}` : null,
   ].filter(Boolean);
-  if (counts.length > 0) notes.push(`${counts.join(' · ')} (التعلّم)`);
+  // Said on their own: the «التعلّم» tab they pointed to is gone (ت١٠٨).
+  if (counts.length > 0) notes.push(counts.join(' · '));
   const retentionDays = state.settings?.retentionDays ?? 0;
   if (item.isPinned) {
     notes.push('مثبّت: لا يُحذف بمرور الوقت');
@@ -2776,6 +3431,8 @@ let lastPointer = null;
 function onPointer(e) {
   const target = e.target;
   if (!target?.closest) return;
+  // A row being dragged over the others is no one resting on them.
+  if (rowDrag?.ghost) return;
   const point = { x: e.clientX, y: e.clientY };
   const still = lastPointer && lastPointer.x === point.x && lastPointer.y === point.y;
   lastPointer = point;
@@ -2818,6 +3475,20 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', () => setQuickSlotsVisible(false));
 
 window.addEventListener('keydown', (e) => {
+  // A rack's shortcut is taken from every app once the engine registers it
+  // (phase 11), the panel's own keys included — ⌘Y chosen for a rack is the
+  // rack's, not the preview's. So it is asked first, as Rust will take it.
+  // Esc calls a drag off first, before it closes anything else.
+  if (e.key === 'Escape' && cancelRowDrag()) {
+    e.preventDefault();
+    return;
+  }
+  const rackKey = rackKeyFor(e);
+  if (rackKey) {
+    e.preventDefault();
+    if (!e.repeat) handleRackKey(rackKey.action, rackKey.n);
+    return;
+  }
   if (transformFor !== null) {
     transformMenuKey(e);
     return;
@@ -3098,12 +3769,31 @@ on('panel://shown', async () => {
   listEl.scrollTop = 0;
 }).catch((err) => diag('listen:failed', err));
 
+// A rack's shortcut while the panel is up (phase 11 registers them): the
+// panel is the key window, so a ⌘C sent now would copy from the panel itself.
+// Rust leaves the deed to the panel instead, which knows the selected row.
+// A held key is one press here too, as in `keydown` (DS-008): should Rust
+// send one word per repeat, those that follow each other closely are one.
+const RACK_KEY_REPEAT_MS = 400;
+let lastRackKey = { key: '', at: 0 };
+on('raff://rack-shortcut', (event) => {
+  // Phase 11 names the deed `kind` (`hud.rs`, `Event::PanelKey`).
+  const { kind: action, n } = event?.payload ?? {};
+  if (!isShown) return;
+  const key = `${action}:${n}`;
+  const at = Date.now();
+  const repeat = key === lastRackKey.key && at - lastRackKey.at < RACK_KEY_REPEAT_MS;
+  lastRackKey = { key, at };
+  if (!repeat) handleRackKey(action, Number(n));
+}).catch((err) => diag('listen:failed', err));
+
 // Rust conceals the panel on a paste, a click outside it, the hotkey and the
 // menu-bar icon without the page seeing anything but a blur — which also
 // happens with the panel still on screen. Rust knows, and says so.
 on('panel://hidden', () => {
   diag('event:panel-hidden');
   endListPress();
+  cancelRowDrag();
   closeTransformMenu({ refocus: false });
   isShown = false;
 }).catch((err) => diag('listen:failed', err));
