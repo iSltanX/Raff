@@ -15,7 +15,8 @@ const TABS = [
   { name: 'عام', suffix: 'general' },
   { name: 'الالتقاط', suffix: 'capture' },
   { name: 'الخصوصية', suffix: 'privacy' },
-  { name: 'التعلّم', suffix: 'learning' },
+  // «الرفوف» in «التعلّم»'s place: still five (ت١٠٨).
+  { name: 'الرفوف', suffix: 'racks' },
   { name: 'حول', suffix: 'about' },
 ];
 
@@ -245,7 +246,18 @@ test('compact tabbed Settings contract and interactions', async (t) => {
     // رفّ (General); size, age and clearing belong to what Capture keeps.
     const expectedByPanel = {
       general: ['launch-toggle', 'hotkey-chip', 'hotkey-sub', 'appearance-segments'],
-      capture: ['capture-toggle', 'capture-status', 'history-limit', 'retention', 'clear-history'],
+      // «التعلّم»'s three rows moved to the end of Capture (ت١٠٨).
+      capture: [
+        'capture-toggle',
+        'capture-status',
+        'history-limit',
+        'retention',
+        'clear-history',
+        'learning-toggle',
+        'show-learning',
+        'learning-view',
+        'clear-learning',
+      ],
       privacy: [
         'accessibility-status',
         'concealed-toggle',
@@ -255,7 +267,7 @@ test('compact tabbed Settings contract and interactions', async (t) => {
         'running-apps',
         'add-excluded',
       ],
-      learning: ['learning-toggle', 'show-learning', 'learning-view', 'clear-learning'],
+      racks: ['racks-toggle', 'racks-count', 'racks-permission', 'rack-list', 'restore-toggle', 'manage-no-restore'],
       about: [
         'settings-version',
         'settings-repo',

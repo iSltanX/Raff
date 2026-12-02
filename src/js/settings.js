@@ -5,15 +5,17 @@
 
 import { api, on } from './store.js';
 import {
+  MAX_RACKS,
   arabicCount,
   arabicDigits,
   metaLine,
   hotkeyDisplay,
   hotkeyFromEvent,
   hotkeyRefusal,
+  rackShortcutList,
   settingsFromBackup,
 } from './logic.js';
-import { ALERT, CAPTURE_OFF, CLEAR, KEYBOARD, PAUSE, createIcon } from './icons.js';
+import { ACCESSIBILITY, ALERT, CAPTURE_OFF, CLEAR, KEYBOARD, PAUSE, createIcon } from './icons.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -21,6 +23,42 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 let settings = null;
 /** The hotkey badge is waiting for a combination (see the recorder below). */
 let recording = false;
+/** A rack's badge waiting for a combination: `{ badge, n, kind }`, or null.
+ *  One recorder at a time, the panel's or a rack's. */
+let rackRecording = null;
+
+/** «الرفوف» as Settings holds them, with Rust's defaults for anything a
+ *  store from before them does not have (`RackSettings::default`). */
+function racksOf(from) {
+  const racks = from?.racks ?? {};
+  return {
+    enabled: racks.enabled ?? true,
+    count: racks.count ?? 3,
+    shortcuts: racks.shortcuts ?? [],
+    restoreClipboard: racks.restoreClipboard ?? true,
+    noRestoreApps: racks.noRestoreApps ?? [],
+    announceNameOnly: racks.announceNameOnly ?? false,
+  };
+}
+
+/** Settings with a saved patch laid over them. `racks` is patched field by
+ *  field, as Rust does (`RackPatch`). */
+function withPatch(current, patch) {
+  const next = { ...current, ...patch };
+  if (patch.racks) next.racks = { ...racksOf(current), ...patch.racks };
+  return next;
+}
+
+/** All nine racks' shortcuts as they stand, rack `n`'s replaced by `keys`
+ *  (`{ copy }`, `{ paste }` or both). Rust takes the whole list. */
+function withRackKeys(from, n, keys) {
+  const list = rackShortcutList(racksOf(from).shortcuts);
+  list[n - 1] = { ...list[n - 1], ...keys };
+  return list;
+}
+
+/** Keys for a line of Arabic: isolated, so ⌘ and the digits keep their order. */
+const isolate = (accel) => `\u2066${hotkeyDisplay(accel)}\u2069`;
 
 const el = (id) => document.getElementById(id);
 const hotkeyChip = el('hotkey-chip');
@@ -75,6 +113,10 @@ function activateSettingsTab(tab, { focus = false } = {}) {
   rememberTabId(tab.id);
   stopRecording();
   if (focus) tab.focus();
+  // Before the first load there is nothing to draw the racks from.
+  if (tab.id === 'settings-tab-racks' && settings) {
+    void showRackContents().catch((err) => console.error('raff: showing the racks failed', err));
+  }
 }
 
 for (const tab of settingsTabs) {
@@ -99,7 +141,12 @@ tablist.addEventListener('keydown', (event) => {
   activateSettingsTab(settingsTabs[nextIndex], { focus: true });
 });
 
-const initialTab = settingsTabs.find((tab) => tab.id === rememberedTabId()) ?? settingsTabs[0];
+// A tab that is gone, and the one that holds what it held: «التعلّم»'s rows
+// are at the end of «الالتقاط» since «الرفوف» took its place (ت١٠٨).
+const MOVED_TABS = { 'settings-tab-learning': 'settings-tab-capture' };
+const lastTabId = rememberedTabId();
+const initialTab =
+  settingsTabs.find((tab) => tab.id === (MOVED_TABS[lastTabId] ?? lastTabId)) ?? settingsTabs[0];
 activateSettingsTab(initialTab);
 
 // ─── Window actions ───────────────────────────────────────────────────────
@@ -193,6 +240,7 @@ async function load() {
     unreadableSettingsShown = true;
     activateSettingsTab(el('settings-tab-capture'));
   }
+  el('paste-permission').hidden = state.pastePermissionNeeded !== true;
   renderAccessibility(state.axTrusted === true);
   setChecked('concealed-toggle', settings.respectConcealed);
   setChecked('secrets-toggle', settings.skipSecrets === true);
@@ -201,7 +249,8 @@ async function load() {
   el('history-limit').value = String(settings.historyLimit);
   el('retention').value = String(settings.retentionDays ?? 0);
   renderAppearance();
-  renderExcluded();
+  excludedApps.render();
+  await renderRacks(state);
 }
 
 /**
@@ -266,12 +315,15 @@ function renderAccessibility(trusted) {
   row.hidden = false;
 }
 
-el('accessibility-action').addEventListener('click', async () => {
+async function askForAccessibility() {
   // Asking first is what makes macOS list رفّ in the pane at all; opening the
   // pane is what the user still has to do by hand.
   await api.requestAccessibility().catch(() => {});
   await api.openAccessibilitySettings().catch(() => {});
-});
+}
+
+el('accessibility-action').addEventListener('click', askForAccessibility);
+el('paste-permission-icon').replaceChildren(createIcon(ALERT));
 
 function setSettingsInteractive(ready) {
   tablist.toggleAttribute('inert', !ready);
@@ -370,7 +422,12 @@ function setChecked(id, value) {
 // toggles are based on the last committed state rather than a stale snapshot.
 let saveTail = Promise.resolve();
 
-async function commitSettingsPatch(patch) {
+/**
+ * `onError`, when given, is handed a refusal first and returns true when it
+ * has said it itself (a rack's card, the import's own line); the window's
+ * general words are for the rest.
+ */
+async function commitSettingsPatch(patch, onError) {
   // Only the changed fields go to update_settings, which lays them over what
   // the store holds now. A whole object built from this window's last view
   // would put back anything changed elsewhere since — the menu bar's «إيقاف
@@ -379,7 +436,7 @@ async function commitSettingsPatch(patch) {
   let failure = null;
   try {
     await api.updateSettings(resolvedPatch);
-    settings = { ...settings, ...resolvedPatch };
+    settings = withPatch(settings, resolvedPatch);
   } catch (err) {
     console.error('raff: settings save failed', err);
     failure = err;
@@ -397,6 +454,7 @@ async function commitSettingsPatch(patch) {
   }
 
   if (!failure) return true;
+  if (onError?.(failure)) return false;
   if ('hotkey' in resolvedPatch) {
     flashHotkeyError(HOTKEY_ERRORS[String(failure)] ?? 'تعذّر حفظ الاختصار. حاول مرة أخرى.');
   } else if ('launchAtLogin' in resolvedPatch && LOGIN_ITEM_ERRORS[String(failure)]) {
@@ -407,8 +465,8 @@ async function commitSettingsPatch(patch) {
   return false;
 }
 
-function save(patch) {
-  const queued = saveTail.then(() => commitSettingsPatch(patch));
+function save(patch, onError) {
+  const queued = saveTail.then(() => commitSettingsPatch(patch, onError));
   // A transient reload failure must not poison every later settings change.
   // The caller still receives its own rejection while the internal tail is
   // recovered for the next queued mutation.
@@ -421,9 +479,27 @@ function save(patch) {
 // an English system error (live UI audit, issue 2).
 const HOTKEY_ERRORS = {
   'raff/hotkey-needs-modifier': 'أضف ⌘ أو ⌥ أو ⌃ إلى الاختصار.',
-  'raff/hotkey-shared': 'هذا الاختصار تستعمله كل التطبيقات. اختر غيره.',
+  // ⌘C and its kin are every app's; ⌘Space and ⌘Tab are macOS's (ت١١٧).
+  'raff/hotkey-shared': 'هذا الاختصار يستعمله macOS أو كل التطبيقات. اختر غيره.',
   'raff/hotkey-unavailable': 'تعذّر تسجيل هذا الاختصار. اختر غيره.',
 };
+
+/** What macOS does with a shared shortcut that is not an edit command:
+ *  Spotlight and the app switcher (ت١١٧). Null for ⌘C and its kin. */
+function sharedUse(accel) {
+  if (accel === 'super+space') return 'يفتح Spotlight';
+  if (accel === 'super+tab') return 'ينقل بين التطبيقات';
+  return null;
+}
+
+/** Why a shared shortcut is refused, as the recorder says it. Arabic
+ *  first: the line is dir=auto, and a leading ⌘V would make it LTR. */
+function sharedRefusal(accel) {
+  const use = sharedUse(accel);
+  return use
+    ? `الاختصار ${isolate(accel)} ${use} في macOS. اختر غيره.`
+    : `كل التطبيقات تستعمل ${isolate(accel)}. اختر غيره.`;
+}
 
 // «افتح رفّ عند تسجيل الدخول» is macOS's login item: macOS may hold it for
 // the user's approval, or refuse it (login_item.rs). The switch then shows
@@ -467,11 +543,14 @@ function renderHotkeyWarning(accel) {
   box.hidden = !refusal;
   hotkeyChip.classList.toggle('is-refused', Boolean(refusal));
   if (!refusal) return false;
-  const keys = `\u2066${hotkeyDisplay(accel)}\u2069`;
-  const why =
-    refusal === 'shared'
-      ? `كل التطبيقات تستعمل ${keys}، ورفّ يأخذه منها ما دام يعمل.`
-      : `الاختصار ${keys} بلا ⌘ أو ⌥ أو ⌃، فيأخذ حرفًا من كل كتابة.`;
+  const keys = isolate(accel);
+  const use = sharedUse(accel);
+  let why = `الاختصار ${keys} بلا ⌘ أو ⌥ أو ⌃، فيأخذ حرفًا من كل كتابة.`;
+  if (refusal === 'shared') {
+    why = use
+      ? `الاختصار ${keys} ${use} في macOS، ورفّ يأخذه منه ما دام يعمل.`
+      : `كل التطبيقات تستعمل ${keys}، ورفّ يأخذه منها ما دام يعمل.`;
+  }
   const text = `${why} لم يُغيَّر تلقائيًا، وبقية إعداداتك تُحفظ كالمعتاد.`;
   const line = el('hotkey-warning-text');
   if (line.textContent !== text) line.textContent = text;
@@ -561,8 +640,10 @@ appearanceGroup.addEventListener('keydown', (event) => {
 // only while the badge is what the user is working with: focus moving on,
 // a click anywhere else, another tab, or the window going behind another all
 // end it — left running, it took the keys from every field, and ⌘V pressed
-// to paste became the global shortcut (live UI audit, issue 1).
+// to paste became the global shortcut (live UI audit, issue 1). The racks'
+// badges record the same way, one badge at a time.
 hotkeyChip.addEventListener('click', () => {
+  stopRecording();
   recording = true;
   hotkeyChip.classList.add('recording');
   hotkeyChip.textContent = 'اضغط الاختصار…';
@@ -574,6 +655,7 @@ document.addEventListener(
   'mousedown',
   (e) => {
     if (recording && !hotkeyChip.contains(e.target)) stopRecording();
+    if (rackRecording && !rackRecording.badge.contains(e.target)) stopRecording();
   },
   true
 );
@@ -582,7 +664,7 @@ window.addEventListener('blur', () => stopRecording());
 window.addEventListener(
   'keydown',
   (e) => {
-    if (!recording) return;
+    if (!recording && !rackRecording) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.key === 'Escape') {
@@ -591,13 +673,17 @@ window.addEventListener(
     }
     const accel = hotkeyFromEvent(e);
     if (!accel) return; // modifier-only press — keep waiting
+    const rack = rackRecording;
     stopRecording();
+    if (rack) {
+      void recordRackShortcut(rack, accel);
+      return;
+    }
     const refusal = hotkeyRefusal(accel);
     if (refusal === 'needs-modifier') {
       flashHotkeyError(HOTKEY_ERRORS['raff/hotkey-needs-modifier']);
     } else if (refusal === 'shared') {
-      // Arabic first: the line is dir=auto, and a leading ⌘V would make it LTR.
-      flashHotkeyError(`كل التطبيقات تستعمل \u2066${hotkeyDisplay(accel)}\u2069. اختر غيره.`);
+      flashHotkeyError(sharedRefusal(accel));
     } else {
       save({ hotkey: accel });
     }
@@ -606,172 +692,693 @@ window.addEventListener(
 );
 
 function stopRecording() {
-  if (!recording) return;
-  recording = false;
-  hotkeyChip.classList.remove('recording');
-  hotkeyChip.textContent = hotkeyDisplay(settings.hotkey);
-}
-
-// ─── Excluded apps (الالتقاط) ─────────────────────────────────────────────
-
-const manageExcludedBtn = el('manage-excluded');
-const excludedAdd = el('excluded-add');
-const runningAppsSelect = el('running-apps');
-const addExcludedBtn = el('add-excluded');
-const runningAppsError = el('running-apps-error');
-const retryRunningApps = el('retry-running-apps');
-
-manageExcludedBtn.addEventListener('click', async () => {
-  const manager = el('excluded-manager');
-  manager.hidden = !manager.hidden;
-  manageExcludedBtn.setAttribute('aria-expanded', String(!manager.hidden));
-  manageExcludedBtn.textContent = manager.hidden ? 'إدارة…' : 'إخفاء';
-  manageExcludedBtn.setAttribute(
-    'aria-label',
-    manager.hidden ? 'إدارة التطبيقات المستبعَدة' : 'إخفاء التطبيقات المستبعَدة'
-  );
-  if (!manager.hidden) await populateRunningApps();
-});
-
-function renderExcluded() {
-  const list = el('excluded-list');
-  list.replaceChildren();
-  for (const bundleId of settings.excludedApps) {
-    const li = document.createElement('li');
-    li.className = 'excluded-item';
-    const bundle = document.createElement('span');
-    bundle.className = 'bundle';
-    bundle.textContent = bundleId; // app-supplied string → textContent
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'remove-excluded';
-    remove.replaceChildren(createIcon(CLEAR));
-    remove.title = 'إزالة';
-    remove.setAttribute('aria-label', `إزالة ${bundleId}`);
-    remove.addEventListener('click', async () => {
-      const at = settings.excludedApps.indexOf(bundleId);
-      const saved = await save((current) => ({
-        excludedApps: current.excludedApps.filter((candidate) => candidate !== bundleId),
-      }));
-      if (!saved) return;
-      // The row went with the focused button: focus the row that took its
-      // place, or the one before, or the field when the list is empty.
-      const buttons = [...el('excluded-list').querySelectorAll('.remove-excluded')];
-      (buttons[at] ?? buttons[at - 1] ?? manualBundle).focus();
-      // And the app may be offered again (audit 020 ج3).
-      if (!el('excluded-manager').hidden) await populateRunningApps();
-    });
-    li.append(bundle, remove);
-    list.append(li);
+  if (recording) {
+    recording = false;
+    hotkeyChip.classList.remove('recording');
+    hotkeyChip.textContent = hotkeyDisplay(settings.hotkey);
+  }
+  if (rackRecording) {
+    const { badge, n, kind } = rackRecording;
+    rackRecording = null;
+    badge.classList.remove('recording');
+    showRackKeys(n, kind);
   }
 }
 
-async function populateRunningApps() {
-  runningAppsSelect.replaceChildren();
-  runningAppsSelect.disabled = true;
-  addExcludedBtn.disabled = true;
-  retryRunningApps.disabled = true;
-  runningAppsError.hidden = true;
-  excludedAdd.hidden = false;
+// ─── App lists: «التطبيقات المستبعَدة» and «بلا استعادة» ─────────────────
+// One editor for both: the apps running now in a picker, any other by its
+// bundle id, and a remove button on each row. Each saves its own list.
 
-  try {
-    const apps = await api.listRunningApps();
-    for (const app of apps) {
-      if (settings.excludedApps.includes(app.bundleId)) continue;
-      const option = document.createElement('option');
-      option.value = app.bundleId;
-      option.textContent = app.name; // app-supplied string → textContent
-      runningAppsSelect.append(option);
+function appListManager({ ids, read, patch, words }) {
+  const toggle = el(ids.toggle);
+  const manager = el(ids.manager);
+  const list = el(ids.list);
+  const picker = el(ids.picker);
+  const addRow = el(ids.addRow);
+  const addBtn = el(ids.add);
+  const runningError = el(ids.runningError);
+  const retry = el(ids.retry);
+  const manual = el(ids.manual);
+  const manualAdd = el(ids.manualAdd);
+  const manualError = el(ids.manualError);
+  const manualErrorText = el(ids.manualErrorText);
+  const manualHint = manual.getAttribute('aria-describedby');
+  const listed = () => read(settings) ?? [];
+
+  toggle.addEventListener('click', async () => {
+    manager.hidden = !manager.hidden;
+    toggle.setAttribute('aria-expanded', String(!manager.hidden));
+    toggle.textContent = manager.hidden ? 'إدارة…' : 'إخفاء';
+    toggle.setAttribute('aria-label', manager.hidden ? words.show : words.hide);
+    if (!manager.hidden) await populate();
+  });
+
+  function render() {
+    list.replaceChildren();
+    for (const bundleId of listed()) {
+      const li = document.createElement('li');
+      li.className = 'excluded-item';
+      const bundle = document.createElement('span');
+      bundle.className = 'bundle';
+      bundle.textContent = bundleId; // app-supplied string → textContent
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'remove-excluded';
+      remove.replaceChildren(createIcon(CLEAR));
+      remove.title = 'إزالة';
+      remove.setAttribute('aria-label', `إزالة ${bundleId}`);
+      remove.addEventListener('click', async () => {
+        const at = listed().indexOf(bundleId);
+        const saved = await save((current) =>
+          patch((read(current) ?? []).filter((candidate) => candidate !== bundleId))
+        );
+        if (!saved) return;
+        // The row went with the focused button: focus the row that took its
+        // place, or the one before, or the field when the list is empty.
+        const buttons = [...list.querySelectorAll('.remove-excluded')];
+        (buttons[at] ?? buttons[at - 1] ?? manual).focus();
+        // And the app may be offered again (audit 020 ج3).
+        if (!manager.hidden) await populate();
+      });
+      li.append(bundle, remove);
+      list.append(li);
+    }
+  }
+
+  async function populate() {
+    picker.replaceChildren();
+    picker.disabled = true;
+    addBtn.disabled = true;
+    retry.disabled = true;
+    runningError.hidden = true;
+    addRow.hidden = false;
+
+    try {
+      const apps = await api.listRunningApps();
+      for (const app of apps) {
+        if (listed().includes(app.bundleId)) continue;
+        const option = document.createElement('option');
+        option.value = app.bundleId;
+        option.textContent = app.name; // app-supplied string → textContent
+        picker.append(option);
+      }
+
+      if (!picker.options.length) {
+        const empty = document.createElement('option');
+        empty.textContent = 'لا توجد تطبيقات متاحة';
+        empty.disabled = true;
+        picker.append(empty);
+        return true;
+      }
+
+      picker.disabled = false;
+      addBtn.disabled = false;
+      return true;
+    } catch (err) {
+      console.error('raff: running apps load failed', err);
+      addRow.hidden = true;
+      runningError.hidden = false;
+      retry.disabled = false;
+      retry.focus();
+      return false;
+    }
+  }
+
+  retry.addEventListener('click', () => {
+    void populate();
+  });
+
+  function showManualError(message) {
+    manualErrorText.textContent = message;
+    manualError.hidden = false;
+    manual.setAttribute('aria-invalid', 'true');
+    manual.setAttribute('aria-describedby', `${manualHint} ${ids.manualError}`);
+  }
+
+  function clearManualError() {
+    manualError.hidden = true;
+    manual.removeAttribute('aria-invalid');
+    manual.setAttribute('aria-describedby', manualHint);
+  }
+
+  manual.addEventListener('input', clearManualError);
+
+  // Enter in the field is its button, as in any one-field form (audit 020 ج3).
+  manual.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    manualAdd.click();
+  });
+
+  const added = (bundleId) => (current) => {
+    const have = read(current) ?? [];
+    return patch(have.includes(bundleId) ? have : [...have, bundleId]);
+  };
+
+  manualAdd.addEventListener('click', async () => {
+    const bundleId = manual.value.trim();
+    if (!bundleId) return;
+    if (listed().includes(bundleId)) {
+      showManualError(words.already);
+      return;
     }
 
-    if (!runningAppsSelect.options.length) {
-      const empty = document.createElement('option');
-      empty.textContent = 'لا توجد تطبيقات متاحة';
-      empty.disabled = true;
-      runningAppsSelect.append(empty);
+    const saved = await save(added(bundleId));
+
+    if (!saved) {
+      // `validate_settings` refused it, and `load()` has already put the list
+      // back the way it was. Said in Raff's own words rather than passing the
+      // backend's string through.
+      showManualError(`معرّف الحزمة غير صالح. اكتبه بلا مسافات، مثل ${words.example}`);
+      return;
+    }
+    manual.value = '';
+    clearManualError();
+    await populate();
+  });
+
+  addBtn.addEventListener('click', async () => {
+    const bundleId = picker.value;
+    if (!bundleId || listed().includes(bundleId)) return;
+    const saved = await save(added(bundleId));
+    if (saved) await populate();
+  });
+
+  return { render };
+}
+
+// «الخصوصية»: what is copied from these, while in front, is not saved.
+const excludedApps = appListManager({
+  ids: {
+    toggle: 'manage-excluded',
+    manager: 'excluded-manager',
+    list: 'excluded-list',
+    picker: 'running-apps',
+    addRow: 'excluded-add',
+    add: 'add-excluded',
+    runningError: 'running-apps-error',
+    retry: 'retry-running-apps',
+    manual: 'excluded-bundle',
+    manualAdd: 'add-excluded-manual',
+    manualError: 'excluded-manual-error',
+    manualErrorText: 'excluded-manual-error-text',
+  },
+  read: (from) => from?.excludedApps,
+  patch: (next) => ({ excludedApps: next }),
+  words: {
+    show: 'إدارة التطبيقات المستبعَدة',
+    hide: 'إخفاء التطبيقات المستبعَدة',
+    already: 'هذا التطبيق مستبعَد بالفعل.',
+    example: 'com.apple.Notes',
+  },
+});
+
+// «الرفوف»: in these the rack's content stays on the clipboard after a paste
+// (ت١١٠). Empty until real apps are measured (المرحلة ١٤).
+const noRestoreApps = appListManager({
+  ids: {
+    toggle: 'manage-no-restore',
+    manager: 'no-restore-manager',
+    list: 'no-restore-list',
+    picker: 'no-restore-running',
+    addRow: 'no-restore-add',
+    add: 'add-no-restore',
+    runningError: 'no-restore-running-error',
+    retry: 'retry-no-restore-running',
+    manual: 'no-restore-bundle',
+    manualAdd: 'add-no-restore-manual',
+    manualError: 'no-restore-manual-error',
+    manualErrorText: 'no-restore-manual-error-text',
+  },
+  read: (from) => racksOf(from).noRestoreApps,
+  patch: (next) => ({ racks: { noRestoreApps: next } }),
+  words: {
+    show: 'إدارة تطبيقات «بلا استعادة»',
+    hide: 'إخفاء تطبيقات «بلا استعادة»',
+    already: 'هذا التطبيق في القائمة بالفعل.',
+    example: 'com.microsoft.Excel',
+  },
+});
+
+// ─── «الرفوف» (المرحلة ١١، م-ر٢) ──────────────────────────────────────────
+// REPORT §٧.٣: the switch and the count, the permission they need, a card per
+// rack, and what happens to the system clipboard around a rack.
+
+const rackList = el('rack-list');
+const racksCount = el('racks-count');
+/** Rack n's card and its parts, made once and kept: a reload redraws what
+ *  they say, so a badge being recorded and a status being read stay. */
+const rackCards = new Map();
+/** What the racks hold, from the last `get_racks`; null when it failed. */
+let rackItems = new Map();
+/** Rack shortcuts saved but not registered at launch, as `kind:n`. */
+let rackShortcutsOff = new Set();
+
+for (let n = 1; n <= MAX_RACKS; n += 1) {
+  const option = document.createElement('option');
+  option.value = String(n);
+  option.textContent = arabicCount(n, ['رفّ واحد', 'رفّان', 'رفوف', 'رفًّا']);
+  racksCount.append(option);
+}
+
+const rackName = (n) => `الرفّ ${arabicDigits(n)}`;
+const KIND_WORDS = {
+  paste: { label: 'الصق', action: (n) => `الصق من ${rackName(n)}` },
+  copy: { label: 'انسخ', action: (n) => `انسخ إلى ${rackName(n)}` },
+};
+
+function rackCard(n) {
+  if (rackCards.has(n)) return rackCards.get(n);
+  const id = (part) => `rack-${n}-${part}`;
+  const card = document.createElement('div');
+  card.className = 'settings-rows rack-card';
+  card.id = `rack-card-${n}`;
+  card.setAttribute('role', 'listitem');
+  card.setAttribute('aria-labelledby', id('title'));
+
+  const head = document.createElement('div');
+  head.className = 'row rack-head';
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'push-btn';
+  clear.id = id('clear');
+  clear.textContent = 'أفرغ';
+  clear.setAttribute('aria-label', `أفرغ ${rackName(n)}`);
+  clear.disabled = true;
+  clear.addEventListener('click', () => void emptyRack(n));
+  const label = document.createElement('div');
+  label.className = 'row-label';
+  const title = document.createElement('span');
+  title.className = 'label-title rack-title';
+  title.id = id('title');
+  title.textContent = rackName(n);
+  const preview = document.createElement('span');
+  preview.className = 'label-sub rack-preview';
+  preview.id = id('preview');
+  // The page's direction: the text inside takes its own (`.rack-text`), so a
+  // link does not swap it with where it came from.
+  label.append(title, preview);
+  head.append(clear, label);
+
+  const body = document.createElement('div');
+  body.className = 'rack-body';
+  const keys = document.createElement('div');
+  keys.className = 'rack-keys';
+  const badges = {};
+  for (const kind of ['paste', 'copy']) {
+    const group = document.createElement('div');
+    group.className = 'rack-key';
+    const name = document.createElement('span');
+    name.className = 'rack-key-label';
+    name.textContent = KIND_WORDS[kind].label;
+    name.setAttribute('aria-hidden', 'true'); // the badge's own name says it
+    const badge = document.createElement('button');
+    badge.type = 'button';
+    badge.className = 'hotkey-badge';
+    badge.id = id(kind);
+    badge.dataset.kind = kind;
+    badge.setAttribute('aria-describedby', `${id('note')} ${id('status')}`);
+    badge.addEventListener('click', () => startRackRecording(n, kind));
+    badge.addEventListener('blur', () => {
+      if (rackRecording?.badge === badge) stopRecording();
+    });
+    group.append(name, badge);
+    keys.append(group);
+    badges[kind] = badge;
+  }
+  // Saved, and not taken at launch: why, in general, and the step.
+  const note = document.createElement('p');
+  note.className = 'rack-note';
+  note.id = id('note');
+  note.dir = 'auto';
+  note.hidden = true;
+  // What the last recording met: a refusal, a warning, «أُفرغ». Kept rendered
+  // and emptied, as the window's other status lines are.
+  const status = document.createElement('span');
+  status.className = 'label-sub is-status rack-status';
+  status.id = id('status');
+  status.dir = 'auto';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  status.setAttribute('aria-atomic', 'true');
+  body.append(keys, note, status);
+
+  card.append(head, body);
+  const parts = { card, clear, preview, note, status, badges };
+  rackCards.set(n, parts);
+  return parts;
+}
+
+/** The badge shows what is saved — unless it is the one being recorded. */
+function showRackKeys(n, kind) {
+  const parts = rackCards.get(n);
+  if (!parts) return;
+  const badge = parts.badges[kind];
+  const recordingThis = rackRecording?.badge === badge;
+  const accel = rackShortcutList(racksOf(settings).shortcuts)[n - 1][kind];
+  const shown = recordingThis ? 'اضغط الاختصار…' : hotkeyDisplay(accel);
+  if (badge.textContent !== shown) badge.textContent = shown;
+  badge.setAttribute('aria-label', `${KIND_WORDS[kind].action(n)}: ${shown}`);
+  badge.classList.toggle('is-refused', !recordingThis && rackShortcutsOff.has(`${kind}:${n}`));
+}
+
+function showRackStatus(n, text, tone = null) {
+  const status = rackCards.get(n)?.status;
+  if (!status) return;
+  status.classList.toggle('error', tone === 'error');
+  status.classList.toggle('warning', tone === 'warning');
+  if (status.textContent !== text) status.textContent = text;
+}
+
+function drawRackCard(n) {
+  const parts = rackCard(n);
+  showRackKeys(n, 'paste');
+  showRackKeys(n, 'copy');
+
+  const item = rackItems?.get(n) ?? null;
+  if (!rackItems) {
+    parts.preview.replaceChildren('تعذّر عرض ما عليه.');
+  } else if (!item) {
+    parts.preview.replaceChildren('فارغ');
+  } else {
+    const text = document.createElement('span');
+    text.className = 'rack-text';
+    text.dir = 'auto';
+    text.textContent = String(item.text ?? '').replace(/\s+/gu, ' ').trim(); // clip content → textContent
+    const meta = document.createElement('span');
+    meta.className = 'rack-meta';
+    meta.textContent = metaLine({ createdAt: item.placedAt, sourceApp: item.sourceApp ?? '' });
+    parts.preview.replaceChildren(text, ' ', meta);
+  }
+  parts.clear.disabled = !item;
+
+  const off = ['paste', 'copy'].filter((kind) => rackShortcutsOff.has(`${kind}:${n}`));
+  parts.note.hidden = off.length === 0;
+  let note = '';
+  if (off.length === 2) {
+    note = 'لم يُسجَّل اختصارا «الصق» و«انسخ» عند بدء رفّ: يكرّران اختصار فتح رفّ، أو رفضهما macOS. انقر على كلٍّ منهما واختر غيره.';
+  } else if (off.length === 1) {
+    note = `لم يُسجَّل اختصار «${KIND_WORDS[off[0]].label}» عند بدء رفّ: يكرّر اختصار فتح رفّ، أو رفضه macOS. انقر عليه واختر غيره.`;
+  }
+  // Emptied when hidden: a description is read even from a hidden node.
+  if (parts.note.textContent !== note) parts.note.textContent = note;
+  return parts;
+}
+
+/** Whether a rack in use is on ⌃⌥, VoiceOver's modifier (ت٩٤). */
+function racksUseControlOption(racks) {
+  const both = (accel) => {
+    const mods = String(accel).split('+');
+    return mods.includes('ctrl') && mods.includes('alt');
+  };
+  return rackShortcutList(racks.shortcuts)
+    .slice(0, racks.count)
+    .some((keys) => both(keys.copy) || both(keys.paste));
+}
+
+function renderRacksPermission(trusted) {
+  el('racks-permission-sub').textContent = trusted
+    ? 'ممنوح. تنسخ الرفوف وتلصق في التطبيق الذي أنت فيه.'
+    : 'غير ممنوح، فلا تنسخ الرفوف ولا تلصق.';
+  el('racks-permission-action').hidden = trusted;
+}
+
+/**
+ * What is on the racks, asked of Rust only while their page is the one shown:
+ * every capture reloads this window, and a capture should cost one small read
+ * (`settings-light-refresh`). Opening the page asks again.
+ */
+async function refreshRackItems(racks) {
+  if (!racks.enabled || el('settings-panel-racks').hidden) return;
+  try {
+    const answer = await api.getRacks();
+    rackItems = new Map((answer?.racks ?? []).map((rack) => [rack.n, rack.item ?? null]));
+  } catch (err) {
+    console.error('raff: reading the racks failed', err);
+    rackItems = null;
+  }
+}
+
+async function renderRacks(state) {
+  const racks = racksOf(settings);
+  setChecked('racks-toggle', racks.enabled);
+  racksCount.value = String(racks.count);
+  // Off, the racks are only their switch and their count.
+  for (const id of ['racks-permission', 'racks-cards', 'racks-clipboard', 'racks-note']) {
+    el(id).hidden = !racks.enabled;
+  }
+  el('voiceover-warning').hidden = !(racks.enabled && state.voiceOver === true && racksUseControlOption(racks));
+  renderRacksPermission(state.axTrusted === true);
+  setChecked('restore-toggle', racks.restoreClipboard);
+  setChecked('announce-toggle', racks.announceNameOnly);
+  noRestoreApps.render();
+
+  rackShortcutsOff = new Set(
+    (Array.isArray(state.rackShortcutsOff) ? state.rackShortcutsOff : []).map(({ kind, n }) => `${kind}:${n}`)
+  );
+  await refreshRackItems(racks);
+  drawRackCards(racks);
+}
+
+/** «الرفوف» opened: what is on them now. */
+async function showRackContents() {
+  const racks = racksOf(settings);
+  await refreshRackItems(racks);
+  drawRackCards(racks);
+}
+
+function drawRackCards(racks = racksOf(settings)) {
+  for (const [n, parts] of rackCards) {
+    if (n > racks.count) {
+      if (rackRecording?.n === n) stopRecording();
+      parts.card.remove();
+      rackCards.delete(n);
+    }
+  }
+  for (let n = 1; n <= racks.count; n += 1) {
+    const parts = drawRackCard(n);
+    if (parts.card.parentElement !== rackList || rackList.children[n - 1] !== parts.card) {
+      rackList.insertBefore(parts.card, rackList.children[n - 1] ?? null);
+    }
+  }
+}
+
+el('racks-toggle').addEventListener('click', () =>
+  save((current) => ({ racks: { enabled: !racksOf(current).enabled } }))
+);
+racksCount.addEventListener('change', (e) => save({ racks: { count: Number(e.target.value) } }));
+el('restore-toggle').addEventListener('click', () =>
+  save((current) => ({ racks: { restoreClipboard: !racksOf(current).restoreClipboard } }))
+);
+el('announce-toggle').addEventListener('click', () =>
+  save((current) => ({ racks: { announceNameOnly: !racksOf(current).announceNameOnly } }))
+);
+el('racks-permission-action').addEventListener('click', askForAccessibility);
+el('voiceover-warning-icon').replaceChildren(createIcon(ACCESSIBILITY));
+
+function startRackRecording(n, kind) {
+  const badge = rackCards.get(n)?.badges[kind];
+  if (!badge) return;
+  stopRecording();
+  rackRecording = { badge, n, kind };
+  badge.classList.add('recording');
+  showRackKeys(n, kind);
+  showRackStatus(n, ''); // a reason from the last try no longer applies
+  badge.focus({ preventScroll: true });
+}
+
+/** Where a duplicate's other half lives, as the refusal names it. */
+function takenBy(target) {
+  if (target?.kind === 'panel') return 'لفتح رفّ';
+  if (target?.kind === 'copy' || target?.kind === 'paste') return `لـ«${KIND_WORDS[target.kind].action(target.n)}»`;
+  return 'لاختصار آخر في رفّ';
+}
+
+const REFUSALS = new Set(['duplicate', 'noModifier', 'reserved', 'system']);
+
+/** A refusal `check_hotkey` returned, in words: why, then the step. */
+function refusalWords(issue, accel) {
+  const keys = isolate(accel);
+  switch (issue.kind) {
+    case 'duplicate':
+      return `الاختصار ${keys} مأخوذ ${takenBy(issue.with)}. اختر غيره.`;
+    case 'noModifier':
+      return HOTKEY_ERRORS['raff/hotkey-needs-modifier'];
+    case 'reserved':
+      return sharedRefusal(accel);
+    default:
+      return `لا يقبل macOS الاختصار ${keys}: يستعمله النظام أو تطبيق آخر. اختر غيره.`;
+  }
+}
+
+/** What a common app or macOS does with a shortcut (`hotkeys::known_app`). */
+const KNOWN_APPS = {
+  'safari-history': { use: 'يفتح السجل في Safari', from: 'منه' },
+  underline: { use: 'يسطّر النص في كثير من التطبيقات' },
+  bold: { use: 'يجعل النص عريضًا في كثير من التطبيقات' },
+  italic: { use: 'يميل النص في كثير من التطبيقات' },
+  'tab-switching': { use: 'ينقل بين علامات التبويب في المتصفحات وغيرها' },
+  screenshot: { use: 'يلتقط صورة للشاشة في macOS', system: true },
+  'screenshot-to-clipboard': { use: 'ينسخ صورة للشاشة إلى الحافظة في macOS', system: true },
+};
+
+/** A warning `check_hotkey` returned, as a sentence; the shortcut is saved. */
+function warningWords(issue, accel) {
+  const keys = isolate(accel);
+  if (issue.kind === 'optionOnly') {
+    return `الاختصار ${keys} يكتب حرفًا خاصًا في الحقول، ورفّ يأخذه منها ما دام يعمل.`;
+  }
+  if (issue.kind === 'voiceOver') {
+    return 'يستعمل VoiceOver \u2066⌃⌥\u2069 وهو مفعّل، فقد يلتقط الاختصار قبل رفّ.';
+  }
+  if (issue.kind === 'knownApp') {
+    const known = KNOWN_APPS[issue.app];
+    if (!known) return `الاختصار ${keys} يستعمله تطبيق شائع، ورفّ يأخذه منه ما دام يعمل.`;
+    return known.system
+      ? `الاختصار ${keys} ${known.use}، وقد يأخذه macOS قبل رفّ.`
+      : `الاختصار ${keys} ${known.use}، ورفّ يأخذه ${known.from ?? 'منها'} ما دام يعمل.`;
+  }
+  return null;
+}
+
+/** What `update_settings` said when it refused a rack's shortcut. */
+function rackSaveError(err, accel) {
+  const keys = isolate(accel);
+  switch (String(err)) {
+    case 'raff/hotkey-taken':
+      return `الاختصار ${keys} مأخوذ لاختصار آخر في رفّ. اختر غيره.`;
+    case 'raff/hotkey-needs-modifier':
+      return HOTKEY_ERRORS['raff/hotkey-needs-modifier'];
+    case 'raff/hotkey-shared':
+      return sharedRefusal(accel);
+    case 'raff/hotkey-unavailable':
+      return `تعذّر تسجيل ${keys}. اختر غيره.`;
+    case 'raff/racks-off':
+      return 'الرفوف معطّلة. فعّلها ثم غيّر الاختصار.';
+    case 'raff/no-such-rack':
+      return 'لم يعد هذا الرفّ موجودًا. زِد عدد الرفوف أولًا.';
+    default:
+      return 'تعذّر حفظ الاختصار. حاول مرة أخرى.';
+  }
+}
+
+/**
+ * A rack's new shortcut: refused here as the panel's would be, then asked of
+ * Rust (`check_hotkey`), which knows the other shortcuts, the system's and
+ * the common apps'. A refusal is said and nothing saved; a warning is said
+ * and the shortcut saved with it, as all nine — Rust takes the whole list.
+ */
+async function recordRackShortcut({ n, kind }, accel) {
+  const saved = rackShortcutList(racksOf(settings).shortcuts)[n - 1][kind];
+  if (accel === saved) return;
+  const refusal = hotkeyRefusal(accel);
+  if (refusal === 'needs-modifier') {
+    showRackStatus(n, HOTKEY_ERRORS['raff/hotkey-needs-modifier'], 'error');
+    return;
+  }
+  if (refusal === 'shared') {
+    showRackStatus(n, sharedRefusal(accel), 'error');
+    return;
+  }
+
+  let issues;
+  try {
+    issues = await api.checkHotkey(accel, { kind, n });
+  } catch (err) {
+    console.error('raff: checking a rack shortcut failed', err);
+    showRackStatus(n, rackSaveError(err, accel), 'error');
+    return;
+  }
+  issues = Array.isArray(issues) ? issues : [];
+  const refused = issues.find((issue) => REFUSALS.has(issue.kind));
+  if (refused) {
+    showRackStatus(n, refusalWords(refused, accel), 'error');
+    return;
+  }
+
+  let failure = null;
+  const ok = await save(
+    (current) => ({ racks: { shortcuts: withRackKeys(current, n, { [kind]: accel }) } }),
+    (err) => {
+      failure = err;
       return true;
     }
+  );
+  if (!ok) {
+    showRackStatus(n, rackSaveError(failure, accel), 'error');
+    return;
+  }
+  const warnings = issues.map((issue) => warningWords(issue, accel)).filter(Boolean);
+  if (warnings.length > 0) showRackStatus(n, `حُفظ. ${warnings.join(' ')}`, 'warning');
+  else showRackStatus(n, '');
+}
 
-    runningAppsSelect.disabled = false;
-    addExcludedBtn.disabled = false;
-    return true;
+async function emptyRack(n) {
+  const parts = rackCards.get(n);
+  if (!parts) return;
+  const hadFocus = document.activeElement === parts.clear;
+  parts.clear.disabled = true;
+  try {
+    await api.clearRack(n);
   } catch (err) {
-    console.error('raff: running apps load failed', err);
-    excludedAdd.hidden = true;
-    runningAppsError.hidden = false;
-    retryRunningApps.disabled = false;
-    retryRunningApps.focus();
-    return false;
-  }
-}
-
-retryRunningApps.addEventListener('click', () => {
-  void populateRunningApps();
-});
-
-const manualBundle = el('excluded-bundle');
-const manualError = el('excluded-manual-error');
-const manualErrorText = el('excluded-manual-error-text');
-
-const MANUAL_HINT = manualBundle.getAttribute('aria-describedby');
-
-function showManualError(message) {
-  manualErrorText.textContent = message;
-  manualError.hidden = false;
-  manualBundle.setAttribute('aria-invalid', 'true');
-  manualBundle.setAttribute('aria-describedby', `${MANUAL_HINT} excluded-manual-error`);
-}
-
-function clearManualError() {
-  manualError.hidden = true;
-  manualBundle.removeAttribute('aria-invalid');
-  manualBundle.setAttribute('aria-describedby', MANUAL_HINT);
-}
-
-manualBundle.addEventListener('input', clearManualError);
-
-// Enter in the field is its button, as in any one-field form (audit 020 ج3).
-manualBundle.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || e.isComposing) return;
-  e.preventDefault();
-  el('add-excluded-manual').click();
-});
-
-el('add-excluded-manual').addEventListener('click', async () => {
-  const bundleId = manualBundle.value.trim();
-  if (!bundleId) return;
-  if (settings.excludedApps.includes(bundleId)) {
-    showManualError('هذا التطبيق مستبعَد بالفعل.');
+    console.error('raff: emptying a rack failed', err);
+    showRackStatus(n, `تعذّر إفراغ ${rackName(n)}. حاول مرة أخرى.`, 'error');
+    parts.clear.disabled = false;
     return;
   }
+  // `raff://changed` follows; the card says it now rather than wait for it.
+  rackItems?.delete(n);
+  drawRackCards();
+  showRackStatus(n, `أُفرغ ${rackName(n)}.`);
+  // The button is disabled with nothing left on the rack: the keyboard stays
+  // on the card instead of falling to the page.
+  if (hadFocus) parts.badges.paste.focus();
+}
 
-  const saved = await save((current) => ({
-    excludedApps: current.excludedApps.includes(bundleId)
-      ? current.excludedApps
-      : [...current.excludedApps, bundleId],
-  }));
-
-  if (!saved) {
-    // `validate_settings` refused it, and `load()` has already put the list
-    // back the way it was. Said in Raff's own words rather than passing the
-    // backend's string through.
-    showManualError('معرّف الحزمة غير صالح. اكتبه بلا مسافات، مثل com.apple.Notes');
-    return;
+// «استعمل ⌥⌘»: ⌥⌘N pastes and ⌥⇧⌘N copies, for the racks in use (ت٩٩); the
+// others keep theirs. One save: all of them change, or none.
+let applyingVoiceOverKeys = false;
+el('voiceover-apply').addEventListener('click', async () => {
+  if (applyingVoiceOverKeys) return;
+  applyingVoiceOverKeys = true;
+  const status = el('voiceover-status');
+  let failure = null;
+  try {
+    const ok = await save(
+      (current) => {
+        const racks = racksOf(current);
+        const shortcuts = rackShortcutList(racks.shortcuts);
+        for (let n = 1; n <= racks.count; n += 1) {
+          shortcuts[n - 1] = { copy: `alt+shift+super+${n}`, paste: `alt+super+${n}` };
+        }
+        return { racks: { shortcuts } };
+      },
+      (err) => {
+        failure = err;
+        return true;
+      }
+    );
+    if (!ok) {
+      status.classList.add('error');
+      status.textContent =
+        String(failure) === 'raff/hotkey-taken'
+          ? 'أحد هذه الاختصارات مأخوذ لاختصار آخر في رفّ، فلم يتغيّر شيء. غيّر ذلك الاختصار ثم أعد المحاولة.'
+          : String(failure) === 'raff/hotkey-unavailable'
+            ? 'لم يقبل macOS أحد هذه الاختصارات، فلم يتغيّر شيء. غيّرها من بطاقات الرفوف.'
+            : 'تعذّر تغيير الاختصارات، فلم يتغيّر شيء. حاول مرة أخرى.';
+      return;
+    }
+    status.classList.remove('error');
+    status.textContent = '';
+    showDataStatus('صار اللصق من الرفوف بـ\u2066⌥⌘\u2069 مع رقم الرفّ، والنسخ إليها بـ\u2066⌥⇧⌘\u2069.', {
+      duration: 6000,
+    });
+    // The warning goes with the keys it warned about; the keyboard moves to
+    // the first card, which shows the new ones.
+    rackCards.get(1)?.badges.paste.focus();
+  } finally {
+    applyingVoiceOverKeys = false;
   }
-  manualBundle.value = '';
-  clearManualError();
-  await populateRunningApps();
-});
-
-addExcludedBtn.addEventListener('click', async () => {
-  const bundleId = runningAppsSelect.value;
-  if (!bundleId || settings.excludedApps.includes(bundleId)) return;
-  const saved = await save((current) => ({
-    excludedApps: current.excludedApps.includes(bundleId)
-      ? current.excludedApps
-      : [...current.excludedApps, bundleId],
-  }));
-  if (saved) await populateRunningApps();
 });
 
 // ─── Backup (IMP-05) ──────────────────────────────────────────────────────
@@ -823,18 +1430,44 @@ el('import-backup').addEventListener('click', () =>
   runBackup(async () => {
     const result = await api.importBackup();
     if (!result?.imported) return null;
-    const { patch, hotkey } = settingsFromBackup(settings, result.settings ?? {});
+    const { patch, hotkey, rackShortcuts } = settingsFromBackup(settings, result.settings ?? {});
     const applied = Object.keys(patch).length > 0 ? await save(() => patch) : true;
     const hotkeyApplied = hotkey ? await save(() => ({ hotkey })) : true;
+    // The racks' shortcuts last, after the panel's (ت١١٨).
+    const refusedRacks = rackShortcuts ? await applyRackShortcuts(rackShortcuts) : [];
     const added = result.added > 0 ? `أُضيف ${arabicCount(result.added, ITEMS)}` : 'لم يُضف شيء';
     const skipped = result.skipped > 0 ? `، وتُخطّي ما كان موجودًا من قبل (${arabicDigits(result.skipped)})` : '';
     let settingsLine = applied
       ? 'وطُبّقت تفضيلاته، وبقي الالتقاط والخصوصية والاحتفاظ كما هنا.'
       : 'ولم تُطبَّق تفضيلاته.';
     if (!hotkeyApplied) settingsLine += ' ولم يُطبَّق اختصاره.';
+    if (refusedRacks.length === 1) {
+      settingsLine += ` ولم يُطبَّق اختصارا ${rackName(refusedRacks[0])}.`;
+    } else if (refusedRacks.length > 1) {
+      settingsLine += ` ولم تُطبَّق اختصارات ${refusedRacks.map(rackName).join(' و')}.`;
+    }
     return `${added}${skipped}. ${settingsLine}`;
   })
 );
+
+/**
+ * A backup's rack shortcuts, a rack at a time: each save is the list as it
+ * stands with one rack's two shortcuts changed, so one this Mac refuses —
+ * taken here, or refused by macOS — leaves the others applied. Returns the
+ * racks refused, by number.
+ */
+async function applyRackShortcuts(fromFile) {
+  const refused = [];
+  for (const [index, keys] of fromFile.entries()) {
+    const n = index + 1;
+    const here = rackShortcutList(racksOf(settings).shortcuts)[index];
+    if (here.copy === keys.copy && here.paste === keys.paste) continue;
+    // Said once, in the import's own line.
+    const ok = await save((current) => ({ racks: { shortcuts: withRackKeys(current, n, keys) } }), () => true);
+    if (!ok) refused.push(n);
+  }
+  return refused;
+}
 
 // ─── Two-step destructive buttons ─────────────────────────────────────────
 
