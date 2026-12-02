@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { ICON_CENTRES, ICON_SIZE, WINDOW } from '../scripts/dmg-layout.mjs';
-import { FRAME, OPTICAL } from '../scripts/brand-geometry.mjs';
+import { COLOUR, FRAME, OPTICAL } from '../scripts/brand-geometry.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
@@ -63,11 +63,17 @@ function tokenHex(name) {
   const light = read('src/tokens.css').match(/:root\s*\{([\s\S]*?)\n\}/u)[1];
   return light.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, 'iu'))[1];
 }
-function contrastWithBlack(hex) {
+function luminance(hex) {
   const lin = (c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
-  return (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) / 0.05;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+function contrast(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m);
+  return (x + 0.05) / (y + 0.05);
+}
+const contrastWithBlack = (hex) => contrast(hex, '#000000');
+const tokenOf = (value) => value.match(/var\((--[a-z0-9-]+)\)/u)?.[1];
 
 test('the background exists at 1× and Retina 2×, at the window size, and so does the TIFF Finder reads', () => {
   assert.deepEqual(pngSize('src-tauri/dmg/background.png'), [WINDOW.width, WINDOW.height]);
@@ -138,13 +144,33 @@ test('a dark Finder label reads on the word and on the window', () => {
   // Finder writes the icon names in dark type over a background picture
   // (see background.html); both tones under a name must carry it.
   const html = read('src-tauri/dmg/background.html');
-  const token = (value) => value.match(/var\((--[a-z0-9-]+)\)/u)?.[1];
   for (const [where, value] of [['word', rule(html, '.word').background], ['window', rule(html, 'body').background]]) {
-    const name = token(value);
+    const name = tokenOf(value);
     assert.ok(name, `the ${where} takes its tone from a token`);
     const ratio = contrastWithBlack(tokenHex(name));
     assert.ok(ratio >= 7, `a black label on the ${where} (${name}) reads at ${ratio.toFixed(1)}:1, at least 7:1`);
   }
+});
+
+test('the icon\'s light plate stands out from the window by its own colour, and every line keeps AA', () => {
+  // Finder on macOS 27 draws a soft shadow around every icon. On a window as
+  // light as the plate (#eff3f3 against teal/50, 1.05:1) that shadow was the
+  // plate's only edge and read as a halo (Sultan, 2026-12-02): the window is a
+  // step darker, and so is the word on it.
+  const html = read('src-tauri/dmg/background.html');
+  const hex = (selector, property) => tokenHex(tokenOf(rule(html, selector)[property]));
+  const ground = hex('body', 'background');
+  const plate = contrast(COLOUR.plate, ground);
+  assert.ok(plate >= 1.3, `the plate on the window: ${plate.toFixed(2)}:1, at least 1.3`);
+  const word = contrast(hex('.word', 'background'), ground);
+  assert.ok(word >= 1.3, `the word on the window: ${word.toFixed(2)}:1, at least 1.3`);
+  for (const selector of ['.instruction', '.instruction-en', '.gatekeeper']) {
+    const ratio = contrast(hex(selector, 'color'), ground);
+    assert.ok(ratio >= 4.5, `${selector} on the window: ${ratio.toFixed(2)}:1, at least 4.5`);
+  }
+  const drag = contrast(hex('.dot', 'background'), ground);
+  assert.ok(drag >= 3, `the drag hint on the window: ${drag.toFixed(2)}:1, at least 3`);
+  assert.match(html, /style="stroke: var\(--brand-accent\)"/u, 'the chevron is the dots\' colour');
 });
 
 test('the design takes its identity from the app, not from copied values', () => {

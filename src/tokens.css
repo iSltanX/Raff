@@ -103,10 +103,12 @@
   --accent-on-inverse: #90d8db;
   --brand-ink: #111919;
   --brand-accent: #158186;
-  /* Neutral 200: the word drawn quietly behind the real icon, in the
-     installer window (src-tauri/dmg/background.html), which is light in every
-     appearance, so this tone has no dark counterpart. */
-  --brand-tone: #ced5d5;
+  /* The installer window (src-tauri/dmg/background.html), light in every
+     appearance, so these have no dark counterpart. Its ground is neutral 200,
+     so the icon's teal/50 plate stands out by its own colour (1.39:1), not by
+     the shadow Finder draws round it; the word on it is neutral 300 (1.42:1). */
+  --brand-ground: #ced5d5;
+  --brand-tone: #acb4b5;
   --focus: #158186;
 
   /* Status — one tone per state, wherever the state appears. */

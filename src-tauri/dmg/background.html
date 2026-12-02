@@ -18,9 +18,11 @@
 
   Light only: Finder takes one background picture, never one per appearance,
   and draws such a window light with dark labels even in Dark Mode (seen in
-  Finder on macOS 27, 2026-10-22). So the word is a quiet tone a dark label
-  reads on (--brand-tone, neutral 200), on the canvas tone the app's own
-  windows sit on (--bg-canvas), as in the approved preview.
+  Finder on macOS 27, 2026-10-22). Finder also draws a soft shadow round
+  every icon, so the window is a step darker than the icon's light plate
+  (--brand-ground, neutral 200, 1.39:1) and the plate stands out by its own
+  colour, not by that shadow (Sultan, 2026-12-02). The word is a step darker
+  again (--brand-tone, neutral 300), and a dark label reads on both.
 -->
 <html lang="ar" dir="rtl" data-appearance="light">
 <head>
@@ -30,7 +32,7 @@
   html, body { margin: 0; width: 660px; height: 400px; overflow: hidden; }
   body {
     position: relative;
-    background: var(--bg-canvas);
+    background: var(--brand-ground);
     color: var(--ink);
     font-family: var(--font-ar);
     -webkit-font-smoothing: antialiased;
