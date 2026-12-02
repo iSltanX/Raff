@@ -16,8 +16,8 @@
 // straight edge on a whole point, and the optical one (larger) thins the
 // horizontal strokes to 1.88 and lets the round ends overshoot by 0.12.
 //
-// The shadda is the copy mark: the menu-bar states replace it in its slot —
-// ‖ while paused, × while turned off, ! when the capture loop has failed.
+// The shadda is the copy mark. In the menu bar it flies alone: «الطائر
+// الحائم» is that shadda over a plank (scripts/bird-geometry.mjs).
 //
 // Flat: one colour per shape, no gradient, no shadow.
 
@@ -105,21 +105,6 @@ function shadda({ w }, ox = 5, oy = 3, m = 2.5) {
   return p.d();
 }
 
-// The menu-bar states, in the shadda's slot (x 5–10, above the plank).
-const PAUSED = pen().M(6, 3).L(7, 3).L(7, 6).L(6, 6).Z().M(8, 3).L(9, 3).L(9, 6).L(8, 6).Z().d();
-const OFF = (() => {
-  const p = pen();
-  const [x0, x1, y0, y1, cx, cy, d] = [6, 9, 3, 6, 7.5, 4.5, 0.5];
-  const pts = [
-    [x0, y0 + d], [x0 + d, y0], [cx, cy - d], [x1 - d, y0], [x1, y0 + d], [cx + d, cy],
-    [x1, y1 - d], [x1 - d, y1], [cx, cy + d], [x0 + d, y1], [x0, y1 - d], [cx - d, cy],
-  ];
-  p.M(...pts[0]);
-  for (const q of pts.slice(1)) p.L(...q);
-  return p.Z().d();
-})();
-const FAULT = pen().M(7, 3).L(8, 3).L(8, 4).L(7, 4).Z().M(7, 5).L(8, 5).L(8, 7).L(7, 7).Z().d();
-
 /** The word (faa, its dot and «ر») and the shadda, in one master. */
 export function word(master = PIXEL) {
   return { base: [faa(master), dot(), raa(master)].join(' '), shadda: shadda(master) };
@@ -141,13 +126,6 @@ export const markBaseSvg = () => svg(FRAME.width, OPTICAL_HEIGHT, `<path d="${wo
 export const markCardSvg = () => svg(FRAME.width, OPTICAL_HEIGHT, `<path d="${word(OPTICAL).shadda}" fill="#000"/>`);
 export const microBaseSvg = () => svg(FRAME.width, FRAME.height, `<path d="${word(PIXEL).base}" fill="#000"/>`);
 export const microCardSvg = () => svg(FRAME.width, FRAME.height, `<path d="${word(PIXEL).shadda}" fill="#000"/>`);
-
-/** The four menu-bar template states on the 26 × 16 pt grid, one unit a point. */
-export function menubarSvg(state) {
-  const slot = { capturing: word(PIXEL).shadda, paused: PAUSED, off: OFF, fault: FAULT }[state];
-  if (slot === undefined) throw new Error(`unknown menu-bar state ${state}`);
-  return svg(FRAME.width, FRAME.height, `<g fill="#000">\n<path d="${word(PIXEL).base}"/>\n<path d="${slot}"/>\n</g>`);
-}
 
 /**
  * A continuous-curvature rounded rectangle — Figma's corner smoothing, the
