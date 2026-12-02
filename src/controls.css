@@ -181,7 +181,13 @@ kbd {
 .callout[data-tone='success'] { background: var(--success-soft); }
 .callout[data-tone='success'] .callout-icon { color: var(--success); }
 .callout[data-tone='success'] .callout-title { color: var(--success-ink); }
-.callout[data-tone='warning'] { background: var(--warning-soft); }
+/* Flat (ت١٤٣(٣)): the callout's neutral ground, an amber edge and amber
+   words — never an amber ground. The edge's pixel comes out of the padding,
+   so a warning is the size of any callout. */
+.callout[data-tone='warning'] {
+  border: 1px solid var(--warning);
+  padding: calc(var(--space-12) - 1px);
+}
 .callout[data-tone='warning'] .callout-icon { color: var(--warning); }
 .callout[data-tone='warning'] .callout-title { color: var(--warning-ink); }
 .callout[data-tone='danger'] { background: var(--danger-soft); }

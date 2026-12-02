@@ -206,6 +206,19 @@ test('type is Cairo, Almarai, Inter and JetBrains Mono, one role each', () => {
   assert.match(token(tokens, ':root', '--font-mono'), /^'JetBrains Mono'/u);
 });
 
+// ت١٤٣(٣): «مسطّح، بلا خلفيات برتقالية» — a warning, in Settings and
+// wherever the shared callout is, is an amber edge and amber words on the
+// callout's own neutral ground, as the panel's paused strip is (ت١٠٣).
+test('a warning callout is flat: an amber edge and words, never an amber ground', () => {
+  const controls = read('src/controls.css');
+  const warning = block(controls, ".callout[data-tone='warning']");
+  assert.ok(warning, 'the warning callout is styled');
+  assert.doesNotMatch(warning, /background/u);
+  assert.match(warning, /border:\s*1px solid var\(--warning\);/u);
+  assert.doesNotMatch(controls, /--warning-soft/u);
+  assert.match(block(controls, ".callout[data-tone='warning'] .callout-title"), /color:\s*var\(--warning-ink\);/u);
+});
+
 // ت١٤٣(٧): `learning.svg` and eight others outlived their last use. An icon
 // in the folder is one the UI draws, and one the build ships.
 test('every icon in the folder is one the UI uses, and the build ships', () => {
