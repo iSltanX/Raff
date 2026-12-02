@@ -10,17 +10,27 @@
 //! Target/action is the documented AppKit path and behaves the same on every
 //! supported macOS release.
 //!
-//! The glyph says one thing: whether رفّ is saving what you copy. It is the
-//! word mark «المدّ», 26 × 16 pt on its own grid (canvas «رفّ — الهوية», board
-//! F-Mark), and its shadda — the copy mark — is capture. The shadda is replaced
-//! in its slot by a pause mark while paused, by «×» while turned off, and by
-//! «!» when the capture loop has failed — shapes, never alpha, because macOS
-//! already dims status items on inactive displays. A missing Accessibility
-//! permission does not touch the glyph: it never stops saving, and the icon
-//! must not say so.
+//! The glyph says one thing: whether رفّ is saving what you copy. It is
+//! «الطائر الحائم», 20 × 16 pt (canvas «الطائر الحائم»): the shadda of «المدّ»,
+//! the copy mark, hovering over a plank while capturing; landed while paused;
+//! landed, faded and slashed while turned off — the slash says it, not the
+//! fade alone, because macOS already dims status items on inactive displays;
+//! landed askew with «!» when the capture loop has failed. A missing
+//! Accessibility permission does not touch the glyph: it never stops saving,
+//! and the icon must not say so.
+//!
+//! Between states the bird moves (pause 280 ms, resume 360, off and fault
+//! 580): every frame is drawn at run time from bird.rs at 60 fps (ت٩٧), so a
+//! change that interrupts another starts from the pose on screen. Nothing
+//! loops: the timer runs only while the bird moves. Reduce Motion is read
+//! from the system and followed, and changes the pose at once. The four
+//! bundled images are the resting states, drawn by the same geometry
+//! (scripts/bird-geometry.mjs), shown if CoreGraphics ever refuses a frame.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
@@ -28,11 +38,15 @@ use objc2::{define_class, msg_send, sel, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventMask,
     NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
-    NSVariableStatusItemLength,
+    NSVariableStatusItemLength, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
-use objc2_foundation::{MainThreadMarker, NSData, NSPoint, NSSize, NSString};
+use objc2_foundation::{
+    MainThreadMarker, NSData, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::bird::{plan, render_image, Cue, Mode, Pose, Timeline};
 use crate::{commands, macos, panel, Pause};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -57,6 +71,16 @@ pub fn glyph_for(stopped: bool, disabled: bool, paused: bool) -> Glyph {
         Glyph::Paused
     } else {
         Glyph::Capturing
+    }
+}
+
+/// The bird's resting pose for each state.
+pub fn mode_for(glyph: Glyph) -> Mode {
+    match glyph {
+        Glyph::Capturing => Mode::Run,
+        Glyph::Paused => Mode::Paused,
+        Glyph::Off => Mode::Off,
+        Glyph::Fault => Mode::Fault,
     }
 }
 
@@ -203,6 +227,18 @@ define_class!(
                 app.exit(0);
             }
         }
+
+        /// One frame of the bird's motion (the animation timer).
+        #[unsafe(method(birdFrame:))]
+        fn bird_frame(&self, _timer: Option<&AnyObject>) {
+            tick(MainThreadMarker::from(self));
+        }
+
+        /// The Accessibility display options changed: Reduce Motion may have.
+        #[unsafe(method(displayOptionsChanged:))]
+        fn display_options_changed(&self, _note: Option<&AnyObject>) {
+            note_reduce_motion(MainThreadMarker::from(self));
+        }
     }
 );
 
@@ -224,21 +260,111 @@ struct Native {
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     items: MenuItems,
-    images: [Retained<NSImage>; 4],
+    rests: [Retained<NSImage>; 4],
+    bird: RefCell<Bird>,
     _capture_menu: Retained<NSMenu>,
-    _target: Retained<StatusTarget>,
+    target: Retained<StatusTarget>,
 }
 
 impl Native {
-    fn image(&self, glyph: Glyph) -> &NSImage {
-        &self.images[match glyph {
-            Glyph::Capturing => 0,
-            Glyph::Paused => 1,
-            Glyph::Off => 2,
-            Glyph::Fault => 3,
-        }]
+    /// The bundled resting image of a mode, for when no frame can be drawn.
+    fn rest(&self, mode: Mode) -> &NSImage {
+        &self.rests[rest_index(mode)]
     }
 }
+
+/// Where a mode's image sits among the bundled four.
+fn rest_index(mode: Mode) -> usize {
+    match mode {
+        Mode::Run => 0,
+        Mode::Paused => 1,
+        Mode::Off => 2,
+        Mode::Fault => 3,
+    }
+}
+
+/// The bird on screen: where it rests, where it is, and the motion under way.
+struct Bird {
+    mode: Mode,
+    pose: Pose,
+    motion: Option<(Timeline, Instant)>,
+    shown: Option<Pose>,
+    timer: Option<Retained<NSTimer>>,
+    reduce_motion: bool,
+}
+
+/// What a frame of the loop decided: the pose for now, whether it differs
+/// from the one on screen, and whether the bird has come to rest.
+struct Frame {
+    pose: Pose,
+    changed: bool,
+    still: bool,
+}
+
+impl Bird {
+    /// At rest in `mode`, as shown at launch.
+    fn new(mode: Mode, reduce_motion: bool) -> Bird {
+        let pose = mode.rest();
+        Bird {
+            mode,
+            pose,
+            motion: None,
+            shown: Some(pose),
+            timer: None,
+            reduce_motion,
+        }
+    }
+
+    /// Plans the motion for `cue` from the pose on screen.
+    fn start(&mut self, cue: Cue, now: Instant) {
+        let (motion, mode) = plan(&self.pose, self.mode, cue, self.reduce_motion);
+        self.mode = mode;
+        self.motion = Some((motion, now));
+    }
+
+    /// The frame at `now`. The motion is dropped once it has ended, so the
+    /// next frame finds the bird still and the timer can stop.
+    fn advance(&mut self, now: Instant) -> Frame {
+        let (pose, still) = match &self.motion {
+            Some((motion, since)) => {
+                let elapsed = now.saturating_duration_since(*since).as_secs_f64() * 1000.0;
+                let total = motion.total_ms();
+                (motion.at(elapsed.min(total)), elapsed >= total)
+            }
+            None => (self.pose, true),
+        };
+        self.pose = pose;
+        if still {
+            self.motion = None;
+        }
+        let changed = self.shown != Some(pose);
+        self.shown = Some(pose);
+        Frame {
+            pose,
+            changed,
+            still,
+        }
+    }
+
+    /// Reduce Motion changed. Turned on mid-motion, the bird goes straight to
+    /// where the motion was taking it; true when that needs drawing.
+    fn set_reduce_motion(&mut self, on: bool) -> bool {
+        self.reduce_motion = on;
+        if !on {
+            return false;
+        }
+        match self.motion.take() {
+            Some((motion, _)) => {
+                self.pose = motion.end();
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// Frames a second while the bird moves (ت٩٧).
+const FPS: f64 = 60.0;
 
 /// Applies a pause and lets the icon show it. The state lives in `AppState`,
 /// never in the saved settings: it must not outlive the session.
@@ -298,12 +424,27 @@ thread_local! {
     static NATIVE: std::cell::OnceCell<Native> = const { std::cell::OnceCell::new() };
 }
 
+/// The glyph's size in points; its images are drawn at 2×.
+const GLYPH: NSSize = NSSize::new(20.0, 16.0);
+
 fn template(mtm: MainThreadMarker, bytes: &'static [u8]) -> Retained<NSImage> {
     let data = NSData::with_bytes(bytes);
     let image = NSImage::initWithData(mtm.alloc(), &data).expect("bundled tray glyph decodes");
     image.setTemplate(true);
-    image.setSize(NSSize::new(26.0, 16.0));
+    image.setSize(GLYPH);
     image
+}
+
+/// One frame of the bird, a template image AppKit colours for the menu bar.
+fn frame(mtm: MainThreadMarker, pose: &Pose) -> Option<Retained<NSImage>> {
+    let cg = render_image(pose, 2)?;
+    let image = NSImage::initWithCGImage_size(mtm.alloc(), &cg, GLYPH);
+    image.setTemplate(true);
+    Some(image)
+}
+
+fn reduce_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -316,15 +457,34 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     let target: Retained<StatusTarget> = unsafe { msg_send![mtm.alloc::<StatusTarget>(), init] };
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    let images = [
+    let rests = [
         template(mtm, include_bytes!("../icons/tray.png")),
         template(mtm, include_bytes!("../icons/tray-paused.png")),
         template(mtm, include_bytes!("../icons/tray-off.png")),
         template(mtm, include_bytes!("../icons/tray-fault.png")),
     ];
+    // The state known at launch is where the bird starts: it is shown, not
+    // flown to.
+    let mode = mode_for(current_glyph());
+    let pose = mode.rest();
+
+    // Reduce Motion is read now and followed from here on.
+    // SAFETY: the observer is the status target, which lives for the whole
+    // process; the notification name is AppKit's constant.
+    unsafe {
+        NSWorkspace::sharedWorkspace()
+            .notificationCenter()
+            .addObserver_selector_name_object(
+                &target,
+                sel!(displayOptionsChanged:),
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+            );
+    }
 
     if let Some(button) = item.button(mtm) {
-        button.setImage(Some(&images[0]));
+        let first = frame(mtm, &pose);
+        button.setImage(Some(first.as_deref().unwrap_or(&rests[rest_index(mode)])));
         button.setToolTip(Some(&NSString::from_str("رفّ")));
         unsafe {
             button.setTarget(Some(&target));
@@ -413,9 +573,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 until_restart,
                 resume,
             },
-            images,
+            rests,
+            bird: RefCell::new(Bird::new(mode, reduce_motion())),
             _capture_menu: capture_menu,
-            _target: target,
+            target,
         });
     });
     Ok(())
@@ -498,10 +659,96 @@ fn apply_quiet_state() {
             let Some(button) = native.item.button(mtm) else {
                 return;
             };
-            button.setImage(Some(native.image(glyph)));
             button.setAlphaValue(1.0);
             button.setToolTip(Some(&NSString::from_str(&tooltip)));
+            // Only a change of state moves the bird; the tooltip alone (the
+            // permission) leaves it where it is.
+            let mode = mode_for(glyph);
+            if native.bird.borrow().mode != mode {
+                start(native, mtm, Cue::Mode(mode));
+            }
         });
+    });
+}
+
+/// Starts the motion for `cue` from the pose on screen.
+fn start(native: &Native, mtm: MainThreadMarker, cue: Cue) {
+    native.bird.borrow_mut().start(cue, Instant::now());
+    ensure_timer(native);
+    draw(native, mtm);
+}
+
+/// The frame timer, in the common modes so the bird keeps moving while the
+/// menu is open. One at most; it stops when the motion ends.
+fn ensure_timer(native: &Native) {
+    let mut bird = native.bird.borrow_mut();
+    if bird.timer.is_some() {
+        return;
+    }
+    // SAFETY: the target implements `birdFrame:` and lives for the whole
+    // process; the timer is invalidated when the motion ends.
+    let timer = unsafe {
+        NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            1.0 / FPS,
+            &native.target,
+            sel!(birdFrame:),
+            None,
+            true,
+        )
+    };
+    // Frames are timed from `Instant`, so nothing drifts; no tolerance keeps
+    // a 280 ms move from being coalesced into fewer frames.
+    timer.setTolerance(0.0);
+    // SAFETY: the main run loop, and Foundation's constant mode.
+    unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+    bird.timer = Some(timer);
+}
+
+fn tick(mtm: MainThreadMarker) {
+    NATIVE.with(|cell| {
+        if let Some(native) = cell.get() {
+            draw(native, mtm);
+        }
+    });
+}
+
+/// Shows the motion's frame for now, if it differs from the one on screen,
+/// and stops the timer once the bird is still.
+fn draw(native: &Native, mtm: MainThreadMarker) {
+    let (
+        Frame {
+            pose,
+            changed,
+            still,
+        },
+        mode,
+    ) = {
+        let mut bird = native.bird.borrow_mut();
+        (bird.advance(Instant::now()), bird.mode)
+    };
+    if changed {
+        if let Some(button) = native.item.button(mtm) {
+            let image = frame(mtm, &pose);
+            button.setImage(Some(image.as_deref().unwrap_or(native.rest(mode))));
+        }
+    }
+    if still {
+        if let Some(timer) = native.bird.borrow_mut().timer.take() {
+            timer.invalidate();
+        }
+    }
+}
+
+/// Reduce Motion changed. Turned on mid-motion, the bird goes straight to
+/// where the motion was taking it.
+fn note_reduce_motion(mtm: MainThreadMarker) {
+    let reduce = reduce_motion();
+    NATIVE.with(|cell| {
+        let Some(native) = cell.get() else { return };
+        let redraw = native.bird.borrow_mut().set_reduce_motion(reduce);
+        if redraw {
+            draw(native, mtm);
+        }
     });
 }
 
@@ -612,6 +859,67 @@ mod tests {
         }
     }
 
+    /// The frame loop, without AppKit: each state change runs its approved
+    /// length at most, then the bird is still and stays so — the timer has
+    /// nothing left to draw.
+    #[test]
+    fn the_loop_runs_a_change_to_its_end_and_then_rests() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut bird = Bird::new(Mode::Run, false);
+        let idle = bird.advance(t0);
+        assert!(idle.still && !idle.changed, "at rest nothing is drawn");
+
+        bird.start(Cue::Mode(Mode::Paused), t0);
+        let mid = bird.advance(at(140));
+        assert!(!mid.still && mid.changed);
+        assert!(mid.pose.gap < Pose::RUN.gap && mid.pose.gap > Pose::PAUSED.gap);
+        let end = bird.advance(at(280));
+        assert!(end.still && end.pose == Pose::PAUSED);
+        assert!(bird.motion.is_none());
+        let after = bird.advance(at(1000));
+        assert!(after.still && !after.changed && after.pose == Pose::PAUSED);
+    }
+
+    #[test]
+    fn an_interrupted_change_carries_on_from_the_pose_on_screen() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        let mut bird = Bird::new(Mode::Run, false);
+        bird.start(Cue::Mode(Mode::Paused), t0);
+        let shown = bird.advance(t0 + Duration::from_millis(140)).pose;
+        bird.start(Cue::Mode(Mode::Run), t0 + Duration::from_millis(140));
+        let next = bird.advance(t0 + Duration::from_millis(140));
+        assert_eq!(next.pose, shown, "no jump when the resume takes over");
+        assert!(!next.changed);
+        assert_eq!(bird.mode, Mode::Run);
+        let end = bird.advance(t0 + Duration::from_millis(140 + 360));
+        assert!(end.still && end.pose == Pose::RUN);
+    }
+
+    #[test]
+    fn reduce_motion_snaps_and_cuts_a_motion_short() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        let mut bird = Bird::new(Mode::Run, false);
+        bird.start(Cue::Mode(Mode::Off), t0);
+        bird.advance(t0 + Duration::from_millis(100));
+        assert!(
+            bird.set_reduce_motion(true),
+            "mid-motion: straight to its end"
+        );
+        let now = bird.advance(t0 + Duration::from_millis(100));
+        assert!(now.still && now.changed && now.pose == Pose::OFF);
+        assert!(!bird.set_reduce_motion(true), "at rest: nothing to redraw");
+
+        bird.start(Cue::Mode(Mode::Run), t0);
+        assert_eq!(bird.advance(t0 + Duration::from_millis(49)).pose, Pose::OFF);
+        let snapped = bird.advance(t0 + Duration::from_millis(50));
+        assert_eq!(snapped.pose, Pose::RUN, "the change at once, at 50 ms");
+        assert!(bird.advance(t0 + Duration::from_millis(100)).still);
+    }
+
     #[test]
     fn every_state_has_its_own_bundled_glyph() {
         for bytes in [
@@ -621,9 +929,40 @@ mod tests {
             &include_bytes!("../icons/tray-fault.png")[..],
         ] {
             assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
-            // 52×32 @2x of the 26×16 pt template: «المدّ» is a word, not a square.
-            assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 52);
+            // 40×32 @2x of the 20×16 pt template.
+            assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()), 40);
             assert_eq!(u32::from_be_bytes(bytes[20..24].try_into().unwrap()), 32);
         }
+    }
+
+    /// Each state rests in its own pose, and the bundled image of that state
+    /// is the frame the renderer draws for it: a change of state ends on the
+    /// picture the fallback would show.
+    #[test]
+    fn each_state_rests_in_the_pose_its_bundled_image_shows() {
+        let bundled = [
+            (Glyph::Capturing, &include_bytes!("../icons/tray.png")[..]),
+            (
+                Glyph::Paused,
+                &include_bytes!("../icons/tray-paused.png")[..],
+            ),
+            (Glyph::Off, &include_bytes!("../icons/tray-off.png")[..]),
+            (Glyph::Fault, &include_bytes!("../icons/tray-fault.png")[..]),
+        ];
+        let mut modes = std::collections::HashSet::new();
+        for (glyph, bytes) in bundled {
+            let mode = mode_for(glyph);
+            modes.insert(mode);
+            let png = image::load_from_memory(bytes).unwrap().to_rgba8();
+            let drawn = crate::bird::geom::render_rgba(&mode.rest(), 2);
+            let diff: u64 = png
+                .pixels()
+                .zip(drawn.rgba.chunks(4))
+                .map(|(a, b)| u64::from(a.0[3].abs_diff(b[3])))
+                .sum();
+            let mean = diff as f64 / (40.0 * 32.0);
+            assert!(mean < 1.5, "{glyph:?}: mean alpha difference {mean:.3}");
+        }
+        assert_eq!(modes.len(), 4);
     }
 }
