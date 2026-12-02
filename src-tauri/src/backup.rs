@@ -89,6 +89,24 @@ struct Header {
     version: Option<u32>,
 }
 
+/// Whether the file's settings carry `racks` at all. A file from 7.0.3 has
+/// none, and the defaults `parse` fills in for it are not its preferences:
+/// Settings applies none of them (RA-003).
+pub fn racks_in(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct File {
+        settings: Option<Of>,
+    }
+    #[derive(Deserialize)]
+    struct Of {
+        racks: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_slice::<File>(bytes)
+        .ok()
+        .and_then(|file| file.settings)
+        .is_some_and(|settings| settings.racks.is_some())
+}
+
 /// Reads a backup, refusing anything that is not exactly one: another format
 /// or version, an unknown field, a picture, an empty item or one over the
 /// limits a copy is held to, a name over its cap, or settings `validate`
@@ -161,6 +179,9 @@ pub struct ImportDto {
     pub added: usize,
     pub skipped: usize,
     pub settings: Option<Settings>,
+    /// False when the file has no `racks` (`racks_in`): what `settings`
+    /// holds for them is only the defaults.
+    pub racks_in_file: bool,
 }
 
 /// Runs `panel` on the main thread and waits for its answer, off it: a modal
@@ -222,6 +243,7 @@ pub async fn import_backup(
             added: 0,
             skipped: 0,
             settings: None,
+            racks_in_file: false,
         });
     };
     let bytes = tauri::async_runtime::spawn_blocking(move || read_capped(&path))
@@ -244,6 +266,7 @@ pub async fn import_backup(
         added,
         skipped,
         settings: Some(file.settings),
+        racks_in_file: racks_in(&bytes),
     })
 }
 
@@ -342,6 +365,32 @@ mod tests {
             .pinned
             .iter()
             .any(|i| i.label.as_deref() == Some("اسم")));
+    }
+
+    /// RA-003: a file from 7.0.3 has no `racks`; `parse` fills in the
+    /// defaults, which are not its preferences. The page is told so.
+    #[test]
+    fn a_file_without_racks_says_so() {
+        let store = store_with_pins(&["مثبّت"]);
+        let (file, _) = build(&store, 1);
+        let mut old = serde_json::to_value(&file).unwrap();
+        assert!(racks_in(&serde_json::to_vec(&old).unwrap()));
+        old["settings"].as_object_mut().unwrap().remove("racks");
+        let bytes = serde_json::to_vec(&old).unwrap();
+        assert!(
+            parse(&bytes, crate::commands::check_settings).is_ok(),
+            "7.0.3's file still reads"
+        );
+        assert!(!racks_in(&bytes));
+        assert!(!racks_in(b"{not json"));
+        let dto = ImportDto {
+            imported: true,
+            added: 0,
+            skipped: 0,
+            settings: None,
+            racks_in_file: false,
+        };
+        assert_eq!(serde_json::to_value(dto).unwrap()["racksInFile"], false);
     }
 
     /// Read back into another shelf: added at its end with new ids, what is

@@ -352,7 +352,7 @@ function answer(cmd, args) {
     // As Rust, it announces when it added something: the sample adds one.
     case 'import_backup':
       PINNED.push({ ...PINNED[0], id: `imported-${PINNED.length}`, text: 'عنصر مستورد', label: undefined });
-      return Promise.resolve({ imported: true, added: 1, skipped: 0, settings: { ...SETTINGS } });
+      return Promise.resolve({ imported: true, added: 1, skipped: 0, settings: { ...SETTINGS }, racksInFile: true });
     // IMP-07, as Rust: pinned items only, trimmed, capped, blank clears.
     case 'set_label': {
       const entry = PINNED.find((item) => item.id === args.id);

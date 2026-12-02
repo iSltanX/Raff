@@ -558,8 +558,12 @@ const sameKeys = (a, b) => a.copy === b.copy && a.paste === b.paste;
  * `rackShortcuts`: the file's list, or null when it matches this Mac's. They
  * are saved after everything else, a rack at a time, so one refused leaves
  * the others standing.
+ *
+ * `racksInFile` false (RA-003): the file has no racks — 7.0.3 wrote none —
+ * and what Rust hands back for them is its defaults, not the file's
+ * preferences, so none of them is applied.
  */
-export function settingsFromBackup(current, file) {
+export function settingsFromBackup(current, file, { racksInFile = true } = {}) {
   const patch = {};
   for (const key of ['launchAtLogin', 'learningEnabled', 'appearance', 'followSystem']) {
     if (key in file && file[key] !== current[key]) patch[key] = file[key];
@@ -572,7 +576,7 @@ export function settingsFromBackup(current, file) {
   if (excludedApps) patch.excludedApps = excludedApps;
   const hotkey = file.hotkey && file.hotkey !== current.hotkey ? file.hotkey : null;
 
-  const theirs = file.racks && typeof file.racks === 'object' ? file.racks : null;
+  const theirs = racksInFile && file.racks && typeof file.racks === 'object' ? file.racks : null;
   if (!theirs) return { patch, hotkey, rackShortcuts: null };
   const ours = current.racks ?? {};
   const racks = {};

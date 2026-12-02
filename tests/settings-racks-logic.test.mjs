@@ -49,6 +49,21 @@ test('settingsFromBackup: an old file without racks changes none of them', () =>
   assert.equal(rackShortcuts, null);
 });
 
+// RA-003: Rust reads a 7.0.3 file (no `racks`) with the defaults filled in,
+// and says so; five racks and rack 1's own keys here stay as they are.
+test('settingsFromBackup: a file whose racks are only the defaults Rust filled in changes none', () => {
+  const here = {
+    ...CURRENT,
+    racks: { ...CURRENT.racks, count: 5, shortcuts: [{ copy: 'alt+shift+super+1', paste: 'alt+super+1' }, ...nine().slice(1)] },
+  };
+  const filledIn = { ...CURRENT, racks: { ...CURRENT.racks, count: 3, shortcuts: nine() } };
+  const { patch, rackShortcuts } = settingsFromBackup(here, filledIn, { racksInFile: false });
+  assert.equal(patch.racks, undefined, 'the count stays 5');
+  assert.equal(rackShortcuts, null, 'rack 1 keeps its own keys');
+  // A file that does carry them is applied as before.
+  assert.deepEqual(settingsFromBackup(here, filledIn, { racksInFile: true }).patch.racks, { count: 3 });
+});
+
 test('settingsFromBackup: on, how many and «أعد حافظة النظام» are preferences (ت١١٨)', () => {
   const file = {
     ...CURRENT,

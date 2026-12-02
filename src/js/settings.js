@@ -1704,7 +1704,9 @@ el('import-backup').addEventListener('click', () =>
   runBackup(async () => {
     const result = await api.importBackup();
     if (!result?.imported) return null;
-    const { patch, hotkey, rackShortcuts } = settingsFromBackup(settings, result.settings ?? {});
+    const { patch, hotkey, rackShortcuts } = settingsFromBackup(settings, result.settings ?? {}, {
+      racksInFile: result.racksInFile !== false,
+    });
     const applied = Object.keys(patch).length > 0 ? await save(() => patch) : true;
     const hotkeyApplied = hotkey ? await save(() => ({ hotkey })) : true;
     // The racks' shortcuts last, after the panel's (ت١١٨).
