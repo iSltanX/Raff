@@ -2,8 +2,8 @@
 //! every ~350ms (the standard macOS approach — there is no push notification).
 
 use std::ops::ControlFlow;
-use std::sync::atomic::Ordering;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -19,6 +19,11 @@ const POLL_MS: u64 = 350;
 /// span it actually looks back over is the time since the last look (`Watch`),
 /// which is never shorter than the sleep between two looks.
 const SOURCE_WINDOW: Duration = Duration::from_millis(POLL_MS);
+/// How long a poll waits for its look before leaving it to answer on a later
+/// tick. Far above any read seen where macOS does not ask (0.3 ms for text,
+/// tens of ms for a large picture), far below an alert waiting for the user
+/// or an app that promised data and hung.
+const LOOK_WAIT: Duration = Duration::from_millis(250);
 /// Images declaring more pixels than this are refused before anything is
 /// allocated for them. A full-screen Retina capture on a 6K display is ~20
 /// megapixels, so this leaves a wide margin above any real screenshot while
@@ -155,7 +160,10 @@ fn supervise(mut tick: impl FnMut() -> ControlFlow<()>) -> Supervision {
 /// Neither side waits on anything else while it holds the gate: the poll
 /// reads the settings before it and stores after it, and every writer runs
 /// off the main thread. The most a write waits is one pasteboard read, and
-/// only when the two coincide.
+/// only when the two coincide — but that read lasts as long as macOS holds it
+/// for the user's answer to its alert, or an app takes to deliver what it
+/// promised (risk 1, `Looking`). The look keeps the gate all that time, since
+/// AppKit must not see a write beside a read; a write waits it out.
 pub struct OwnWrites(Mutex<Option<isize>>);
 
 impl OwnWrites {
@@ -185,6 +193,8 @@ impl OwnWrites {
 /// What a poll reads from a pasteboard: the system's, or a test's.
 trait Pasteboard {
     fn change_count(&self) -> isize;
+    /// What macOS will do with a read of the content (15.4+).
+    fn access(&self) -> macos::PasteAccess;
     fn has_concealed_type(&self) -> bool;
     fn read_clip(&self) -> macos::RawClip;
 }
@@ -195,12 +205,45 @@ impl Pasteboard for SystemPasteboard {
     fn change_count(&self) -> isize {
         macos::change_count()
     }
+    fn access(&self) -> macos::PasteAccess {
+        macos::paste_access()
+    }
     fn has_concealed_type(&self) -> bool {
         macos::has_concealed_type()
     }
     fn read_clip(&self) -> macos::RawClip {
         macos::read_clip()
     }
+}
+
+/// «يحتاج إذن اللصق»: macOS asks before every read رفّ makes of what other
+/// apps copy, or refuses them, so nothing copied is kept. Set and cleared from
+/// what macOS answers, never from a read that came back empty.
+struct PastePermission(AtomicBool);
+
+impl PastePermission {
+    const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    /// Notes what macOS last answered. True when that changes the state.
+    fn note(&self, access: macos::PasteAccess) -> bool {
+        let needed = access.withholds();
+        self.0.swap(needed, Ordering::SeqCst) != needed
+    }
+
+    fn needed(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+static PASTE_PERMISSION: PastePermission = PastePermission::new();
+
+/// Asks macOS what it will do with a read, holding the gate like every other
+/// touch of the pasteboard: AppKit does not take two threads at once.
+fn ask_access(pb: &impl Pasteboard, own: &OwnWrites) -> macos::PasteAccess {
+    let _gate = own.hold();
+    pb.access()
 }
 
 /// Everything besides the pasteboard that decides a capture, gathered before
@@ -255,14 +298,95 @@ enum Look {
     /// read. What it holds now was never checked, so it is left to the next
     /// poll, which starts from the new count.
     Moved,
+    /// Not read: macOS asks before every read, or refuses them
+    /// (`PasteAccess::withholds`). Seen, like a skip, and the permission
+    /// state says why nothing was kept. Not left for later either: the
+    /// exclusions were judged for the moment it was copied, and by the time
+    /// the user has allowed رفّ another app may be in front.
+    Withheld,
     Read(ClipReading),
 }
 
-/// Where the poll loop left off: the change count it last settled on, and
-/// when it last read the count.
+/// What one look found, and what it learned on the way.
+struct Looked {
+    found: Look,
+    /// A pause ended here.
+    pause_ended: bool,
+    /// The change count the loop settles on.
+    last: isize,
+    /// What macOS answered about reading, when the look got as far as asking.
+    access: Option<macos::PasteAccess>,
+}
+
+/// A look handed to a thread of its own (risk 1, REPORT §١١). A read macOS
+/// holds until the user answers its alert — or one an app promised and never
+/// delivers — then leaves the capture loop free instead of stuck in it.
+///
+/// The look keeps the gate the whole time, so nothing touches the pasteboard
+/// beside it; the loop waits for it a while, and on each later tick takes its
+/// answer if it has come, looking at nothing else meanwhile. A read still
+/// under way is never an empty clipboard: what it finds is kept when it comes.
+struct Looking<T = Looked> {
+    answer: mpsc::Receiver<T>,
+    worker: std::thread::JoinHandle<()>,
+    started: Instant,
+    /// Whether the log has been told this look is overdue.
+    told: bool,
+}
+
+enum Waited<T = Looked> {
+    Done(T),
+    Reading(Looking<T>),
+}
+
+/// How long a look may read before the log says capture is waiting on it.
+/// Nothing about the copy is said, only that one read has not come back.
+const LOOK_OVERDUE: Duration = Duration::from_secs(30);
+
+impl<T: Send + 'static> Looking<T> {
+    fn start(look: impl FnOnce() -> T + Send + 'static) -> Self {
+        let (tell, answer) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            // Its own pool, as the loop's ticks have: what a read autoreleases
+            // is freed when the look ends, not when the thread does (018).
+            // The answer goes nowhere once the loop has given up; that is fine.
+            let _ = tell.send(in_pool(look));
+        });
+        Self {
+            answer,
+            worker,
+            started: Instant::now(),
+            told: false,
+        }
+    }
+
+    /// True once, the first time it is asked at `now` past `LOOK_OVERDUE`.
+    fn overdue(&mut self, now: Instant) -> bool {
+        let overdue = !self.told && now.saturating_duration_since(self.started) >= LOOK_OVERDUE;
+        self.told |= overdue;
+        overdue
+    }
+
+    /// Waits up to `limit` for the answer. A look that panicked panics here,
+    /// on the loop's thread, where `supervise` counts it as it always has.
+    fn wait(self, limit: Duration) -> Waited<T> {
+        match self.answer.recv_timeout(limit) {
+            Ok(looked) => Waited::Done(looked),
+            Err(mpsc::RecvTimeoutError::Timeout) => Waited::Reading(self),
+            Err(mpsc::RecvTimeoutError::Disconnected) => match self.worker.join() {
+                Err(panic) => std::panic::resume_unwind(panic),
+                Ok(()) => panic!("a look ended without an answer"),
+            },
+        }
+    }
+}
+
+/// Where the poll loop left off: the change count it last settled on, when it
+/// last read the count, and a look still reading, if one is.
 struct Watch {
     last: isize,
     looked_at: Instant,
+    looking: Option<Looking>,
 }
 
 impl Watch {
@@ -270,7 +394,17 @@ impl Watch {
         Self {
             last: count,
             looked_at: at,
+            looking: None,
         }
+    }
+
+    /// Takes in a look's answer: settles on its count, and notes what macOS
+    /// said about reading. Returns what is left to act on, and whether the
+    /// permission state changed.
+    fn take_in(&mut self, looked: Looked, permission: &PastePermission) -> (Look, bool, bool) {
+        self.last = looked.last;
+        let permission_changed = looked.access.is_some_and(|access| permission.note(access));
+        (looked.found, looked.pause_ended, permission_changed)
     }
 
     /// Takes one look at the count, read between `before` and `after`. When it
@@ -291,6 +425,23 @@ impl Watch {
 
 /// One poll of the pasteboard. `watch` carries the change count across ticks.
 fn poll_once(app: &AppHandle, watch: &mut Watch) {
+    // A look an earlier tick left reading comes first. Until it answers,
+    // nothing else touches the pasteboard.
+    if let Some(looking) = watch.looking.take() {
+        match looking.wait(Duration::ZERO) {
+            Waited::Done(looked) => settle(app, watch, looked, true),
+            Waited::Reading(mut looking) => {
+                if looking.overdue(Instant::now()) {
+                    eprintln!(
+                        "raff: a clipboard read has not come back in 30 s; capture waits for it"
+                    );
+                }
+                watch.looking = Some(looking);
+                macos::keep_activations_since(watch.looked_at);
+                return;
+            }
+        }
+    }
     let before = Instant::now();
     let glance = macos::change_count();
     let detected_at = Instant::now();
@@ -299,26 +450,87 @@ fn poll_once(app: &AppHandle, watch: &mut Watch) {
     // only once this window's rules hold their snapshot of the log: told
     // sooner, a window longer than the keep could lose its own start.
     let Some(window) = watch.notice(glance, before, detected_at) else {
+        // Nothing new, but while macOS stands between رفّ and the clipboard
+        // it is asked again, so the state clears as soon as macOS lets رفّ
+        // read — not at the next copy. (System Settings may say the choice
+        // holds only once رفّ is reopened, and offer to; then it clears at
+        // the first poll after.)
+        if PASTE_PERMISSION.needed() {
+            let state = app.state::<AppState>();
+            let access = ask_access(&SystemPasteboard, &state.own_writes);
+            if PASTE_PERMISSION.note(access) {
+                let _ = app.emit("raff://changed", ());
+            }
+        }
         macos::keep_activations_since(watch.looked_at);
         return;
     };
     let state = app.state::<AppState>();
     let rules = Rules::now(&state.store, detected_at, window);
     macos::keep_activations_since(watch.looked_at);
-    let (found, pause_ended) = look(
-        &SystemPasteboard,
-        &state.own_writes,
-        &state.pause,
-        rules,
-        glance,
-        &mut watch.last,
-    );
+    // Seen from here, as it was when the poll read it itself: a look that
+    // panics is not looked at again tick after tick until `supervise` gives
+    // the loop up. Its answer settles the count it decided on.
+    watch.last = glance;
+    let looking = Looking::start({
+        let app = app.clone();
+        move || {
+            let state = app.state::<AppState>();
+            look(
+                &SystemPasteboard,
+                &state.own_writes,
+                &state.pause,
+                rules,
+                glance,
+            )
+        }
+    });
+    match looking.wait(LOOK_WAIT) {
+        Waited::Done(looked) => settle(app, watch, looked, false),
+        Waited::Reading(looking) => watch.looking = Some(looking),
+    }
+}
+
+/// Whether a copy a look read on an earlier tick may still be kept. The look
+/// judged it by the settings and the pause as they were before its read; an
+/// answer that came on a later tick — once the user replied to macOS's alert,
+/// say — is kept only if capture is still on and no pause has begun since.
+fn still_capturing(store: &Mutex<Store>, pause: &Mutex<Pause>) -> bool {
+    let enabled = crate::lock_store(store).settings.capture_enabled;
+    // A skip set meanwhile is for the copy after this one.
+    let paused = match *crate::lock_pause(pause) {
+        Pause::Off | Pause::SkipNext => false,
+        Pause::Until(None) => true,
+        Pause::Until(Some(until)) => !crate::pause_left(until).is_zero(),
+    };
+    enabled && !paused
+}
+
+/// Acts on what a look found, on the loop's thread: an ended pause, a change
+/// in the permission state, and a copy to store. `late` when the look
+/// answered on a tick after the one that started it.
+fn settle(app: &AppHandle, watch: &mut Watch, looked: Looked, late: bool) {
+    let (found, pause_ended, permission_changed) = watch.take_in(looked, &PASTE_PERMISSION);
     if pause_ended {
         tray::sync_paused();
         // The panel and Settings show the pause; tell them it ended.
         let _ = app.emit("raff://changed", ());
     }
+    if permission_changed {
+        // Nothing about a copy, only the state: the log says why captures
+        // stopped or came back.
+        if PASTE_PERMISSION.needed() {
+            eprintln!("raff: macOS asks before رفّ reads the clipboard — nothing is kept");
+        } else {
+            eprintln!("raff: macOS lets رفّ read the clipboard again");
+        }
+        let _ = app.emit("raff://changed", ());
+    }
     if let Look::Read(reading) = found {
+        let state = app.state::<AppState>();
+        if late && !still_capturing(&state.store, &state.pause) {
+            return;
+        }
         if capture_reading(&state.store, reading) {
             let _ = app.emit("raff://changed", ());
         }
@@ -327,31 +539,36 @@ fn poll_once(app: &AppHandle, watch: &mut Watch) {
 
 /// Looks at the pasteboard once, with the gate held from the change count to
 /// the last byte read. `glance` is the count `rules` were gathered for.
-/// Returns what it found, and whether a pause ended here.
 fn look(
     pb: &impl Pasteboard,
     own: &OwnWrites,
     pause: &Mutex<Pause>,
     rules: Rules,
     glance: isize,
-    last: &mut isize,
-) -> (Look, bool) {
+) -> Looked {
     let mut record = own.hold();
     let count = pb.change_count();
-    *last = count;
+    let settled = |found, pause_ended, access| Looked {
+        found,
+        pause_ended,
+        last: count,
+        access,
+    };
     // Spent either way. One slot is enough: a poll only ever sees the
     // pasteboard as it is now, so of two writes رفّ makes before one poll the
     // first is already gone; and a record older than the count is a write the
     // user's own copy replaced.
     if record.take() == Some(count) {
-        return (Look::Own, false);
+        return settled(Look::Own, false, None);
     }
     // Another app's copy landed after the rules were gathered: the front app
     // and the exclusions they hold may be about the change before it. The
     // next poll looks at it afresh, so it is not marked as seen.
     if count != glance {
-        *last = glance;
-        return (Look::Moved, false);
+        return Looked {
+            last: glance,
+            ..settled(Look::Moved, false, None)
+        };
     }
 
     // Before the pasteboard is touched at all: a change skipped on purpose
@@ -363,7 +580,16 @@ fn look(
         (skip, was_active && !pause.is_active())
     };
     if skip || !rules.enabled || rules.excluded {
-        return (Look::Skipped, pause_ended);
+        return settled(Look::Skipped, pause_ended, None);
+    }
+
+    // Asked before a byte is read (risk 1, REPORT §١١). Where macOS asks at
+    // every read, or refuses them all, nothing is read; the state says why.
+    // Never asked yet, the read is made: it raises the alert, which is the
+    // only way into the settings list where the user can allow رفّ for good.
+    let access = pb.access();
+    if access.withholds() {
+        return settled(Look::Withheld, pause_ended, Some(access));
     }
 
     // Bracket the probe and the read: if the pasteboard changes in between,
@@ -372,14 +598,21 @@ fn look(
     // were made for.
     let before = pb.change_count();
     if before != count {
-        return (Look::Moved, pause_ended);
+        return settled(Look::Moved, pause_ended, Some(access));
     }
     // Never store password-manager / auto-generated content.
     if rules.respect_concealed && pb.has_concealed_type() {
-        return (Look::Skipped, pause_ended);
+        return settled(Look::Skipped, pause_ended, Some(access));
     }
     let clip = pb.read_clip();
     let after = pb.change_count();
+    // That first read raised the alert, and whatever the user answered,
+    // macOS asks from now on — so Apple documents `.default`: the first alert
+    // turns it into `.ask`. The state is said now, not at the next copy.
+    let access = match access {
+        macos::PasteAccess::NotAskedYet => pb.access(),
+        known => known,
+    };
     // IMP-10: shaped like a private key or a token, and asked not to keep
     // such things — read only to be told so, and dropped here, before the
     // store or any file sees it.
@@ -389,7 +622,7 @@ fn look(
             .as_deref()
             .is_some_and(crate::secrets::looks_like_secret)
     {
-        return (Look::Skipped, pause_ended);
+        return settled(Look::Skipped, pause_ended, Some(access));
     }
     let reading = ClipReading {
         before,
@@ -397,7 +630,7 @@ fn look(
         clip,
         source: rules.source,
     };
-    (Look::Read(reading), pause_ended)
+    settled(Look::Read(reading), pause_ended, Some(access))
 }
 
 /// A pasteboard read bracketed by change counts, plus the app credited with it.
@@ -713,6 +946,13 @@ mod tests {
         count_reads: AtomicUsize,
         clip_reads: AtomicUsize,
         hook: Mutex<Option<(usize, Hook)>>,
+        /// What macOS answers about reading (risk 1).
+        access: Mutex<macos::PasteAccess>,
+        access_asks: AtomicUsize,
+        /// A read that waits here until released: an alert left open.
+        held_read: Mutex<Option<mpsc::Receiver<()>>>,
+        /// Runs inside the next read: the user answering macOS's alert.
+        on_read: Mutex<Option<Hook>>,
     }
 
     impl FakeBoard {
@@ -741,7 +981,23 @@ mod tests {
             let due = self.count_reads.load(Ordering::SeqCst) + n;
             *self.hook.lock().unwrap() = Some((due, Box::new(f)));
         }
+
+        fn answer(&self, access: macos::PasteAccess) {
+            *self.access.lock().unwrap() = access;
+        }
+
+        /// Holds the next read until the returned sender is used (or dropped),
+        /// or for `HELD_AT_MOST`, whichever comes first.
+        fn hold_next_read(&self) -> mpsc::Sender<()> {
+            let (release, held) = mpsc::channel();
+            *self.held_read.lock().unwrap() = Some(held);
+            release
+        }
     }
+
+    /// The longest a held read waits: long enough that a loop stuck in it is
+    /// plain to see, short enough that a test of one still ends.
+    const HELD_AT_MOST: Duration = Duration::from_secs(5);
 
     impl Pasteboard for FakeBoard {
         fn change_count(&self) -> isize {
@@ -758,11 +1014,23 @@ mod tests {
             }
             self.board.lock().unwrap().count
         }
+        fn access(&self) -> macos::PasteAccess {
+            self.access_asks.fetch_add(1, Ordering::SeqCst);
+            *self.access.lock().unwrap()
+        }
         fn has_concealed_type(&self) -> bool {
             false
         }
         fn read_clip(&self) -> macos::RawClip {
             self.clip_reads.fetch_add(1, Ordering::SeqCst);
+            let held = self.held_read.lock().unwrap().take();
+            if let Some(held) = held {
+                let _ = held.recv_timeout(HELD_AT_MOST);
+            }
+            let answered = self.on_read.lock().unwrap().take();
+            if let Some(answer) = answered {
+                answer();
+            }
             let board = self.board.lock().unwrap();
             macos::RawClip {
                 text: Some(board.text.clone()),
@@ -798,7 +1066,9 @@ mod tests {
         if glance == *last {
             return "unchanged";
         }
-        outcome(look(board, own, pause, rules(), glance, last).0, store)
+        let looked = look(board, own, pause, rules(), glance);
+        *last = looked.last;
+        outcome(looked.found, store)
     }
 
     /// `poll_once` with its loop state, at a chosen instant: what it found,
@@ -815,8 +1085,9 @@ mod tests {
         let Some(window) = watch.notice(glance, at, at) else {
             return ("unchanged", None);
         };
-        let found = look(board, own, pause, rules(), glance, &mut watch.last).0;
-        (outcome(found, store), Some(window))
+        let looked = look(board, own, pause, rules(), glance);
+        watch.last = looked.last;
+        (outcome(looked.found, store), Some(window))
     }
 
     /// IMP-10: with «لا تحفظ ما يشبه مفتاحًا سريًا» on, a copy shaped like a
@@ -829,7 +1100,6 @@ mod tests {
             let own = OwnWrites::new();
             let pause = Mutex::new(Pause::Off);
             let (_dir, store) = empty_store();
-            let mut last = 0;
             let glance = board.change_count();
             let found = look(
                 &*board,
@@ -840,9 +1110,8 @@ mod tests {
                     ..rules()
                 },
                 glance,
-                &mut last,
             )
-            .0;
+            .found;
             assert_eq!(
                 outcome(found, &store),
                 expected,
@@ -854,7 +1123,6 @@ mod tests {
         // An ordinary copy is stored either way.
         let board = FakeBoard::new(1, "نص عادي");
         let (_dir, store) = empty_store();
-        let mut last = 0;
         let glance = board.change_count();
         let found = look(
             &*board,
@@ -865,9 +1133,8 @@ mod tests {
                 ..rules()
             },
             glance,
-            &mut last,
         )
-        .0;
+        .found;
         assert_eq!(outcome(found, &store), "captured");
     }
 
@@ -876,6 +1143,7 @@ mod tests {
             Look::Own => "own",
             Look::Skipped => "skipped",
             Look::Moved => "moved",
+            Look::Withheld => "withheld",
             Look::Read(reading) => {
                 if capture_reading(store, reading) {
                     "captured"
@@ -909,18 +1177,23 @@ mod tests {
     #[test]
     fn every_look_tells_the_log_where_the_next_window_opens() {
         let src = include_str!("monitor.rs");
-        let poll = &src[src.find("fn poll_once(").unwrap()..src.find("fn look(").unwrap()];
+        let poll = &src[src.find("fn poll_once(").unwrap()..src.find("fn settle(").unwrap()];
         let told = "macos::keep_activations_since(watch.looked_at)";
-        let unchanged = &poll[..poll.find("return;").unwrap()];
-        assert!(unchanged.contains(told), "a look that found nothing");
         let snapshot = poll.find("Rules::now(").unwrap();
+        // Every way out before the snapshot — a look still reading, a look
+        // that found nothing — tells it on the way out…
+        let early: Vec<_> = poll[..snapshot].split("return;").collect();
+        assert_eq!(early.len(), 3, "two ways out before the snapshot");
+        for (way, before) in early[..2].iter().enumerate() {
+            let block = &before[before.rfind("{\n").unwrap()..];
+            assert!(block.contains(told), "way out {way}");
+        }
+        // …and a look that found a change tells it only once its rules hold
+        // their snapshot.
+        assert!(!early[2].contains(told), "not before its snapshot");
         assert!(
             poll[snapshot..].contains(told),
             "a look that found a change"
-        );
-        assert!(
-            !poll[unchanged.len()..snapshot].contains(told),
-            "not before its snapshot"
         );
         let start = &src[src.find("pub fn start(").unwrap()..src.find("fn in_pool").unwrap()];
         assert!(start.contains("macos::keep_activations_since(watch.looked_at)"));
@@ -937,6 +1210,452 @@ mod tests {
         let src = include_str!("monitor.rs");
         let start = &src[src.find("pub fn start(").unwrap()..src.find("fn in_pool").unwrap()];
         assert!(start.contains("in_pool(|| poll_once("));
+    }
+
+    // ── Risk 1 (REPORT §١١): «Paste from Other Apps», macOS 15.4+ ─────────
+    //
+    // `Loop` is `poll_once` with the test's pasteboard and state, a tick at a
+    // time: the same `Looking`, `look`, `Watch::take_in` and `ask_access`,
+    // in the same order (`the_loop_never_waits_on_a_read_without_a_limit`
+    // holds `poll_once` to it). Each tick says what it did.
+
+    use crate::macos::PasteAccess;
+
+    struct Loop {
+        board: Arc<FakeBoard>,
+        own: Arc<OwnWrites>,
+        pause: Arc<Mutex<Pause>>,
+        store: Mutex<Store>,
+        dir: std::path::PathBuf,
+        permission: PastePermission,
+        watch: Watch,
+    }
+
+    impl Loop {
+        fn new(board: Arc<FakeBoard>) -> Self {
+            let (dir, store) = empty_store();
+            let last = board.board.lock().unwrap().count;
+            Self {
+                board,
+                own: Arc::new(OwnWrites::new()),
+                pause: Arc::new(Mutex::new(Pause::Off)),
+                store,
+                dir,
+                permission: PastePermission::new(),
+                watch: Watch::from(last, Instant::now()),
+            }
+        }
+
+        fn tick(&mut self) -> String {
+            let mut did = Vec::new();
+            if let Some(looking) = self.watch.looking.take() {
+                match looking.wait(Duration::ZERO) {
+                    Waited::Done(looked) => did.push(self.settle(looked, true)),
+                    Waited::Reading(looking) => {
+                        self.watch.looking = Some(looking);
+                        return "reading".into();
+                    }
+                }
+            }
+            let glance = self.board.change_count();
+            let now = Instant::now();
+            if self.watch.notice(glance, now, now).is_none() {
+                if self.permission.needed() {
+                    self.permission.note(ask_access(&*self.board, &self.own));
+                }
+                if did.is_empty() {
+                    did.push("unchanged");
+                }
+                return did.join(", ");
+            }
+            self.watch.last = glance;
+            let looking = Looking::start({
+                let (board, own, pause) =
+                    (self.board.clone(), self.own.clone(), self.pause.clone());
+                move || look(&*board, &own, &pause, rules(), glance)
+            });
+            match looking.wait(LOOK_WAIT) {
+                Waited::Done(looked) => did.push(self.settle(looked, false)),
+                Waited::Reading(looking) => {
+                    self.watch.looking = Some(looking);
+                    did.push("reading");
+                }
+            }
+            did.join(", ")
+        }
+
+        fn settle(&mut self, looked: Looked, late: bool) -> &'static str {
+            let (found, _, _) = self.watch.take_in(looked, &self.permission);
+            if late && matches!(found, Look::Read(_)) && !still_capturing(&self.store, &self.pause)
+            {
+                return "dropped";
+            }
+            outcome(found, &self.store)
+        }
+    }
+
+    impl Drop for Loop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// Asked before every read, a clipboard manager is an alert at every copy;
+    /// refused, it reads a nothing that passes for an empty clipboard. Either
+    /// way not a byte is read, the change is seen, and the state says why.
+    #[test]
+    fn where_macos_asks_before_every_read_nothing_is_read_and_the_state_says_so() {
+        for access in [PasteAccess::Asks, PasteAccess::Refused] {
+            let board = FakeBoard::new(1, "قديم");
+            board.answer(access);
+            let mut l = Loop::new(board.clone());
+            board.write("نسخة من تطبيق آخر", None);
+            assert_eq!(l.tick(), "withheld", "{access:?}");
+            assert_eq!(
+                board.clip_reads.load(Ordering::SeqCst),
+                0,
+                "{access:?}: not a byte read"
+            );
+            assert_eq!(
+                l.watch.last, 2,
+                "{access:?}: seen, not asked about at every tick"
+            );
+            assert!(l.permission.needed(), "{access:?}: the state says why");
+            assert!(texts(&l.store).is_empty());
+            assert_eq!(l.tick(), "unchanged");
+            assert_eq!(board.clip_reads.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    /// Never asked yet: the first read is made — it is the one that raises
+    /// macOS's alert and puts رفّ in the settings list — and macOS is asked
+    /// again after it, because whatever the user answered, it asks from then
+    /// on. Allowed that once, the copy is kept.
+    #[test]
+    fn the_first_read_is_made_and_macos_is_asked_again_after_it() {
+        let board = FakeBoard::new(1, "قديم");
+        board.answer(PasteAccess::NotAskedYet);
+        {
+            let b = board.clone();
+            *board.on_read.lock().unwrap() = Some(Box::new(move || b.answer(PasteAccess::Asks)));
+        }
+        let mut l = Loop::new(board.clone());
+        board.write("أول نسخة", None);
+        assert_eq!(l.tick(), "captured", "allowed once, and kept");
+        assert!(l.permission.needed(), "and from now on macOS asks");
+        board.write("ثانية", None);
+        assert_eq!(l.tick(), "withheld");
+        assert_eq!(
+            board.clip_reads.load(Ordering::SeqCst),
+            1,
+            "one read: the first"
+        );
+        assert_eq!(texts(&l.store), ["أول نسخة"]);
+    }
+
+    /// 27.2.1 today, and every macOS before 15.4: read as always. The answer
+    /// is asked once a look is about to read, never on a quiet tick.
+    #[test]
+    fn where_macos_reads_freely_nothing_changes() {
+        let board = FakeBoard::new(1, "قديم");
+        let mut l = Loop::new(board.clone());
+        board.write("نسخة", None);
+        assert_eq!(l.tick(), "captured");
+        assert_eq!(
+            board.access_asks.load(Ordering::SeqCst),
+            1,
+            "asked once, before the read"
+        );
+        assert!(!l.permission.needed());
+        assert_eq!(l.tick(), "unchanged");
+        assert_eq!(
+            board.access_asks.load(Ordering::SeqCst),
+            1,
+            "not on a quiet tick"
+        );
+        assert_eq!(texts(&l.store), ["نسخة"]);
+    }
+
+    /// The alert left open (or an app that promised data and hung): the loop
+    /// waits `LOOK_WAIT`, then goes on. While the read is under way nothing
+    /// else touches the pasteboard — not the loop, not رفّ's own write, which
+    /// waits at the gate the look holds. When the answer comes, the copy is
+    /// kept as read: a read still under way is not an empty clipboard.
+    #[test]
+    fn a_read_left_hanging_frees_the_loop_and_is_kept_when_it_answers() {
+        let board = FakeBoard::new(1, "قديم");
+        let mut l = Loop::new(board.clone());
+        board.write("نسخة ينتظر macOS جوابها", None);
+        let release = board.hold_next_read();
+
+        let started = Instant::now();
+        assert_eq!(l.tick(), "reading");
+        let waited = started.elapsed();
+        assert!(
+            waited >= LOOK_WAIT && waited < HELD_AT_MOST / 2,
+            "{waited:?}: the loop waited a while, then went on"
+        );
+        assert!(
+            texts(&l.store).is_empty(),
+            "nothing kept, and nothing lost yet"
+        );
+
+        let counts = board.count_reads.load(Ordering::SeqCst);
+        assert_eq!(l.tick(), "reading");
+        assert_eq!(
+            board.count_reads.load(Ordering::SeqCst),
+            counts,
+            "nothing touched beside it"
+        );
+        let (wrote_tx, wrote_rx) = mpsc::channel();
+        let (going_tx, going_rx) = mpsc::channel();
+        let writer = {
+            let (b, own) = (board.clone(), l.own.clone());
+            std::thread::spawn(move || {
+                let _ = going_tx.send(());
+                let count = own.write(|| Some(b.write("ما كتبه رفّ", None)));
+                let _ = wrote_tx.send(());
+                count
+            })
+        };
+        // Timed from the moment the writer is under way, so a thread slow to
+        // start cannot pass for one held at the gate.
+        going_rx.recv().unwrap();
+        assert!(
+            wrote_rx.recv_timeout(BLOCKED_FOR).is_err(),
+            "رفّ wrote beside a read"
+        );
+
+        release.send(()).unwrap();
+        assert_eq!(
+            writer.join().unwrap(),
+            Some(3),
+            "and went in once the look let go"
+        );
+        let mut after = l.tick();
+        for _ in 0..200 {
+            if after != "reading" {
+                break;
+            }
+            std::thread::sleep(MS(5));
+            after = l.tick();
+        }
+        assert_eq!(after, "captured, own", "the copy as read, then رفّ's write");
+        assert_eq!(texts(&l.store), ["نسخة ينتظر macOS جوابها"]);
+        assert_eq!(l.watch.last, 3);
+    }
+
+    /// The user chose «سماح» for رفّ under «اللصق من تطبيقات أخرى», and macOS
+    /// answers so: the state clears on the next quiet tick, not at the next
+    /// copy — and macOS stops being asked at every tick once it has.
+    #[test]
+    fn the_state_clears_once_macos_reads_freely_without_waiting_for_a_copy() {
+        let board = FakeBoard::new(1, "قديم");
+        board.answer(PasteAccess::Asks);
+        let mut l = Loop::new(board.clone());
+        board.write("نسخة", None);
+        assert_eq!(l.tick(), "withheld");
+        assert!(l.permission.needed());
+        let asked = board.access_asks.load(Ordering::SeqCst);
+        assert_eq!(l.tick(), "unchanged");
+        assert!(
+            board.access_asks.load(Ordering::SeqCst) > asked,
+            "asked again while it stands"
+        );
+        board.answer(PasteAccess::Allowed);
+        assert_eq!(l.tick(), "unchanged");
+        assert!(!l.permission.needed(), "cleared with no copy made");
+        let asked = board.access_asks.load(Ordering::SeqCst);
+        assert_eq!(l.tick(), "unchanged");
+        assert_eq!(
+            board.access_asks.load(Ordering::SeqCst),
+            asked,
+            "no longer asked"
+        );
+        board.write("بعد الإذن", None);
+        assert_eq!(l.tick(), "captured");
+        assert_eq!(texts(&l.store), ["بعد الإذن"]);
+    }
+
+    /// The state follows what macOS answers, and says when it changes.
+    #[test]
+    fn the_permission_state_follows_the_answer_and_says_when_it_changes() {
+        let permission = PastePermission::new();
+        let notes: Vec<_> = [
+            PasteAccess::Allowed,
+            PasteAccess::Asks,
+            PasteAccess::Refused,
+            PasteAccess::NotAskedYet,
+            PasteAccess::Allowed,
+        ]
+        .into_iter()
+        .map(|access| (permission.note(access), permission.needed()))
+        .collect();
+        assert_eq!(
+            notes,
+            [
+                (false, false),
+                (true, true),
+                (false, true),
+                (true, false),
+                (false, false)
+            ]
+        );
+    }
+
+    /// A look runs on a thread of its own, never the loop's. (In a pool of its
+    /// own too: `the_loop_never_waits_on_a_read_without_a_limit` holds it to
+    /// `in_pool`, which `what_a_tick_autoreleases_is_freed_when_the_tick_ends`
+    /// shows draining on a thread like this one.)
+    #[test]
+    fn a_look_runs_on_a_thread_of_its_own() {
+        let here = std::thread::current().id();
+        let looking = Looking::start(|| std::thread::current().id());
+        let Waited::Done(there) = looking.wait(HELD_AT_MOST) else {
+            panic!("no answer");
+        };
+        assert_ne!(there, here, "not on the loop's thread");
+    }
+
+    /// A look that panics, at once or after the loop has gone on, panics on
+    /// the loop's thread when it is waited for — where `supervise` counts it,
+    /// as when the look ran there.
+    #[test]
+    fn a_look_that_panics_on_its_thread_panics_on_the_loops() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let at_once = catch_unwind(AssertUnwindSafe(|| {
+            Looking::<()>::start(|| panic!("a look that fails badly")).wait(HELD_AT_MOST)
+        }));
+        assert!(at_once.is_err());
+
+        let looking = Looking::<()>::start(|| {
+            std::thread::sleep(LOOK_WAIT);
+            panic!("a look that fails late");
+        });
+        let Waited::Reading(looking) = looking.wait(Duration::ZERO) else {
+            panic!("answered at once");
+        };
+        let late = catch_unwind(AssertUnwindSafe(|| looking.wait(HELD_AT_MOST)));
+        assert!(late.is_err());
+    }
+
+    /// A copy whose read panics is seen, as it was when the poll read it
+    /// itself: the next tick does not look at it again, so one bad copy is
+    /// one incident for `supervise`, not three in a row and capture given up.
+    #[test]
+    fn a_look_that_panics_is_not_looked_at_again() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        let board = FakeBoard::new(1, "قديم");
+        let mut l = Loop::new(board.clone());
+        board.write("نسخة تُسقط قراءتها", None);
+        *board.on_read.lock().unwrap() = Some(Box::new(|| panic!("a read that fails badly")));
+        assert!(catch_unwind(AssertUnwindSafe(|| l.tick())).is_err());
+        assert_eq!(l.tick(), "unchanged", "not looked at again");
+        assert_eq!(board.clip_reads.load(Ordering::SeqCst), 1);
+        board.write("النسخة التالية", None);
+        assert_eq!(l.tick(), "captured", "and the next copy is");
+        assert_eq!(texts(&l.store), ["النسخة التالية"]);
+    }
+
+    /// Capture turned off, or a pause begun, while macOS waited on the user:
+    /// the answer that comes after is not kept, though it was copied before.
+    /// A skip set meanwhile is for the copy after this one, so this one is.
+    #[test]
+    fn an_answer_after_capture_was_turned_off_or_paused_is_not_kept() {
+        type Change = fn(&Loop);
+        let changes: [(&str, Change, &str); 4] = [
+            ("nothing", |_| {}, "captured"),
+            (
+                "capture off",
+                |l| crate::lock_store(&l.store).settings.capture_enabled = false,
+                "dropped",
+            ),
+            (
+                "paused",
+                |l| *l.pause.lock().unwrap() = Pause::for_minutes(Some(15)),
+                "dropped",
+            ),
+            (
+                "skip next",
+                |l| *l.pause.lock().unwrap() = Pause::SkipNext,
+                "captured",
+            ),
+        ];
+        for (meanwhile, change, expected) in changes {
+            let board = FakeBoard::new(1, "قديم");
+            let mut l = Loop::new(board.clone());
+            board.write("نسخة قبل التغيير", None);
+            let release = board.hold_next_read();
+            assert_eq!(l.tick(), "reading", "{meanwhile}");
+            change(&l);
+            release.send(()).unwrap();
+            let mut after = l.tick();
+            for _ in 0..200 {
+                if after != "reading" {
+                    break;
+                }
+                std::thread::sleep(MS(5));
+                after = l.tick();
+            }
+            assert_eq!(after, expected, "{meanwhile}");
+        }
+    }
+
+    /// A read that has not come back is told to the log once, past
+    /// `LOOK_OVERDUE`, and never again for the same look.
+    #[test]
+    fn a_look_past_the_overdue_mark_is_told_once() {
+        let mut looking = Looking::start(|| ());
+        let started = looking.started;
+        assert!(!looking.overdue(started + LOOK_OVERDUE - MS(1)));
+        assert!(looking.overdue(started + LOOK_OVERDUE));
+        assert!(!looking.overdue(started + LOOK_OVERDUE * 2), "once");
+    }
+
+    /// Risk 1 (§١١), in `poll_once` itself: a look still reading is waited for
+    /// before anything else touches the pasteboard, and every look is handed
+    /// to a thread of its own and waited for `LOOK_WAIT`, never longer.
+    #[test]
+    fn the_loop_never_waits_on_a_read_without_a_limit() {
+        let src = include_str!("monitor.rs");
+        let poll = &src[src.find("fn poll_once(").unwrap()..src.find("fn settle(").unwrap()];
+        let pending = poll
+            .find("watch.looking.take()")
+            .expect("the look in flight");
+        let glance = poll.find("macos::change_count()").expect("the glance");
+        assert!(pending < glance, "the look in flight first");
+        let call = ["look", "("].concat();
+        let looks: Vec<_> = poll
+            .match_indices(call.as_str())
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(looks.len(), 1, "one look");
+        let handed = poll.find("Looking::start(").expect("handed off");
+        let waited = poll
+            .find("looking.wait(LOOK_WAIT)")
+            .expect("waited for a while");
+        assert!(handed < looks[0] && looks[0] < waited);
+        let seen = poll
+            .find("watch.last = glance;")
+            .expect("seen as it is handed off");
+        assert!(seen < handed, "a look that panics is not looked at again");
+        assert!(
+            poll.contains("settle(app, watch, looked, true)")
+                && poll.contains("settle(app, watch, looked, false)"),
+            "an answer on a later tick is told apart"
+        );
+        let settle = &src[src.find("fn settle(").unwrap()..src.find("fn look(").unwrap()];
+        let kept = settle.find("capture_reading(").unwrap();
+        let checked = settle
+            .find("late && !still_capturing(")
+            .expect("checked again");
+        assert!(checked < kept, "before it is kept");
+        let start = &src[src.find("fn start(look:").unwrap()..];
+        let start = &start[..start.find("\n    }\n").unwrap()];
+        assert!(
+            start.contains("std::thread::spawn(") && start.contains("in_pool(look)"),
+            "on a thread of its own, in a pool of its own"
+        );
     }
 
     fn front(at: Instant, bundle: &str) -> macos::Activation {
