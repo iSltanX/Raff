@@ -2604,4 +2604,68 @@ mod tests {
         assert_eq!(opened(&back, 1).as_deref(), Some("جديد"));
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// RA-002: one field of `racks` in settings.json does not read, and the
+    /// defaults stand in for all of them (`lenient_racks`). The launch must
+    /// not cut the racks' folder to those defaults: the locked rack, the
+    /// queue and rack 5 are there when the settings read again.
+    #[test]
+    fn racks_settings_that_do_not_read_leave_the_racks_folder_as_it_was() {
+        for (field, broken) in [
+            ("temporaryMinutes", serde_json::json!(0)),
+            ("kinds", serde_json::json!(["pinned"])),
+        ] {
+            let dir = tmp();
+            let fake = FakeEnclave::new();
+            let mine = RackSettings {
+                count: 5,
+                ..kinds(&[RackKind::Locked, RackKind::Queue])
+            };
+            let racks = RackStore::open_full(&dir, &mine, false, Some(vault(&fake)));
+            racks.put(1, content(SENTINEL)).unwrap();
+            racks.put(2, content("أول الطابور")).unwrap();
+            racks.put(2, content("ثاني الطابور")).unwrap();
+            racks.put(5, content("الرفّ الخامس")).unwrap();
+            drop(racks);
+            let index = dir.join("racks/racks.json");
+            let before = std::fs::read(&index).unwrap();
+            let mut json = serde_json::to_value(crate::storage::Settings {
+                racks: mine.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+            json["racks"][field] = broken;
+            std::fs::write(
+                dir.join(crate::storage::SETTINGS_FILE),
+                serde_json::to_vec(&json).unwrap(),
+            )
+            .unwrap();
+            let store = crate::storage::Store::load(dir.clone());
+            assert_eq!(store.settings.racks, RackSettings::default(), "{field}");
+            assert!(store.unreadable_racks && !store.settings.settings_recovered);
+            drop(RackStore::open_full(
+                &dir,
+                &store.settings.racks,
+                store.racks_held_at_launch(),
+                Some(vault(&fake)),
+            ));
+            assert!(
+                std::fs::read(&index).unwrap() == before,
+                "{field}: the index was cut"
+            );
+            let again = RackStore::open_full(&dir, &mine, false, Some(vault(&fake)));
+            assert!(again.holds(1), "{field}: the locked rack");
+            assert_eq!(again.queued(2), 2, "{field}: the queue");
+            assert!(again.holds(5), "{field}: rack 5");
+            // 7.0.3's file has no `racks` at all: nothing to hold.
+            json.as_object_mut().unwrap().remove("racks");
+            std::fs::write(
+                dir.join(crate::storage::SETTINGS_FILE),
+                serde_json::to_vec(&json).unwrap(),
+            )
+            .unwrap();
+            assert!(!crate::storage::Store::load(dir.clone()).racks_held_at_launch());
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }

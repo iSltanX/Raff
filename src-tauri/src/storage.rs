@@ -245,14 +245,29 @@ pub(crate) fn bundle_ids_sound(ids: &[String]) -> bool {
 /// settings, not every setting — the recovery a broken file triggers turns
 /// capture off.
 fn lenient_racks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RackSettings, D::Error> {
-    let value = serde_json::Value::deserialize(d)?;
-    let racks = serde_json::from_value::<RackSettings>(value)
-        .ok()
-        .filter(|racks| racks.check().is_ok());
+    let racks = racks_from(serde_json::Value::deserialize(d)?);
     if racks.is_none() {
         eprintln!("raff: the racks' settings did not read; their defaults stand in");
     }
     Ok(racks.unwrap_or_default())
+}
+
+/// `racks` as it reads, or `None` when it does not (`lenient_racks`).
+fn racks_from(value: serde_json::Value) -> Option<RackSettings> {
+    serde_json::from_value::<RackSettings>(value)
+        .ok()
+        .filter(|racks| racks.check().is_ok())
+}
+
+/// Whether `settings.json` holds a `racks` object that does not read, so
+/// the defaults stand in for it (RA-002). A file without one — 7.0.3's —
+/// is not that: it has no racks to keep.
+fn racks_did_not_read(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|mut value| value.get_mut("racks").map(serde_json::Value::take))
+        .is_some_and(|racks| racks_from(racks).is_none())
 }
 
 /// The changes to `RackSettings` a caller asks for, and only those (H6).
@@ -629,6 +644,9 @@ pub struct Store {
     /// set until the user turns it back on themselves
     /// (`Settings::settings_recovered` carries it across launches).
     pub unreadable_settings: bool,
+    /// `settings.json` read, but its `racks` did not: their defaults stand in
+    /// this launch (`lenient_racks`, RA-002).
+    pub unreadable_racks: bool,
     pending_delete: Option<PendingDelete>,
     pending_pin: Option<PendingPin>,
     /// Layers whose learning counters moved and have not been written yet.
@@ -1428,6 +1446,14 @@ impl StagedCapture {
 }
 
 impl Store {
+    /// Whether the racks' settings this launch are defaults standing in for
+    /// ones that did not read — the whole file's, or `racks` alone. Their
+    /// count and kinds must not cut the racks' folder (review ٣، RA-002):
+    /// `RackStore::open_full` writes nothing there this launch.
+    pub fn racks_held_at_launch(&self) -> bool {
+        self.settings.settings_recovered || self.unreadable_racks
+    }
+
     pub fn load(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(dir.join(IMAGES_DIR));
         let (history, history_metadata_loaded): (Vec<ClipItem>, bool) =
@@ -1447,6 +1473,7 @@ impl Store {
         let pending_pin: Option<PendingPin> = load_journal(&dir.join(PENDING_PIN_FILE));
         let unreadable_shelf = !(history_metadata_loaded && pinned_metadata_loaded);
         let unreadable_settings = settings.settings_recovered;
+        let unreadable_racks = settings_loaded && racks_did_not_read(&dir.join(SETTINGS_FILE));
         let mut store = Self {
             dir,
             history,
@@ -1455,6 +1482,7 @@ impl Store {
             unreadable_layer: unreadable_shelf || !settings_loaded,
             unreadable_shelf,
             unreadable_settings,
+            unreadable_racks,
             pending_delete,
             pending_pin,
             dirty_signals: DirtySignals::default(),

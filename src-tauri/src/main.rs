@@ -398,15 +398,16 @@ fn main() {
             startup_trace::mark("app_data_dir_resolved");
             let store = storage::Store::load(data_dir.clone());
             // The racks' own folder beside the history's (المرحلة ١٣).
-            // Defaults standing in for an unreadable `settings.json` do not
-            // cut the racks' folder to their count (review ٣).
+            // Defaults standing in for an unreadable `settings.json`, or for
+            // its `racks` alone, do not cut the racks' folder to their count
+            // (review ٣، RA-002).
             // The locked racks' vault (المرحلة ١٣ب): their keys come back
             // from `racks/locked/` untouched, and nothing reaches the Secure
             // Enclave until a locked rack is used.
             let racks = racks::RackStore::open_full(
                 &data_dir,
                 &store.settings.racks,
-                store.settings.settings_recovered,
+                store.racks_held_at_launch(),
                 Some(rack_locked::system()),
             );
             startup_trace::mark("storage_loaded");
