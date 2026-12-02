@@ -69,6 +69,7 @@ extern "C" {
 }
 
 /// This Mac's Secure Enclave.
+#[derive(Clone, Copy)]
 pub struct SecureEnclave;
 
 /// A retained LAContext.
@@ -297,7 +298,9 @@ pub fn device_id() -> Result<DeviceId, Error> {
 /// or foreign blob). The keys live in memory only, and an SE key is not a
 /// keychain item, so nothing is left behind.
 ///
-/// Run by hand and once, through the ignored test below or a probe build.
+/// Run by hand and once, through the ignored test below or a probe build;
+/// no shipped path calls it.
+#[allow(dead_code)]
 pub fn self_check(log: &mut dyn FnMut(&str, String)) -> Result<(), String> {
     fn expect(ok: bool, what: &str) -> Result<(), String> {
         if ok {

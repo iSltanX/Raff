@@ -27,16 +27,15 @@
 //!   or foreign blob is told apart here and never handed over.
 //! - One call at a time (`LockedRack::sep`).
 //!
-//! Step one (this module and `bridge`) is built and tested on its own, with
-//! a fake enclave. Step two wires it to `racks/locked/`, the paste path, the
-//! «الرفوف» tab and the panel.
-#![cfg_attr(not(test), allow(dead_code))]
+//! Step one built this module and `bridge` on their own, with a fake enclave.
+//! Step two wires them in through `rack_locked.rs`: the keys in
+//! `racks/locked/`, the paste path, the «الرفوف» tab and the panel.
 
 #[path = "locked_rack_bridge.rs"]
 pub mod bridge;
 #[cfg(test)]
 #[path = "locked_rack_fake.rs"]
-mod fake;
+pub(crate) mod fake;
 
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -529,6 +528,7 @@ impl<E: Enclave> LockedRack<E> {
         }
     }
 
+    #[cfg(test)]
     pub fn session_open(&self) -> bool {
         lock(&self.session).is_some()
     }

@@ -3,10 +3,17 @@
 //! `images/` and apart from it, so `cleanup_orphan_images` never counts them
 //! and never touches them.
 //!
+//! The locked racks (المرحلة ١٣ب): what is on them is in the index sealed —
+//! bytes this Mac's Secure Enclave alone opens, never their text — and the
+//! two key records are in `racks/locked/keys.json`. The keys are written
+//! before an index that names anything sealed under them, and the sweep
+//! after a write leaves `locked/` where it is.
+//!
 //! Only this file writes or reads that folder, and it knows nothing of the
-//! clipboard's restore copy (ت١٠٧), of the temporary rack, or of a secret: `RackStore` hands it only what may be kept. Each file
-//! lands whole or not at all (a temporary file, then a rename), with the same
-//! permissions `storage.rs` writes its layers with.
+//! clipboard's restore copy (ت١٠٧), of the temporary rack, or of a secret:
+//! `RackStore` hands it only what may be kept. Each file lands whole or not
+//! at all (a temporary file, then a rename), with the same permissions
+//! `storage.rs` writes its layers with.
 
 use std::collections::HashSet;
 use std::fs;
@@ -15,6 +22,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use crate::locked_rack::{DeviceId, KeyPair, Keyring, Mode, Sealed};
 use crate::racks::RackContent;
 use crate::storage::ItemKind;
 
@@ -22,6 +30,9 @@ use crate::storage::ItemKind;
 pub const DIR: &str = "racks";
 /// The index of what the racks hold.
 pub const FILE: &str = "racks.json";
+/// The locked racks' key records (المرحلة ١٣ب), in a folder of their own.
+pub const LOCKED_DIR: &str = "locked";
+pub const KEYS_FILE: &str = "keys.json";
 const VERSION: u32 = 1;
 
 /// The racks' folder inside `data_dir`.
@@ -40,6 +51,42 @@ struct File {
 struct StoredRack {
     n: u8,
     items: Vec<StoredItem>,
+    /// A locked rack's content, sealed (المرحلة ١٣ب).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sealed: Option<StoredSealed>,
+}
+
+/// A sealed item as the index holds it: which key, and the sealed bytes.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredSealed {
+    id: String,
+    /// `confirm` or `silent`: which of the two keys sealed it.
+    mode: String,
+    /// The sealing key's id, hex: public, and it tells keys apart.
+    key_id: String,
+    /// Base64.
+    data: String,
+    placed_at: u64,
+}
+
+/// `racks/locked/keys.json`.
+#[derive(Serialize, Deserialize)]
+struct StoredKeys {
+    version: u32,
+    confirm: StoredKey,
+    silent: StoredKey,
+}
+
+/// One key record, base64 throughout: the wrapped key only this Mac's Secure
+/// Enclave opens, its public key, the Mac's hashed id, and the digest that
+/// `KeyPair::verify` checks before the wrapped key goes anywhere.
+#[derive(Serialize, Deserialize)]
+struct StoredKey {
+    blob: String,
+    public: String,
+    device: String,
+    digest: String,
 }
 
 /// One item as the file holds it: the picture's bytes are in `<id>.png`.
@@ -73,6 +120,59 @@ pub struct SnapItem {
 pub struct SnapRack {
     pub n: u8,
     pub items: Vec<SnapItem>,
+    /// A locked rack's content: its id, what sealed it, and when it was put.
+    pub sealed: Option<(String, Sealed, u64)>,
+}
+
+fn b64(bytes: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn unb64(text: &str) -> Option<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD.decode(text).ok()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex8(text: &str) -> Option<[u8; 8]> {
+    if text.len() != 16 || !text.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; 8];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+fn mode_word(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Confirm => "confirm",
+        Mode::Silent => "silent",
+    }
+}
+
+fn stored_key(key: &KeyPair) -> StoredKey {
+    StoredKey {
+        blob: b64(&key.blob),
+        public: b64(&key.public),
+        device: b64(&key.device.0),
+        digest: b64(&key.digest),
+    }
+}
+
+/// A record as it was written. Its digest is not checked here: the engine
+/// checks it before the wrapped key is used (`KeyPair::verify`), and a
+/// record that changed says «تالف» there.
+fn key_from(stored: &StoredKey) -> Option<KeyPair> {
+    Some(KeyPair {
+        blob: unb64(&stored.blob)?,
+        public: unb64(&stored.public)?,
+        device: DeviceId(unb64(&stored.device)?.try_into().ok()?),
+        digest: unb64(&stored.digest)?.try_into().ok()?,
+    })
 }
 
 /// An id that names a file here and nothing else: what `Uuid` writes.
@@ -114,11 +214,34 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes the locked racks' key records, in a folder of their own.
+fn write_keys(dir: &Path, keys: &Keyring) -> Result<(), String> {
+    let folder = dir.join(LOCKED_DIR);
+    fs::create_dir_all(&folder).map_err(|err| format!("تعذّر إنشاء {}: {err}", folder.display()))?;
+    let bytes = serde_json::to_vec(&StoredKeys {
+        version: VERSION,
+        confirm: stored_key(&keys.confirm),
+        silent: stored_key(&keys.silent),
+    })
+    .map_err(|err| format!("تعذّر تجهيز مفاتيح الرفوف المقفلة للحفظ: {err}"))?;
+    write_atomic(&folder.join(KEYS_FILE), &bytes)
+}
+
 /// Writes `racks` as the folder's whole content, and returns the ids whose
-/// picture is on disk. Pictures first, then the index, then whatever the index
-/// does not name is removed — a stop in between leaves the old index valid.
-pub fn write(dir: &Path, racks: &[SnapRack]) -> Result<HashSet<String>, String> {
+/// picture is on disk. `keys`, when given, first: an index never names what
+/// was sealed under keys that are not on disk yet. Then pictures, then the
+/// index, then whatever the index does not name is removed — a stop in
+/// between leaves the old index valid. The locked racks' folder is not the
+/// index's to sweep.
+pub fn write(
+    dir: &Path,
+    racks: &[SnapRack],
+    keys: Option<&Keyring>,
+) -> Result<HashSet<String>, String> {
     fs::create_dir_all(dir).map_err(|err| format!("تعذّر إنشاء {}: {err}", dir.display()))?;
+    if let Some(keys) = keys {
+        write_keys(dir, keys)?;
+    }
     let mut with_picture = HashSet::new();
     let mut stored = Vec::with_capacity(racks.len());
     for rack in racks {
@@ -149,7 +272,22 @@ pub fn write(dir: &Path, racks: &[SnapRack]) -> Result<HashSet<String>, String> 
                 placed_at: c.placed_at,
             });
         }
-        stored.push(StoredRack { n: rack.n, items });
+        let sealed = rack
+            .sealed
+            .as_ref()
+            .filter(|(id, _, _)| id_is_sound(id))
+            .map(|(id, sealed, placed_at)| StoredSealed {
+                id: id.clone(),
+                mode: mode_word(sealed.mode).into(),
+                key_id: hex(&sealed.key_id),
+                data: b64(&sealed.data),
+                placed_at: *placed_at,
+            });
+        stored.push(StoredRack {
+            n: rack.n,
+            items,
+            sealed,
+        });
     }
     let mut bytes = serde_json::to_vec(&File {
         version: VERSION,
@@ -164,12 +302,13 @@ pub fn write(dir: &Path, racks: &[SnapRack]) -> Result<HashSet<String>, String> 
 }
 
 /// Removes every file in `dir` the index does not name: a picture of an item
-/// that left, a half-written temporary file.
+/// that left, a half-written temporary file. Not `locked/`: the keys there
+/// are named by no index, and every locked rack needs them.
 fn sweep(dir: &Path, with_picture: &HashSet<String>) {
     let keep: HashSet<String> = with_picture
         .iter()
         .map(|id| png_name(id))
-        .chain([FILE.to_string()])
+        .chain([FILE.to_string(), LOCKED_DIR.to_string()])
         .collect();
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -200,6 +339,10 @@ pub fn wipe(dir: &Path) {
 /// there.
 pub struct Loaded {
     pub racks: Vec<(u8, Vec<(String, RackContent)>)>,
+    /// The locked racks' content, sealed: rack, id, sealed, when it was put.
+    pub sealed: Vec<(u8, String, Sealed, u64)>,
+    /// The locked racks' key records, when `locked/keys.json` reads.
+    pub keys: Option<Keyring>,
     pub with_picture: HashSet<String>,
     /// The index is there and does not read: the folder is to be put aside
     /// (`put_aside`), never written over.
@@ -236,6 +379,8 @@ pub fn put_aside(dir: &Path, now_ms: u64) -> bool {
 pub fn load(dir: &Path) -> Loaded {
     let mut loaded = Loaded {
         racks: Vec::new(),
+        sealed: Vec::new(),
+        keys: load_keys(dir),
         with_picture: HashSet::new(),
         unreadable: false,
     };
@@ -300,14 +445,79 @@ pub fn load(dir: &Path) -> Loaded {
                 },
             ));
         }
+        if let Some(stored) = rack.sealed {
+            let sealed = id_is_sound(&stored.id).then_some(()).and_then(|()| {
+                Some(Sealed {
+                    mode: match stored.mode.as_str() {
+                        "confirm" => Mode::Confirm,
+                        "silent" => Mode::Silent,
+                        _ => return None,
+                    },
+                    key_id: unhex8(&stored.key_id)?,
+                    data: unb64(&stored.data)?,
+                })
+            });
+            match sealed {
+                Some(sealed) => loaded
+                    .sealed
+                    .push((rack.n, stored.id, sealed, stored.placed_at)),
+                None => eprintln!("raff: a locked rack's item did not read; left out"),
+            }
+        }
         loaded.racks.push((rack.n, items));
     }
     loaded
 }
 
+/// The key records, or `None` when there are none or they do not read: then
+/// what is sealed says «جهاز آخر», and the next lock makes new keys.
+fn load_keys(dir: &Path) -> Option<Keyring> {
+    let path = dir.join(LOCKED_DIR).join(KEYS_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("raff: {} did not read", path.display());
+            }
+            return None;
+        }
+    };
+    let keys = serde_json::from_slice::<StoredKeys>(&bytes)
+        .ok()
+        .and_then(|stored| {
+            Some(Keyring {
+                confirm: key_from(&stored.confirm)?,
+                silent: key_from(&stored.silent)?,
+            })
+        });
+    if keys.is_none() {
+        eprintln!("raff: {} did not read", path.display());
+    }
+    keys
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The trap the phase 13 left for 13b: the sweep after every write
+    /// removed whatever the index did not name, folders too, and the locked
+    /// racks' keys live in `racks/locked/`. A copy to any rack would have
+    /// taken them, and every locked rack with them.
+    #[test]
+    fn a_write_leaves_the_locked_racks_folder_where_it_is() {
+        let dir = std::env::temp_dir().join(format!("raff-rack-disk-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join(LOCKED_DIR)).unwrap();
+        fs::write(dir.join(LOCKED_DIR).join(KEYS_FILE), b"{}").unwrap();
+        fs::write(dir.join("stray.png"), b"x").unwrap();
+        write(&dir, &[], None).unwrap();
+        assert!(
+            dir.join(LOCKED_DIR).join(KEYS_FILE).exists(),
+            "the keys are still there after a write"
+        );
+        assert!(!dir.join("stray.png").exists(), "the sweep still sweeps");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_the_ids_this_code_writes_name_a_file() {

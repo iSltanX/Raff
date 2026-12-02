@@ -22,7 +22,8 @@ use crate::Pause;
 
 /// Bumped when a field is added, renamed or removed. 2: `settings.racks`.
 /// 3: the racks' `chord`, `clearOnRestart` and `kinds` (المرحلة ١٣).
-pub const SCHEMA: u32 = 3;
+/// 4: `lockedConfirm`, and `kinds.locked` (المرحلة ١٣ب).
+pub const SCHEMA: u32 = 4;
 /// How many recent outcomes are kept — in memory only, for this session.
 const RECENT_LIMIT: usize = 10;
 
@@ -78,6 +79,8 @@ pub struct RacksSummary {
     pub no_restore_count: usize,
     pub chord: bool,
     pub clear_on_restart: bool,
+    /// «اطلب التأكيد قبل الفتح» (المرحلة ١٣ب).
+    pub locked_confirm: bool,
     pub kinds: KindCounts,
 }
 
@@ -88,6 +91,8 @@ pub struct KindCounts {
     pub normal: usize,
     pub queue: usize,
     pub temporary: usize,
+    /// How many racks are locked: never what they hold.
+    pub locked: usize,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -220,6 +225,7 @@ pub fn from_parts(
                 no_restore_count: s.racks.no_restore_apps.len(),
                 chord: s.racks.chord,
                 clear_on_restart: s.racks.clear_on_restart,
+                locked_confirm: s.racks.locked_confirm,
                 kinds: {
                     use crate::storage::RackKind;
                     let of = |kind| {
@@ -231,6 +237,7 @@ pub fn from_parts(
                         normal: of(RackKind::Normal),
                         queue: of(RackKind::Queue),
                         temporary: of(RackKind::Temporary),
+                        locked: of(RackKind::Locked),
                     }
                 },
             },
@@ -333,6 +340,7 @@ mod tests {
                 "count",
                 "enabled",
                 "kinds",
+                "lockedConfirm",
                 "noRestoreCount",
                 "restoreClipboard",
                 "shortcutsAreDefault"
@@ -340,9 +348,9 @@ mod tests {
         );
         assert_eq!(
             keys(&json["settings"]["racks"]["kinds"]),
-            ["normal", "queue", "temporary"]
+            ["locked", "normal", "queue", "temporary"]
         );
-        assert_eq!(json["schema"], 3, "a field was added");
+        assert_eq!(json["schema"], 4, "a field was added");
         assert_eq!(keys(&json["counts"]), ["history", "pinned"]);
         assert_eq!(keys(&json["storage"]), ["unreadableLayer"]);
     }
@@ -417,10 +425,11 @@ mod tests {
         store.settings.racks.kinds = vec![
             crate::storage::RackKind::Queue,
             crate::storage::RackKind::Temporary,
-            crate::storage::RackKind::Queue,
+            crate::storage::RackKind::Locked,
             crate::storage::RackKind::Temporary,
         ];
         store.settings.racks.clear_on_restart = true;
+        store.settings.racks.locked_confirm = false;
         let d = from_parts(&store, true, Pause::Off, Some(true), vec![], 1);
         let json = serde_json::to_value(&d).unwrap();
         assert_eq!(
@@ -433,7 +442,8 @@ mod tests {
                 "noRestoreCount": 1,
                 "chord": true,
                 "clearOnRestart": true,
-                "kinds": { "normal": 1, "queue": 2, "temporary": 2 }
+                "lockedConfirm": false,
+                "kinds": { "normal": 1, "queue": 1, "temporary": 2, "locked": 1 }
             })
         );
         let text = json.to_string();

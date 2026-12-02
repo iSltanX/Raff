@@ -10,7 +10,8 @@
 //!   ordered in, transparent and click-through, so WebKit never suspends it.
 //! - **VoiceOver** does not read a non-activating panel, so the same text is
 //!   announced: one text, high priority for a failure. A secret never enters
-//!   a rack, so none is ever said.
+//!   a rack as text, and a locked rack's is never said: the HUD shows «••••»
+//!   and VoiceOver hears «رفّ مقفل».
 //! - Content crosses only to the HUD's own window (`emit_to`), never to the
 //!   others, and is gone from it when the next message comes.
 
@@ -68,10 +69,13 @@ impl HudMessage {
     }
 
     /// What VoiceOver says: the title, then the content when there is one
-    /// — unless asked for the rack's name alone (`announce_name_only`).
+    /// — unless asked for the rack's name alone (`announce_name_only`). A
+    /// locked rack's «••••» is said as «رفّ مقفل».
     pub fn spoken(&self, name_only: bool) -> String {
         if name_only || self.detail.is_empty() {
             self.title.clone()
+        } else if self.detail == crate::racks::LOCKED_GLIMPSE {
+            format!("{}: {}", self.title, crate::racks::LOCKED_SAID)
         } else {
             format!("{}: {}", self.title, self.detail)
         }
@@ -419,6 +423,21 @@ mod tests {
         .unwrap();
         assert_eq!(p.title, "من الرفّ ٣");
         assert_eq!(p.action, "paste");
+    }
+
+    /// A locked rack shows «••••» and is said as «رفّ مقفل»: VoiceOver
+    /// never reads out the dots, nor anything of what it holds.
+    #[test]
+    fn a_locked_rack_is_said_as_one_and_never_by_its_content() {
+        let m = message(&Event::Pasted {
+            n: 1,
+            glimpse: crate::racks::LOCKED_GLIMPSE.into(),
+            left: None,
+        })
+        .unwrap();
+        assert_eq!(m.detail, "••••");
+        assert_eq!(m.spoken(false), "من الرفّ ١: رفّ مقفل");
+        assert_eq!(m.spoken(true), "من الرفّ ١");
     }
 
     #[test]

@@ -959,6 +959,13 @@ mark {
   white-space: nowrap;
 }
 
+/* المرحلة ١٣ب: a locked rack that opens nowhere here — locked on another
+   Mac, or damaged. Its «••••» in the danger tone; the name and the tooltip
+   say why. Flat: a colour, never a fill. */
+.rack-chip.is-away .rack-text {
+  color: var(--danger-ink);
+}
+
 .rack-key {
   flex: none;
   height: 18px;

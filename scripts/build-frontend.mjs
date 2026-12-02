@@ -94,6 +94,7 @@ const productionFiles = Object.freeze([
   'assets/icons/image.svg',
   'assets/icons/keyboard.svg',
   'assets/icons/link.svg',
+  'assets/icons/lock.svg',
   'assets/icons/move-down.svg',
   'assets/icons/move-up.svg',
   'assets/icons/pause.svg',

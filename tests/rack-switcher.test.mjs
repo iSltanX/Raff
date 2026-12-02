@@ -165,3 +165,16 @@ test('source: the switcher\'s content goes to its window alone, which takes no a
   const panel = production('panel.rs');
   assert.match(panel, /crate::switcher::takes_key\(this\)/u);
 });
+
+test('a locked rack: «مقفل» on its card, «••••» kept from VoiceOver (المرحلة ١٣ب)', async () => {
+  const { root, render, kindLabel } = await page();
+  assert.equal(kindLabel({ kind: 'locked', queued: 1 }), 'مقفل');
+  const locked = { n: 1, kind: 'locked', queued: 1, expiresAt: null, sealState: 'ok', item: { type: 'text', text: '••••', sourceApp: '', placedAt: 1, hasImage: false } };
+  render(root, { open: true, mode: 'held', chosen: null, racks: [locked] });
+  const card = root.querySelector('.sw-card');
+  assert.equal(card.querySelector('.sw-kind').textContent, 'مقفل');
+  const text = card.querySelector('.sw-text');
+  assert.equal(text.textContent, '••••');
+  assert.equal(text.getAttribute('aria-hidden'), 'true');
+  assert.equal(card.querySelector('.sw-source').textContent, '');
+});

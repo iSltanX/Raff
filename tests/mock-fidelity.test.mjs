@@ -59,9 +59,10 @@ test('the racks answer as Rust does: previews in memory, refusals by code', asyn
   assert.equal(first.enabled, true);
   assert.deepEqual(
     first.racks,
-    [1, 2, 3].map((n) => ({ n, kind: 'normal', queued: 0, expiresAt: null, item: null })),
+    [1, 2, 3].map((n) => ({ n, kind: 'normal', queued: 0, expiresAt: null, item: null, sealState: null })),
     'three, empty',
   );
+  assert.equal(first.lockedAvailable, true, 'a Mac with a Secure Enclave (المرحلة ١٣ب)');
   await mockInvoke('put_on_rack', { n: 2, id: 'r2' });
   const { item } = (await racks()).racks[1];
   assert.deepEqual(Object.keys(item).sort(), ['hasImage', 'placedAt', 'sourceApp', 'text', 'type']);

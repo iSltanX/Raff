@@ -64,6 +64,10 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // (المرحلة ١٢): only the panel pastes.
     ("paste_from_rack", &["panel"]),
     ("clear_rack", &["panel", "settings"]),
+    // A locked rack (المرحلة ١٣ب): its secret field and «اطلب التأكيد قبل
+    // الفتح» are in Settings alone.
+    ("seal_onto_rack", &["settings"]),
+    ("set_locked_confirm", &["settings"]),
     ("check_hotkey", &["settings"]),
     // The racks' switcher (المرحلة ١٣): its keys, from its own page alone.
     ("switcher_key", &["switcher"]),

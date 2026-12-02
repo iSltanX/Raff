@@ -11,6 +11,11 @@
 //! lock first and copies the state under the slots' lock only for that moment,
 //! so a state older than another already written can never be written after it.
 //!
+//! A locked rack (المرحلة ١٣ب) holds what is put on it sealed under this
+//! Mac's Secure Enclave (`rack_locked.rs`): sealed as it arrives, never asking,
+//! and never kept, shown, written or logged as text. A paste opens it on
+//! demand (`open_sealed`), once the owner confirmed the session.
+//!
 //! In code they are `rack`, in the interface «الرفوف»: «shelf» in this code
 //! base already means the history and the pinned (§١٠).
 
@@ -24,7 +29,9 @@ use base64::Engine;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
+use crate::locked_rack::{Error as LockError, Mode, Sealed, Secret};
 use crate::rack_disk;
+use crate::rack_locked::Vault;
 use crate::storage::{ClipItem, ItemKind, RackKind, RackSettings, MAX_QUEUE, MAX_RACKS};
 use crate::AppState;
 
@@ -142,6 +149,98 @@ impl RackContent {
         }
     }
 
+    /// The bytes a locked rack seals: every representation and where it came
+    /// from, in a layout only this file writes and reads (`RFL1`). They go to
+    /// `Vault::seal` and nowhere else, and the caller wipes them. Sized once,
+    /// so no growing copy of them is left behind in freed memory.
+    pub fn to_sealed_bytes(&self) -> Vec<u8> {
+        let fields: [Option<&[u8]>; 6] = [
+            Some(self.text.as_bytes()),
+            self.html.as_deref().map(str::as_bytes),
+            self.rtf.as_deref(),
+            self.png.as_deref(),
+            Some(self.source_app.as_bytes()),
+            Some(self.source_app_bundle_id.as_bytes()),
+        ];
+        let size = SEALED_MAGIC.len()
+            + 1
+            + 8
+            + fields
+                .iter()
+                .map(|f| 1 + f.map_or(0, |b| 8 + b.len()))
+                .sum::<usize>();
+        let mut out = Vec::with_capacity(size);
+        out.extend_from_slice(SEALED_MAGIC);
+        out.push(match self.kind {
+            ItemKind::Text => 0,
+            ItemKind::Link => 1,
+            ItemKind::Code => 2,
+            ItemKind::Image => 3,
+        });
+        out.extend_from_slice(&self.placed_at.to_le_bytes());
+        for field in fields {
+            match field {
+                None => out.push(0),
+                Some(bytes) => {
+                    out.push(1);
+                    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                    out.extend_from_slice(bytes);
+                }
+            }
+        }
+        out
+    }
+
+    /// What `to_sealed_bytes` wrote, or `None` for anything else.
+    pub fn from_sealed_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut rest = bytes.strip_prefix(SEALED_MAGIC)?;
+        let mut take = |n: usize| -> Option<&[u8]> {
+            let (head, tail) = rest.split_at_checked(n)?;
+            rest = tail;
+            Some(head)
+        };
+        let kind = match take(1)?[0] {
+            0 => ItemKind::Text,
+            1 => ItemKind::Link,
+            2 => ItemKind::Code,
+            3 => ItemKind::Image,
+            _ => return None,
+        };
+        let placed_at = u64::from_le_bytes(take(8)?.try_into().ok()?);
+        let mut field = || -> Option<Option<Vec<u8>>> {
+            match take(1)?[0] {
+                0 => Some(None),
+                1 => {
+                    let len = u64::from_le_bytes(take(8)?.try_into().ok()?);
+                    Some(Some(take(usize::try_from(len).ok()?)?.to_vec()))
+                }
+                _ => None,
+            }
+        };
+        let text = String::from_utf8(field()??).ok()?;
+        let html = match field()? {
+            Some(bytes) => Some(String::from_utf8(bytes).ok()?),
+            None => None,
+        };
+        let rtf = field()?;
+        let png = field()?;
+        let source_app = String::from_utf8(field()??).ok()?;
+        let source_app_bundle_id = String::from_utf8(field()??).ok()?;
+        if !rest.is_empty() {
+            return None;
+        }
+        Some(Self {
+            kind,
+            text,
+            html,
+            rtf,
+            png,
+            source_app,
+            source_app_bundle_id,
+            placed_at,
+        })
+    }
+
     /// What the HUD and VoiceOver say of it: at most `max` characters of the
     /// text, on one line, or that it is a picture.
     pub fn glimpse(&self, max: usize) -> String {
@@ -183,6 +282,29 @@ impl Drop for RackContent {
     }
 }
 
+/// What a page shows of a locked rack's content: never a character of it.
+pub const LOCKED_GLIMPSE: &str = "••••";
+/// What VoiceOver says in its place.
+pub const LOCKED_SAID: &str = "رفّ مقفل";
+/// The first bytes of what a locked rack seals.
+const SEALED_MAGIC: &[u8] = b"RFL1";
+/// The rack asked for is not a locked one (the secret field).
+pub const NOT_LOCKED: &str = "raff/not-locked";
+/// The owner dismissed the confirmation: nothing changed.
+pub const LOCK_CANCELLED: &str = "raff/locked-cancelled";
+/// The owner could not be confirmed: nothing changed.
+pub const LOCK_NOT_CONFIRMED: &str = "raff/locked-not-confirmed";
+/// The secret field's text is empty, or longer than a capture would keep.
+pub const SECRET_INVALID: &str = "raff/secret-invalid";
+/// A locked rack sealed on another Mac, or under keys this one lost.
+pub const LOCKED_ELSEWHERE: &str = "raff/locked-elsewhere";
+/// A locked rack whose sealed bytes or keys changed on disk.
+pub const LOCKED_DAMAGED: &str = "raff/locked-damaged";
+/// A locked rack where this Mac cannot seal (no Secure Enclave).
+pub const LOCKED_UNAVAILABLE: &str = "raff/locked-unavailable";
+/// Sealing failed for another reason.
+pub const LOCK_FAILED: &str = "raff/lock-failed";
+
 /// A rack as a page sees it: its number, its kind, how many items are on it
 /// and, if it holds something, a preview of the first — never the HTML, the
 /// RTF or the picture.
@@ -198,6 +320,9 @@ pub struct RackView {
     pub expires_at: Option<u64>,
     /// The first item: the queue's head.
     pub item: Option<RackItemView>,
+    /// A locked rack holding something: `ok`, `otherDevice` or `damaged`,
+    /// decided without the Secure Enclave; `null` for the others.
+    pub seal_state: Option<&'static str>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -217,6 +342,8 @@ pub struct RackItemView {
 pub struct RacksPayload {
     pub enabled: bool,
     pub racks: Vec<RackView>,
+    /// This Mac can hold a locked rack (المرحلة ١٣ب): «مقفل» is offered.
+    pub locked_available: bool,
 }
 
 fn preview(text: &str) -> String {
@@ -251,6 +378,24 @@ struct Slot {
     items: VecDeque<Entry>,
     /// A temporary rack's end, while it holds something.
     expires_at: Option<u64>,
+    /// A locked rack's content, sealed; its `items` stay empty.
+    sealed: Option<SealedEntry>,
+}
+
+/// A switch of «اطلب التأكيد قبل الفتح» the owner answered, its items moved
+/// to the other key but not yet kept: `commit_locked_mode` keeps it once the
+/// setting is saved, and dropping it changes nothing (review ١).
+pub struct LockedSwitch {
+    to: Mode,
+    moved: Vec<(usize, String, Sealed)>,
+}
+
+/// What a locked rack holds: sealed, with the id that names it on disk.
+#[derive(Clone)]
+struct SealedEntry {
+    id: String,
+    sealed: Sealed,
+    placed_at: u64,
 }
 
 struct Inner {
@@ -269,6 +414,9 @@ struct Disk {
     held: bool,
     /// Ids whose picture is already in the folder.
     with_picture: HashSet<String>,
+    /// The locked racks' key records as `racks/locked/keys.json` holds them,
+    /// so they are written when they change and not on every write.
+    keys_on_disk: Option<crate::locked_rack::Keyring>,
 }
 
 /// Every rack there can be.
@@ -278,6 +426,9 @@ pub struct RackStore {
     clock: Clock,
     /// Counts what the expiry thread should look at again.
     signal: (Mutex<u64>, Condvar),
+    /// The locked racks' keys and session (المرحلة ١٣ب); `None` in a run
+    /// with no data folder.
+    vault: Option<Arc<dyn Vault>>,
 }
 
 impl Default for RackStore {
@@ -303,6 +454,7 @@ impl RackStore {
                         kind: RackKind::Normal,
                         items: VecDeque::new(),
                         expires_at: None,
+                        sealed: None,
                     })
                     .collect(),
                 temporary_ms: u64::from(RackSettings::default().temporary_minutes) * 60_000,
@@ -312,10 +464,18 @@ impl RackStore {
                 enabled: false,
                 held: false,
                 with_picture: HashSet::new(),
+                keys_on_disk: None,
             }),
             clock: Arc::new(crate::storage::now_ms),
             signal: (Mutex::new(0), Condvar::new()),
+            vault: None,
         }
+    }
+
+    /// The same, with the locked racks' vault.
+    pub fn with_vault(mut self, vault: Arc<dyn Vault>) -> Self {
+        self.vault = Some(vault);
+        self
     }
 
     /// The same, told what time it is by `clock`.
@@ -335,7 +495,26 @@ impl RackStore {
     /// `open`, told whether `settings` stand in for a `settings.json` that did
     /// not read (`Settings::settings_recovered`).
     pub fn open_with(data_dir: &Path, settings: &RackSettings, recovered: bool) -> Self {
-        let store = Self::new();
+        Self::open_full(data_dir, settings, recovered, None)
+    }
+
+    /// `open_with`, with the locked racks' vault: the keys `racks/locked/`
+    /// holds go to it, and the sealed items to their racks.
+    pub fn open_full(
+        data_dir: &Path,
+        settings: &RackSettings,
+        recovered: bool,
+        vault: Option<Arc<dyn Vault>>,
+    ) -> Self {
+        let mut store = Self::new();
+        if let Some(vault) = &vault {
+            vault.set_mode(if settings.locked_confirm {
+                Mode::Confirm
+            } else {
+                Mode::Silent
+            });
+        }
+        store.vault = vault;
         let dir = rack_disk::dir_of(data_dir);
         {
             let mut inner = lock(&store.inner);
@@ -364,6 +543,14 @@ impl RackStore {
                 lock(&store.disk).held = true;
             }
             loaded.racks.clear();
+            loaded.sealed.clear();
+            loaded.keys = None;
+        }
+        // The keys go to the vault untouched; nothing is checked or reaches
+        // the Secure Enclave until a locked rack is used.
+        if let (Some(vault), Some(keys)) = (&store.vault, &loaded.keys) {
+            vault.install(keys.clone());
+            lock(&store.disk).keys_on_disk = Some(keys.clone());
         }
         let count = if settings.enabled { settings.count } else { 0 };
         {
@@ -375,7 +562,7 @@ impl RackStore {
                 let slot = &mut inner.slots[i];
                 let room = match slot.kind {
                     RackKind::Temporary => 0,
-                    RackKind::Normal => 1,
+                    RackKind::Normal | RackKind::Locked => 1,
                     RackKind::Queue => MAX_QUEUE,
                 };
                 if !slot.items.is_empty() {
@@ -383,6 +570,19 @@ impl RackStore {
                 }
                 for (id, content) in items.into_iter().take(room) {
                     slot.items.push_back(Entry { id, content });
+                }
+            }
+            for (n, id, sealed, placed_at) in loaded.sealed {
+                let Some(i) = Self::index(n).filter(|_| n <= count) else {
+                    continue;
+                };
+                let slot = &mut inner.slots[i];
+                if slot.kind == RackKind::Locked && slot.sealed.is_none() {
+                    slot.sealed = Some(SealedEntry {
+                        id,
+                        sealed,
+                        placed_at,
+                    });
                 }
             }
         }
@@ -421,6 +621,11 @@ impl RackStore {
         if !disk.enabled || disk.held {
             return;
         }
+        // Written once, before an index that names what they sealed.
+        let keys = self.vault.as_ref().and_then(|vault| vault.keyring());
+        let new_keys = keys
+            .clone()
+            .filter(|k| disk.keys_on_disk.as_ref() != Some(k));
         let snapshot: Vec<rack_disk::SnapRack> = {
             let inner = self.slots();
             inner
@@ -459,11 +664,20 @@ impl RackStore {
                             }
                         })
                         .collect(),
+                    sealed: slot
+                        .sealed
+                        .as_ref()
+                        .map(|e| (e.id.clone(), e.sealed.clone(), e.placed_at)),
                 })
                 .collect()
         };
-        match rack_disk::write(&dir, &snapshot) {
-            Ok(files) => disk.with_picture = files,
+        match rack_disk::write(&dir, &snapshot, new_keys.as_ref()) {
+            Ok(files) => {
+                disk.with_picture = files;
+                if new_keys.is_some() {
+                    disk.keys_on_disk = keys;
+                }
+            }
             Err(err) => eprintln!("raff: {err}"),
         }
     }
@@ -477,6 +691,9 @@ impl RackStore {
     /// of a queue, which refuses it (`QUEUE_FULL`) once it holds `MAX_QUEUE`.
     pub fn put(&self, n: u8, content: RackContent) -> Result<(), &'static str> {
         let i = Self::index(n).ok_or(NO_SUCH_RACK)?;
+        if self.slots().slots[i].kind == RackKind::Locked {
+            return self.put_locked(i, content);
+        }
         let now = self.now();
         let (old, kind) = {
             let mut inner = self.slots();
@@ -493,7 +710,7 @@ impl RackStore {
                     slot.expires_at = Some(now.saturating_add(temporary_ms));
                     slot.items.drain(..).collect()
                 }
-                RackKind::Normal => slot.items.drain(..).collect(),
+                RackKind::Normal | RackKind::Locked => slot.items.drain(..).collect(),
             };
             slot.items.push_back(Entry::new(content));
             (old, slot.kind)
@@ -508,9 +725,48 @@ impl RackStore {
         Ok(())
     }
 
+    /// Seals `content` onto locked rack `i`, in place of what was there.
+    /// Never asks: sealing needs the public key alone. The plain bytes are
+    /// wiped as soon as they are sealed.
+    fn put_locked(&self, i: usize, content: RackContent) -> Result<(), &'static str> {
+        let vault = self.vault.as_ref().ok_or(LOCKED_UNAVAILABLE)?;
+        let placed_at = content.placed_at;
+        let mut bytes = content.to_sealed_bytes();
+        drop(content);
+        let sealed = vault.seal(&bytes);
+        zero(&mut bytes);
+        let sealed = sealed.map_err(|err| match err {
+            LockError::Unavailable => LOCKED_UNAVAILABLE,
+            err => {
+                eprintln!("raff: a locked rack could not seal: {err}");
+                LOCK_FAILED
+            }
+        })?;
+        let entry = SealedEntry {
+            id: uuid::Uuid::new_v4().to_string(),
+            sealed,
+            placed_at,
+        };
+        {
+            let mut inner = self.slots();
+            let slot = &mut inner.slots[i];
+            // Settings saved meanwhile made it another kind: what was sealed
+            // for it goes.
+            if slot.kind != RackKind::Locked {
+                return Err(LOCK_FAILED);
+            }
+            slot.sealed = Some(entry);
+        }
+        self.persist();
+        Ok(())
+    }
+
     /// Whether rack `n` holds something (the menu-bar menu).
     pub fn holds(&self, n: u8) -> bool {
-        Self::index(n).is_some_and(|i| !self.slots().slots[i].items.is_empty())
+        Self::index(n).is_some_and(|i| {
+            let slot = &self.slots().slots[i];
+            !slot.items.is_empty() || slot.sealed.is_some()
+        })
     }
 
     /// Rack `n`'s kind as the store holds it; normal past the racks there are.
@@ -520,7 +776,10 @@ impl RackStore {
 
     /// How many items are on rack `n`.
     pub fn queued(&self, n: u8) -> usize {
-        Self::index(n).map_or(0, |i| self.slots().slots[i].items.len())
+        Self::index(n).map_or(0, |i| {
+            let slot = &self.slots().slots[i];
+            slot.items.len() + usize::from(slot.sealed.is_some())
+        })
     }
 
     /// Whether rack `n` is a queue that takes no more.
@@ -574,13 +833,17 @@ impl RackStore {
     /// «أفرغ»: rack `n` holds nothing after this — a queue loses all of it.
     pub fn clear(&self, n: u8) -> Result<(), &'static str> {
         let i = Self::index(n).ok_or(NO_SUCH_RACK)?;
-        let (old, kind): (Vec<Entry>, RackKind) = {
+        let (old, kind, sealed): (Vec<Entry>, RackKind, Option<SealedEntry>) = {
             let mut inner = self.slots();
             let slot = &mut inner.slots[i];
             slot.expires_at = None;
-            (slot.items.drain(..).collect(), slot.kind)
+            (
+                slot.items.drain(..).collect(),
+                slot.kind,
+                slot.sealed.take(),
+            )
         };
-        let had = !old.is_empty();
+        let had = !old.is_empty() || sealed.is_some();
         drop(old);
         if had && kind != RackKind::Temporary {
             self.persist();
@@ -606,9 +869,11 @@ impl RackStore {
         let mut gone = Vec::new();
         for slot in inner.slots.iter_mut().skip(usize::from(count)) {
             slot.expires_at = None;
-            if slot.kind != RackKind::Temporary && !slot.items.is_empty() {
+            if slot.kind != RackKind::Temporary && (!slot.items.is_empty() || slot.sealed.is_some())
+            {
                 persistent = true;
             }
+            slot.sealed = None;
             gone.extend(slot.items.drain(..));
         }
         (gone, persistent)
@@ -634,12 +899,14 @@ impl RackStore {
                     rack_disk::wipe(dir);
                 }
                 disk.with_picture.clear();
+                disk.keys_on_disk = None;
             } else if !was {
                 dirty = true;
             }
         }
         let now = self.now();
         let mut gone: Vec<Entry> = Vec::new();
+        let mut to_seal: Vec<(usize, Entry)> = Vec::new();
         let mut nudge = false;
         {
             let mut inner = self.slots();
@@ -654,13 +921,29 @@ impl RackStore {
                 let was = slot.kind;
                 slot.kind = kind;
                 match (was, kind) {
-                    (RackKind::Queue, RackKind::Normal) => {
-                        gone.extend(slot.items.drain(1.min(slot.items.len())..));
-                        dirty = true;
-                    }
                     (RackKind::Temporary, _) => {
                         gone.extend(slot.items.drain(..));
                         slot.expires_at = None;
+                    }
+                    // Unlocked, it is emptied: opening it would take the
+                    // owner, and a settings change asks no one.
+                    (RackKind::Locked, _) => {
+                        slot.sealed = None;
+                        dirty = true;
+                    }
+                    // Locked, what is on it is sealed (a queue's first
+                    // alone), below and outside the lock.
+                    (_, RackKind::Locked) => {
+                        let mut items = slot.items.drain(..);
+                        if let Some(first) = items.next() {
+                            to_seal.push((i, first));
+                        }
+                        gone.extend(items);
+                        dirty = true;
+                    }
+                    (RackKind::Queue, RackKind::Normal) => {
+                        gone.extend(slot.items.drain(1.min(slot.items.len())..));
+                        dirty = true;
                     }
                     (_, RackKind::Temporary) => {
                         // A queue made temporary keeps its first alone (review ٩).
@@ -676,6 +959,12 @@ impl RackStore {
             }
         }
         drop(gone);
+        for (i, entry) in to_seal {
+            match self.put_locked(i, entry.content) {
+                Ok(()) | Err(LOCK_FAILED) => {}
+                Err(code) => eprintln!("raff: a rack was locked with nothing to seal it: {code}"),
+            }
+        }
         let (past, persistent) = self.take_past(count);
         drop(past);
         if nudge {
@@ -732,31 +1021,206 @@ impl RackStore {
         any
     }
 
-    /// Racks 1 to `count`, as a page sees them.
-    pub fn views(&self, count: u8) -> Vec<RackView> {
-        let inner = self.slots();
-        (1..=count.min(MAX_RACKS))
-            .map(|n| {
-                let slot = &inner.slots[usize::from(n - 1)];
-                RackView {
-                    n,
-                    kind: slot.kind,
-                    queued: slot.items.len(),
-                    expires_at: if slot.items.is_empty() {
-                        None
-                    } else {
-                        slot.expires_at
-                    },
-                    item: slot.items.front().map(|entry| RackItemView {
-                        kind: entry.content.kind,
-                        text: preview(&entry.content.text),
-                        source_app: entry.content.source_app.clone(),
-                        placed_at: entry.content.placed_at,
-                        has_image: entry.content.png.is_some(),
-                    }),
+    /// A locked rack's sealed content, with its id.
+    pub fn get_sealed(&self, n: u8) -> Option<(String, Sealed)> {
+        let i = Self::index(n)?;
+        self.slots().slots[i]
+            .sealed
+            .as_ref()
+            .map(|e| (e.id.clone(), e.sealed.clone()))
+    }
+
+    /// Whether `sealed` could open here, decided without the Secure Enclave.
+    pub fn sealed_state(&self, sealed: &Sealed) -> Result<(), LockError> {
+        self.vault
+            .as_ref()
+            .ok_or(LockError::Unavailable)?
+            .check(sealed)
+    }
+
+    /// Opens what a locked rack holds, asking the owner once per session.
+    /// Waits for the answer: never on the main thread.
+    pub fn open_sealed(&self, sealed: &Sealed) -> Result<Secret, LockError> {
+        self.vault
+            .as_ref()
+            .ok_or(LockError::Unavailable)?
+            .open(sealed)
+    }
+
+    /// Whether this Mac can hold a locked rack: the «مقفل» kind is offered
+    /// only then.
+    pub fn locked_available(&self) -> bool {
+        self.vault.as_ref().is_some_and(|vault| vault.available())
+    }
+
+    /// The screen locked, the Mac is going to sleep, another user switched
+    /// in, or the user is logging out (`rack_wipe.rs`).
+    pub fn end_locked_session(&self) {
+        if let Some(vault) = &self.vault {
+            vault.end_session();
+        }
+    }
+
+    /// «اطلب التأكيد قبل الفتح» changed: every locked rack that opens here
+    /// moves to the other key, all or nothing. Off asks the owner once,
+    /// always (ت١٢٩); a cancel changes nothing. On never asks. A rack locked
+    /// on another Mac stays as it is: it opens nowhere here.
+    pub fn set_locked_mode(&self, to: Mode) -> Result<(), LockError> {
+        let switch = self.prepare_locked_mode(to)?;
+        self.commit_locked_mode(switch);
+        Ok(())
+    }
+
+    /// The first half of a switch: the owner is asked when it needs them,
+    /// and the items are sealed again under `to`'s key — in a `LockedSwitch`,
+    /// not on the racks. Nothing changes until it is committed.
+    pub fn prepare_locked_mode(&self, to: Mode) -> Result<LockedSwitch, LockError> {
+        let vault = self.vault.as_ref().ok_or(LockError::Unavailable)?;
+        let movable = self.sealed_items(to);
+        if to == Mode::Confirm && movable.is_empty() {
+            // Nothing to move, and turning it on never asks: no key is made.
+            return Ok(LockedSwitch {
+                to,
+                moved: Vec::new(),
+            });
+        }
+        let items: Vec<Sealed> = movable.iter().map(|(_, _, s)| s.clone()).collect();
+        let moved = vault.reseal(&items, to)?;
+        Ok(LockedSwitch {
+            to,
+            moved: movable
+                .into_iter()
+                .zip(moved)
+                .map(|((i, id, _), sealed)| (i, id, sealed))
+                .collect(),
+        })
+    }
+
+    /// The second half: new seals take `to`'s key, the moved items replace
+    /// theirs if they are still on their racks, and the folder is written.
+    /// What was put on a locked rack meanwhile, under the old key, is moved
+    /// too when the confirmation comes back on — that never asks (review ٥).
+    pub fn commit_locked_mode(&self, switch: LockedSwitch) {
+        let Some(vault) = self.vault.as_ref() else {
+            return;
+        };
+        vault.set_mode(switch.to);
+        self.replace_sealed(switch.moved);
+        if switch.to == Mode::Confirm {
+            let late = self.sealed_items(Mode::Confirm);
+            if !late.is_empty() {
+                let items: Vec<Sealed> = late.iter().map(|(_, _, s)| s.clone()).collect();
+                match vault.reseal(&items, Mode::Confirm) {
+                    Ok(moved) => self.replace_sealed(
+                        late.into_iter()
+                            .zip(moved)
+                            .map(|((i, id, _), sealed)| (i, id, sealed))
+                            .collect(),
+                    ),
+                    Err(err) => {
+                        eprintln!("raff: a locked rack stayed under the silent key: {err}")
+                    }
                 }
+            }
+        }
+        self.persist();
+    }
+
+    /// The locked racks' items that open here and are not under `to`'s key.
+    fn sealed_items(&self, to: Mode) -> Vec<(usize, String, Sealed)> {
+        let held: Vec<(usize, String, Sealed)> = self
+            .slots()
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| {
+                slot.sealed
+                    .as_ref()
+                    .filter(|e| e.sealed.mode != to)
+                    .map(|e| (i, e.id.clone(), e.sealed.clone()))
             })
+            .collect();
+        held.into_iter()
+            .filter(|(_, _, sealed)| self.sealed_state(sealed).is_ok())
             .collect()
+    }
+
+    /// Puts each moved item in place of the one it was, if that one is still
+    /// on its rack.
+    fn replace_sealed(&self, moved: Vec<(usize, String, Sealed)>) {
+        let mut inner = self.slots();
+        for (i, id, sealed) in moved {
+            if let Some(entry) = inner.slots[i].sealed.as_mut().filter(|e| e.id == id) {
+                entry.sealed = sealed;
+            }
+        }
+    }
+
+    /// Racks 1 to `count`, as a page sees them. A locked rack shows that it
+    /// holds something, «••••», and whether it opens here — never a
+    /// character of what it holds, nor where it came from.
+    pub fn views(&self, count: u8) -> Vec<RackView> {
+        let (mut views, sealed): (Vec<RackView>, Vec<Option<Sealed>>) = {
+            let inner = self.slots();
+            (1..=count.min(MAX_RACKS))
+                .map(|n| {
+                    let slot = &inner.slots[usize::from(n - 1)];
+                    if slot.kind == RackKind::Locked {
+                        let view = RackView {
+                            n,
+                            kind: slot.kind,
+                            queued: usize::from(slot.sealed.is_some()),
+                            expires_at: None,
+                            seal_state: None,
+                            item: slot.sealed.as_ref().map(|e| RackItemView {
+                                kind: ItemKind::Text,
+                                text: LOCKED_GLIMPSE.into(),
+                                source_app: String::new(),
+                                placed_at: e.placed_at,
+                                has_image: false,
+                            }),
+                        };
+                        return (view, slot.sealed.as_ref().map(|e| e.sealed.clone()));
+                    }
+                    (self.plain_view(n, slot), None)
+                })
+                .unzip()
+        };
+        // Outside the racks' lock: the vault has its own.
+        for (view, sealed) in views.iter_mut().zip(sealed) {
+            if let Some(sealed) = sealed {
+                // Only what raff knows is said: a failure to tell (this
+                // Mac's id did not read) is not «another Mac» (review ٦).
+                view.seal_state = Some(match self.sealed_state(&sealed) {
+                    Ok(()) => "ok",
+                    Err(LockError::Damaged) => "damaged",
+                    Err(LockError::OtherDevice) => "otherDevice",
+                    Err(_) => "unchecked",
+                });
+            }
+        }
+        views
+    }
+
+    fn plain_view(&self, n: u8, slot: &Slot) -> RackView {
+        RackView {
+            n,
+            kind: slot.kind,
+            queued: slot.items.len(),
+            expires_at: if slot.items.is_empty() {
+                None
+            } else {
+                slot.expires_at
+            },
+            seal_state: None,
+            item: slot.items.front().map(|entry| RackItemView {
+                kind: entry.content.kind,
+                text: preview(&entry.content.text),
+                source_app: entry.content.source_app.clone(),
+                placed_at: entry.content.placed_at,
+                has_image: entry.content.png.is_some(),
+            }),
+        }
     }
 
     #[cfg(test)]
@@ -846,7 +1310,119 @@ pub fn get_racks(
     Ok(RacksPayload {
         enabled,
         racks: state.racks.views(count),
+        locked_available: state.racks.locked_available(),
     })
+}
+
+/// The longest secret the field takes: what a capture keeps of a text.
+const SECRET_MAX_CHARS: usize = crate::macos::MAX_TEXT_CHARS;
+
+/// A locked rack's code for a page, for an error from the vault.
+fn locked_code(err: &LockError) -> &'static str {
+    match err {
+        LockError::Cancelled | LockError::NeedsConfirmation => LOCK_CANCELLED,
+        LockError::NotConfirmed => LOCK_NOT_CONFIRMED,
+        LockError::Unavailable => LOCKED_UNAVAILABLE,
+        LockError::OtherDevice => LOCKED_ELSEWHERE,
+        LockError::Damaged => LOCKED_DAMAGED,
+        LockError::KeyUnusable | LockError::Bridge { .. } => LOCK_FAILED,
+    }
+}
+
+/// The secret field on a locked rack's card in «الرفوف» (المرحلة ١٣ب): what
+/// is typed or pasted there is sealed onto rack `n` and is never kept as
+/// text — the text the page sent is wiped once sealed. Never asks. Off the
+/// main thread: the keys may be made the first time, and the folder is written.
+#[tauri::command(async)]
+pub fn seal_onto_rack(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    n: u8,
+    text: String,
+) -> Result<(), String> {
+    crate::access::require(&window, "seal_onto_rack")?;
+    // Wiped however this ends, refused or sealed.
+    let mut text = WipedText(text);
+    {
+        let store = crate::lock_store(&state.store);
+        let racks = &store.settings.racks;
+        if !racks.enabled {
+            return Err(RACKS_OFF.into());
+        }
+        if n == 0 || n > racks.count {
+            return Err(NO_SUCH_RACK.into());
+        }
+    }
+    if state.racks.kind_of(n) != RackKind::Locked {
+        return Err(NOT_LOCKED.into());
+    }
+    if text.0.trim().is_empty() || text.0.chars().count() > SECRET_MAX_CHARS {
+        return Err(SECRET_INVALID.into());
+    }
+    let content = RackContent {
+        kind: ItemKind::Text,
+        text: std::mem::take(&mut text.0),
+        html: None,
+        rtf: None,
+        png: None,
+        source_app: String::new(),
+        source_app_bundle_id: String::new(),
+        placed_at: crate::storage::now_ms(),
+    };
+    state.racks.put(n, content)?;
+    let _ = app.emit("raff://changed", ());
+    Ok(())
+}
+
+/// The secret field's text on its way in, overwritten when it goes.
+struct WipedText(String);
+
+impl Drop for WipedText {
+    fn drop(&mut self) {
+        // SAFETY: zero bytes are valid UTF-8, and the string is not read again.
+        unsafe { zero(self.0.as_bytes_mut()) };
+    }
+}
+
+/// «اطلب التأكيد قبل الفتح» (ت١٢٩), on its own path: turning it off asks the
+/// owner once — even with nothing locked — and a cancel leaves it on and
+/// every locked rack as it was. Turning it on never asks. Saved only once
+/// the locked racks moved. Off the main thread: the dialog waits for the owner.
+#[tauri::command(async)]
+pub fn set_locked_confirm(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<(), String> {
+    crate::access::require(&window, "set_locked_confirm")?;
+    let current = crate::lock_store(&state.store)
+        .settings
+        .racks
+        .locked_confirm;
+    if current == on {
+        return Ok(());
+    }
+    // The store's lock is not held while the owner is asked. The racks move
+    // only once the setting is saved: a save that fails keeps both as they
+    // were (review ١).
+    let to = if on { Mode::Confirm } else { Mode::Silent };
+    let switch = state
+        .racks
+        .prepare_locked_mode(to)
+        .map_err(|err| locked_code(&err).to_string())?;
+    {
+        let mut store = crate::lock_store(&state.store);
+        let mut settings = store.settings.clone();
+        settings.racks.locked_confirm = on;
+        store
+            .update_settings_persisted(settings)
+            .map_err(|detail| crate::commands::save_failed_code(&detail))?;
+    }
+    state.racks.commit_locked_mode(switch);
+    let _ = app.emit("raff://changed", ());
+    Ok(())
 }
 
 /// Puts a history or pinned row on rack `n` (from the panel, المرحلة ١٢). It
@@ -1006,6 +1582,7 @@ mod tests {
         let json = serde_json::to_value(RacksPayload {
             enabled: true,
             racks: racks.views(1),
+            locked_available: false,
         })
         .unwrap();
         let text = json.to_string();
@@ -1031,7 +1608,11 @@ mod tests {
             .cloned()
             .collect();
         rack_keys.sort();
-        assert_eq!(rack_keys, ["expiresAt", "item", "kind", "n", "queued"]);
+        assert_eq!(
+            rack_keys,
+            ["expiresAt", "item", "kind", "n", "queued", "sealState"]
+        );
+        assert!(json["racks"][0]["sealState"].is_null(), "not a locked rack");
         assert_eq!(json["racks"][0]["kind"], "normal");
         assert_eq!(json["racks"][0]["queued"], 1);
         assert!(json["racks"][0]["expiresAt"].is_null());
@@ -1617,6 +2198,332 @@ mod tests {
             assert_eq!(back.get(n).unwrap().text, format!("{n}-last"), "{n}");
             assert_eq!(racks.get(n).unwrap().text, format!("{n}-last"));
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // ─── The locked rack (المرحلة ١٣ب) ───────────────────────────────────
+
+    use crate::locked_rack::fake::FakeEnclave;
+    use crate::locked_rack::{REASON_OPEN, REASON_TURN_OFF};
+    use crate::rack_locked::testing::vault;
+
+    const SENTINEL: &str = "RAFF-13B-STEP2-SENTINEL";
+
+    fn locked_first() -> RackSettings {
+        kinds(&[RackKind::Locked])
+    }
+
+    /// Everything under `racks/`, as bytes: no file there may hold the
+    /// secret's text.
+    fn nothing_on_disk_reads(dir: &Path, text: &str) -> bool {
+        fn walk(path: &Path, text: &[u8]) -> bool {
+            match std::fs::read_dir(path) {
+                Ok(entries) => entries.flatten().all(|e| walk(&e.path(), text)),
+                Err(_) => std::fs::read(path)
+                    .map(|bytes| !bytes.windows(text.len()).any(|w| w == text))
+                    .unwrap_or(true),
+            }
+        }
+        walk(&dir.join("racks"), text.as_bytes())
+    }
+
+    fn opened(racks: &RackStore, n: u8) -> Option<String> {
+        let (_, sealed) = racks.get_sealed(n)?;
+        let secret = racks.open_sealed(&sealed).ok()?;
+        RackContent::from_sealed_bytes(secret.as_bytes()).map(|c| c.text.clone())
+    }
+
+    #[test]
+    fn a_locked_rack_keeps_its_content_sealed_on_disk_and_across_a_restart() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        assert!(
+            fake.asked().is_empty(),
+            "putting on a locked rack never asks"
+        );
+        assert!(racks.holds(1));
+        assert!(
+            racks.get(1).is_none(),
+            "no plain copy of it leaves the store"
+        );
+        let view = &racks.views(1)[0];
+        assert_eq!(view.kind, RackKind::Locked);
+        assert_eq!(view.queued, 1);
+        assert_eq!(view.item.as_ref().unwrap().text, LOCKED_GLIMPSE);
+        assert_eq!(view.seal_state, Some("ok"));
+        assert!(nothing_on_disk_reads(&dir, SENTINEL));
+        assert!(dir.join("racks/locked/keys.json").exists());
+
+        // Another launch, another vault over the same Mac.
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(opened(&back, 1).as_deref(), Some(SENTINEL));
+        assert_eq!(opened(&back, 1).as_deref(), Some(SENTINEL));
+        assert_eq!(fake.asked(), [REASON_OPEN], "once for the session");
+        assert_eq!(fake.bad_blobs(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn locking_a_rack_seals_what_is_on_it_without_asking() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &RackSettings::default(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        assert!(
+            !nothing_on_disk_reads(&dir, SENTINEL),
+            "a normal rack is kept as it is"
+        );
+        racks.configure(&locked_first());
+        assert!(racks.get(1).is_none());
+        assert!(
+            nothing_on_disk_reads(&dir, SENTINEL),
+            "locked, it is sealed on disk"
+        );
+        assert!(fake.asked().is_empty());
+        assert_eq!(opened(&racks, 1).as_deref(), Some(SENTINEL));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_locked_rack_made_another_kind_is_emptied() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        racks.configure(&RackSettings::default());
+        assert!(!racks.holds(1));
+        assert!(racks.get_sealed(1).is_none());
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert!(!back.holds(1), "nor on disk");
+        assert!(fake.asked().is_empty(), "nothing was opened to empty it");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_copy_to_another_rack_keeps_the_locked_racks_keys() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        racks.put(2, content("عادي")).unwrap();
+        racks.clear(3).unwrap();
+        assert!(dir.join("racks/locked/keys.json").exists());
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(opened(&back, 1).as_deref(), Some(SENTINEL));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_keys_file_has_the_mode_the_stores_layers_have() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tmp();
+        let store = crate::storage::Store::load(dir.clone());
+        store.save_settings();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode(dir.join("racks/locked/keys.json")),
+            mode(dir.join("settings.json"))
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clearing_on_restart_takes_the_locked_rack_and_its_keys_too() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        let clearing = RackSettings {
+            clear_on_restart: true,
+            ..locked_first()
+        };
+        racks.configure(&clearing);
+        assert!(!dir.join("racks").exists(), "the folder went, keys and all");
+        racks.put(1, content("بعده")).unwrap();
+        assert!(
+            !dir.join("racks").exists(),
+            "nothing is written while it is on"
+        );
+        let back = RackStore::open_full(&dir, &clearing, false, Some(vault(&fake)));
+        assert!(!back.holds(1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn turning_the_confirmation_off_asks_once_and_a_cancel_changes_nothing() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        fake.answer_next(Err(LockError::Cancelled));
+        assert_eq!(
+            racks.set_locked_mode(Mode::Silent),
+            Err(LockError::Cancelled)
+        );
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(fake.asked(), [REASON_TURN_OFF]);
+
+        assert_eq!(racks.set_locked_mode(Mode::Silent), Ok(()));
+        assert_eq!(fake.asked(), [REASON_TURN_OFF, REASON_TURN_OFF]);
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Silent);
+        // Off: it opens without asking, still sealed, and stays so after a restart.
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(back.get_sealed(1).unwrap().1.mode, Mode::Silent);
+        assert_eq!(opened(&back, 1).as_deref(), Some(SENTINEL));
+        assert_eq!(fake.asked().len(), 2, "a silent rack opens unasked");
+        assert!(nothing_on_disk_reads(&dir, SENTINEL));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn turning_the_confirmation_off_with_nothing_locked_still_asks() {
+        let fake = FakeEnclave::new();
+        let racks = RackStore::new().with_vault(vault(&fake));
+        assert_eq!(racks.set_locked_mode(Mode::Silent), Ok(()));
+        assert_eq!(fake.asked(), [REASON_TURN_OFF]);
+        // Back on: never asks.
+        assert_eq!(racks.set_locked_mode(Mode::Confirm), Ok(()));
+        assert_eq!(fake.asked(), [REASON_TURN_OFF]);
+    }
+
+    #[test]
+    fn a_locked_rack_from_another_mac_says_so_and_can_be_emptied() {
+        let dir = tmp();
+        let other = FakeEnclave::another_mac();
+        let there = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&other)));
+        there.put(1, content(SENTINEL)).unwrap();
+
+        let fake = FakeEnclave::new();
+        let here = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(here.views(1)[0].seal_state, Some("otherDevice"));
+        let (_, sealed) = here.get_sealed(1).unwrap();
+        assert_eq!(
+            here.open_sealed(&sealed).err(),
+            Some(LockError::OtherDevice)
+        );
+        assert!(
+            fake.calls().is_empty(),
+            "nothing foreign reached the enclave"
+        );
+        assert!(fake.asked().is_empty());
+        here.clear(1).unwrap();
+        assert!(!here.holds(1));
+        // Locking something new here makes keys of this Mac's own.
+        here.put(1, content("هنا")).unwrap();
+        assert_eq!(here.views(1)[0].seal_state, Some("ok"));
+        assert_eq!(opened(&here, 1).as_deref(), Some("هنا"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn without_a_secure_enclave_a_locked_rack_takes_nothing() {
+        let fake = FakeEnclave::unavailable();
+        let racks = RackStore::new().with_vault(vault(&fake));
+        racks.configure(&locked_first());
+        assert_eq!(racks.put(1, content(SENTINEL)), Err(LOCKED_UNAVAILABLE));
+        assert!(!racks.holds(1));
+        // And none without a vault at all.
+        let bare = RackStore::new();
+        bare.configure(&locked_first());
+        assert_eq!(bare.put(1, content(SENTINEL)), Err(LOCKED_UNAVAILABLE));
+    }
+
+    #[test]
+    fn a_locked_rack_past_the_count_leaves_with_its_sealed_content() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let mut settings = kinds(&[RackKind::Normal, RackKind::Locked]);
+        let racks = RackStore::open_full(&dir, &settings, false, Some(vault(&fake)));
+        racks.put(2, content(SENTINEL)).unwrap();
+        settings.count = 1;
+        racks.configure(&settings);
+        assert!(racks.get_sealed(2).is_none());
+        settings.count = 3;
+        let back = RackStore::open_full(&dir, &settings, false, Some(vault(&fake)));
+        assert!(back.get_sealed(2).is_none(), "nor on disk");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sealed_bytes_carry_every_representation_and_wipe_themselves() {
+        let mut item = row(ItemKind::Text, SENTINEL);
+        item.html = Some("<b>سرّ</b>".into());
+        item.rtf = Some(base64::engine::general_purpose::STANDARD.encode(b"{\\rtf1}"));
+        let content = RackContent::from_item(&item, None, 77);
+        let bytes = content.to_sealed_bytes();
+        let back = RackContent::from_sealed_bytes(&bytes).unwrap();
+        assert_eq!(back.text, SENTINEL);
+        assert_eq!(back.html.as_deref(), Some("<b>سرّ</b>"));
+        assert_eq!(back.rtf.as_deref(), Some(&b"{\\rtf1}"[..]));
+        assert_eq!(back.placed_at, 77);
+        assert_eq!(back.source_app, "Notes");
+        let picture = picture("صورة 1×1", &[9, 8, 7]);
+        let back = RackContent::from_sealed_bytes(&picture.to_sealed_bytes()).unwrap();
+        assert_eq!(back.png.as_deref(), Some(&[9u8, 8, 7][..]));
+        assert_eq!(back.kind, ItemKind::Image);
+        // Anything else does not read as content.
+        for bad in [&b""[..], b"RFL", b"RFL1\x09", &bytes[..bytes.len() - 1]] {
+            assert!(RackContent::from_sealed_bytes(bad).is_none());
+        }
+    }
+
+    /// Review ١: the switch is asked for and prepared, then kept only once
+    /// the setting is saved. One not kept leaves everything as it was.
+    #[test]
+    fn a_switch_prepared_and_not_kept_changes_nothing() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        let before = std::fs::read(dir.join("racks/racks.json")).unwrap();
+        let switch = racks.prepare_locked_mode(Mode::Silent).unwrap();
+        assert_eq!(fake.asked(), [REASON_TURN_OFF]);
+        drop(switch);
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(std::fs::read(dir.join("racks/racks.json")).unwrap(), before);
+        // And the next seal is still under the confirm key.
+        racks.put(1, content("بعده")).unwrap();
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review ٥: what is put on a locked rack while the confirmation is
+    /// being turned back on ends under the confirm key too.
+    #[test]
+    fn an_item_put_while_turning_the_confirmation_on_is_moved_too() {
+        let fake = FakeEnclave::new();
+        let racks = RackStore::new().with_vault(vault(&fake));
+        racks.configure(&kinds(&[RackKind::Locked, RackKind::Locked]));
+        racks.set_locked_mode(Mode::Silent).unwrap();
+        racks.put(1, content("أول")).unwrap();
+        let switch = racks.prepare_locked_mode(Mode::Confirm).unwrap();
+        racks.put(2, content("في أثنائه")).unwrap();
+        assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Silent);
+        racks.commit_locked_mode(switch);
+        assert_eq!(racks.get_sealed(1).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(racks.get_sealed(2).unwrap().1.mode, Mode::Confirm);
+        assert_eq!(fake.asked(), [REASON_TURN_OFF], "turning on asked nothing");
+    }
+
+    /// A keys file that does not read: what was sealed says «جهاز آخر», and
+    /// the next lock makes keys of this Mac's own.
+    #[test]
+    fn a_keys_file_that_does_not_read_reads_as_elsewhere_and_a_new_lock_works() {
+        let dir = tmp();
+        let fake = FakeEnclave::new();
+        let racks = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        racks.put(1, content(SENTINEL)).unwrap();
+        std::fs::write(dir.join("racks/locked/keys.json"), b"{not json").unwrap();
+        let back = RackStore::open_full(&dir, &locked_first(), false, Some(vault(&fake)));
+        assert_eq!(back.views(1)[0].seal_state, Some("otherDevice"));
+        back.put(1, content("جديد")).unwrap();
+        assert_eq!(back.views(1)[0].seal_state, Some("ok"));
+        assert_eq!(opened(&back, 1).as_deref(), Some("جديد"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -555,6 +555,7 @@ mod tests {
                 "count",
                 "enabled",
                 "kinds",
+                "lockedConfirm",
                 "noRestoreApps",
                 "restoreClipboard",
                 "shortcuts",

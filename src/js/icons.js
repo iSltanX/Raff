@@ -23,6 +23,7 @@ export const COPY = asset('copy');
 export const ATTACH_IMAGE = asset('attach-image');
 export const CLOCK = asset('clock');
 export const ABOUT = asset('about');
+export const LOCK = asset('lock');
 
 export const CONTENT_TYPE_ICONS = Object.freeze({
   text: Object.freeze({ asset: asset('text'), label: 'نص' }),
