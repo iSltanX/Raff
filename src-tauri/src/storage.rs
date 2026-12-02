@@ -82,6 +82,162 @@ pub enum Appearance {
     Dark,
 }
 
+/// The most racks there can be: one per digit (§٧.٣).
+pub const MAX_RACKS: u8 = 9;
+
+/// One rack's two shortcuts, as accelerators (`ctrl+alt+1`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RackShortcuts {
+    pub copy: String,
+    pub paste: String,
+}
+
+impl RackShortcuts {
+    /// ⌃⌥N pastes from rack N and ⌃⌥⇧N copies to it (ت١١٢).
+    pub fn default_for(n: u8) -> Self {
+        Self {
+            copy: format!("ctrl+alt+shift+{n}"),
+            paste: format!("ctrl+alt+{n}"),
+        }
+    }
+}
+
+/// «الرفوف» as Settings holds them (م-ر١). What is on them is not here, nor
+/// anywhere on disk: the racks live in memory only (ت١٠٦، `racks.rs`), so
+/// there is no «احفظ الرفوف» either until the disk becomes an option
+/// (المرحلة ١٣).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RackSettings {
+    /// «الرفوف»: on, as in the prototype.
+    pub enabled: bool,
+    /// How many racks: 3, up to `MAX_RACKS`.
+    pub count: u8,
+    /// Rack N's shortcuts at N − 1, for every rack there can be, so raising
+    /// the count brings back what was chosen before.
+    pub shortcuts: Vec<RackShortcuts>,
+    /// «أعد حافظة النظام كما كانت» (ت١١٠): on.
+    pub restore_clipboard: bool,
+    /// «بلا استعادة» (ت١١٠): bundle ids whose clipboard is left as the rack
+    /// wrote it. Empty until real apps are measured (المرحلة ١٤).
+    pub no_restore_apps: Vec<String>,
+}
+
+impl Default for RackSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            count: 3,
+            shortcuts: (1..=MAX_RACKS).map(RackShortcuts::default_for).collect(),
+            restore_clipboard: true,
+            no_restore_apps: Vec::new(),
+        }
+    }
+}
+
+impl RackSettings {
+    /// Rack `n`'s shortcuts (from 1), or the defaults where none are stored.
+    pub fn shortcuts_for(&self, n: u8) -> RackShortcuts {
+        usize::from(n)
+            .checked_sub(1)
+            .and_then(|i| self.shortcuts.get(i))
+            .cloned()
+            .unwrap_or_else(|| RackShortcuts::default_for(n))
+    }
+
+    /// Whether every rack in use has its default shortcuts — never which
+    /// keys (the diagnostics).
+    pub fn shortcuts_are_default(&self) -> bool {
+        (1..=self.count).all(|n| self.shortcuts_for(n) == RackShortcuts::default_for(n))
+    }
+
+    /// Why these cannot be the racks' settings, or `Ok`. Whether two
+    /// shortcuts clash is `hotkeys`' to say, weighing only what changed.
+    pub fn check(&self) -> Result<(), &'static str> {
+        const INVALID: &str = "إعدادات الرفوف غير صالحة";
+        // A key the recorder writes: one the plugin would refuse must not wait
+        // in the file for the engine to find it.
+        let reads = |accel: &str| {
+            accel.len() <= 128
+                && crate::hotkeys::Combo::parse(accel).is_some_and(|combo| combo.recordable())
+        };
+        let sound = (1..=MAX_RACKS).contains(&self.count)
+            && self.shortcuts.len() <= usize::from(MAX_RACKS)
+            && self
+                .shortcuts
+                .iter()
+                .all(|keys| reads(&keys.copy) && reads(&keys.paste))
+            && bundle_ids_sound(&self.no_restore_apps);
+        if sound {
+            Ok(())
+        } else {
+            Err(INVALID)
+        }
+    }
+}
+
+/// A list of bundle ids as Settings keeps them: at most 128, each 1–255
+/// characters with no control or space characters (the excluded apps, and
+/// «بلا استعادة»).
+pub(crate) fn bundle_ids_sound(ids: &[String]) -> bool {
+    ids.len() <= 128
+        && ids.iter().all(|id| {
+            !id.is_empty()
+                && id.len() <= 255
+                && !id.chars().any(char::is_control)
+                && !id.chars().any(char::is_whitespace)
+        })
+}
+
+/// `racks` as `settings.json` holds it, or the defaults when it does not
+/// read or does not hold: a broken racks object costs the racks their
+/// settings, not every setting — the recovery a broken file triggers turns
+/// capture off. Their shape will grow (المرحلتان ١١ و١٣).
+fn lenient_racks<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RackSettings, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let racks = serde_json::from_value::<RackSettings>(value)
+        .ok()
+        .filter(|racks| racks.check().is_ok());
+    if racks.is_none() {
+        eprintln!("raff: the racks' settings did not read; their defaults stand in");
+    }
+    Ok(racks.unwrap_or_default())
+}
+
+/// The changes to `RackSettings` a caller asks for, and only those (H6).
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RackPatch {
+    pub enabled: Option<bool>,
+    pub count: Option<u8>,
+    pub shortcuts: Option<Vec<RackShortcuts>>,
+    pub restore_clipboard: Option<bool>,
+    pub no_restore_apps: Option<Vec<String>>,
+}
+
+impl RackPatch {
+    pub fn applied_to(self, current: &RackSettings) -> RackSettings {
+        let mut next = current.clone();
+        if let Some(value) = self.enabled {
+            next.enabled = value;
+        }
+        if let Some(value) = self.count {
+            next.count = value;
+        }
+        if let Some(value) = self.shortcuts {
+            next.shortcuts = value;
+        }
+        if let Some(value) = self.restore_clipboard {
+            next.restore_clipboard = value;
+        }
+        if let Some(value) = self.no_restore_apps {
+            next.no_restore_apps = value;
+        }
+        next
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -114,6 +270,9 @@ pub struct Settings {
     /// «اقرأ النص في الصور» (IMP-09, experimental): pictures' text is read on
     /// this Mac for the search. Off by default.
     pub ocr_enabled: bool,
+    /// «الرفوف» (م-ر١).
+    #[serde(deserialize_with = "lenient_racks")]
+    pub racks: RackSettings,
     /// These are the defaults standing in for a `settings.json` that could not
     /// be read. Written down, so the notice outlives a restart and any other
     /// save; only turning capture back on — the user's confirmation — clears it.
@@ -147,6 +306,7 @@ pub struct SettingsPatch {
     pub retention_days: Option<u32>,
     pub skip_secrets: Option<bool>,
     pub ocr_enabled: Option<bool>,
+    pub racks: Option<RackPatch>,
 }
 
 impl SettingsPatch {
@@ -192,6 +352,9 @@ impl SettingsPatch {
         if let Some(value) = self.ocr_enabled {
             next.ocr_enabled = value;
         }
+        if let Some(patch) = self.racks {
+            next.racks = patch.applied_to(&current.racks);
+        }
         next
     }
 }
@@ -212,6 +375,7 @@ impl Default for Settings {
             retention_days: 0,
             skip_secrets: false,
             ocr_enabled: false,
+            racks: RackSettings::default(),
             settings_recovered: false,
         }
     }
@@ -4989,6 +5153,18 @@ mod tests {
             retention_days: 30,
             skip_secrets: true,
             ocr_enabled: true,
+            racks: RackSettings {
+                enabled: false,
+                count: 5,
+                shortcuts: (1..=MAX_RACKS)
+                    .map(|n| RackShortcuts {
+                        copy: format!("alt+shift+super+{n}"),
+                        paste: format!("alt+super+{n}"),
+                    })
+                    .collect(),
+                restore_clipboard: false,
+                no_restore_apps: vec!["com.microsoft.Excel".into()],
+            },
             settings_recovered: false,
         };
         let json = serde_json::to_value(&wanted).unwrap();
@@ -5012,6 +5188,7 @@ mod tests {
                 "launchAtLogin",
                 "learningEnabled",
                 "ocrEnabled",
+                "racks",
                 "respectConcealed",
                 "retentionDays",
                 "skipSecrets",
@@ -5045,6 +5222,215 @@ mod tests {
             !next.settings_recovered,
             "only the store sets the recovery marker"
         );
+    }
+
+    /// The racks' settings (م-ر١): their defaults, their place in the file,
+    /// and an older file without them.
+    #[test]
+    fn the_racks_start_on_three_with_the_measured_defaults() {
+        let racks = RackSettings::default();
+        assert!(racks.enabled);
+        assert_eq!(racks.count, 3);
+        assert!(racks.restore_clipboard, "«أعد حافظة النظام كما كانت» is on");
+        assert!(
+            racks.no_restore_apps.is_empty(),
+            "«بلا استعادة» starts empty"
+        );
+        assert_eq!(racks.shortcuts.len(), usize::from(MAX_RACKS));
+        assert_eq!(
+            racks.shortcuts_for(2),
+            RackShortcuts {
+                copy: "ctrl+alt+shift+2".into(),
+                paste: "ctrl+alt+2".into()
+            }
+        );
+        assert!(racks.shortcuts_are_default());
+        assert_eq!(racks.check(), Ok(()));
+        let json = serde_json::to_value(&racks).unwrap();
+        let mut keys: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "count",
+                "enabled",
+                "noRestoreApps",
+                "restoreClipboard",
+                "shortcuts"
+            ],
+            "nothing that is on a rack, and no «احفظ» before المرحلة ١٣"
+        );
+    }
+
+    #[test]
+    fn a_settings_file_from_before_the_racks_gets_their_defaults() {
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"hotkey":"ctrl+alt+k","historyLimit":200,"captureEnabled":true}"#,
+        )
+        .unwrap();
+        let s = Store::load(dir.clone());
+        assert_eq!(s.settings.racks, RackSettings::default());
+        assert_eq!(s.settings.history_limit, 200);
+        assert!(!s.unreadable_settings);
+        s.save_settings();
+        let persisted = std::fs::read_to_string(dir.join(SETTINGS_FILE)).unwrap();
+        assert!(
+            persisted.contains("\"racks\""),
+            "written down on the next save"
+        );
+        assert_eq!(Store::load(dir).settings.racks, RackSettings::default());
+    }
+
+    #[test]
+    fn a_partial_racks_object_keeps_its_fields_and_defaults_the_rest() {
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(SETTINGS_FILE),
+            r#"{"racks":{"restoreClipboard":false,"count":4}}"#,
+        )
+        .unwrap();
+        let racks = Store::load(dir).settings.racks;
+        assert!(!racks.restore_clipboard);
+        assert_eq!(racks.count, 4);
+        assert!(racks.enabled);
+        assert!(racks.shortcuts_are_default());
+    }
+
+    /// The racks are the first object in the file, and their shape will grow
+    /// (المرحلتان ١١ و١٣). A broken one costs the racks their settings, not
+    /// every setting and capture with them — the recovery a broken file
+    /// triggers turns capture off.
+    #[test]
+    fn a_broken_racks_object_falls_back_alone() {
+        for racks in [
+            r#""three""#,
+            r#"{"count":"three"}"#,
+            r#"{"count":0}"#,
+            r#"{"count":12}"#,
+            r#"{"shortcuts":[{"copy":"","paste":"ctrl+alt+1"}]}"#,
+            r#"{"shortcuts":[{"copy":"hyper+v","paste":"ctrl+alt+1"}]}"#,
+            r#"{"noRestoreApps":["com.a b"]}"#,
+        ] {
+            let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(SETTINGS_FILE),
+                format!(r#"{{"historyLimit":1000,"captureEnabled":true,"racks":{racks}}}"#),
+            )
+            .unwrap();
+            let s = Store::load(dir);
+            assert_eq!(s.settings.racks, RackSettings::default(), "{racks}");
+            assert_eq!(s.settings.history_limit, 1000, "{racks}");
+            assert!(s.settings.capture_enabled, "{racks}: capture stays on");
+            assert!(!s.unreadable_settings, "{racks}");
+        }
+    }
+
+    #[test]
+    fn a_racks_patch_changes_only_what_it_names() {
+        let mut shortcuts = RackSettings::default().shortcuts;
+        shortcuts[0].paste = "alt+super+1".into();
+        let current = RackSettings {
+            count: 5,
+            shortcuts,
+            ..RackSettings::default()
+        };
+        let patch: RackPatch = serde_json::from_str(r#"{"restoreClipboard":false}"#).unwrap();
+        let next = patch.applied_to(&current);
+        assert!(!next.restore_clipboard);
+        assert_eq!(
+            next.count, 5,
+            "the count is not reset by a patch that does not name it"
+        );
+        assert_eq!(next.shortcuts[0].paste, "alt+super+1");
+        // And through the settings patch.
+        let settings = Settings {
+            racks: current.clone(),
+            ..Settings::default()
+        };
+        let patch: SettingsPatch =
+            serde_json::from_str(r#"{"racks":{"noRestoreApps":["com.microsoft.Excel"]}}"#).unwrap();
+        let next = patch.applied_to(&settings);
+        assert_eq!(next.racks.no_restore_apps, ["com.microsoft.Excel"]);
+        assert_eq!(next.racks.count, 5);
+        // A patch without racks leaves them as they are.
+        let next = SettingsPatch::default().applied_to(&settings);
+        assert_eq!(next.racks, current);
+    }
+
+    #[test]
+    fn the_racks_settings_are_held_to_their_bounds() {
+        let ok = RackSettings::default();
+        let with = |edit: &dyn Fn(&mut RackSettings)| {
+            let mut r = ok.clone();
+            edit(&mut r);
+            r.check()
+        };
+        for count in [1u8, 9] {
+            assert_eq!(with(&|r| r.count = count), Ok(()), "{count}");
+        }
+        for count in [0u8, 10, u8::MAX] {
+            assert!(with(&|r| r.count = count).is_err(), "{count}");
+        }
+        assert!(with(&|r| r.shortcuts.push(RackShortcuts::default_for(10))).is_err());
+        assert_eq!(
+            with(&|r| r.shortcuts.truncate(3)),
+            Ok(()),
+            "the rest take their defaults"
+        );
+        let short = RackSettings {
+            shortcuts: ok.shortcuts[..3].to_vec(),
+            ..ok.clone()
+        };
+        assert_eq!(short.shortcuts_for(7), RackShortcuts::default_for(7));
+        // Review ١: what the recorder cannot write would fail only once the
+        // engine registers it.
+        for bad in [
+            "",
+            "hyper+v",
+            "ctrl+",
+            "ctrl+alt+shift",
+            "ctrl+alt+banana",
+            "super+tab",
+        ] {
+            assert!(
+                with(&|r| r.shortcuts[0].copy = bad.into()).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(with(&|r| r.shortcuts[0].paste = "a".repeat(129)).is_err());
+        assert_eq!(
+            with(&|r| r.no_restore_apps = vec!["com.microsoft.Excel".into()]),
+            Ok(())
+        );
+        for bad in ["", "com.a b", "com.a\t", "com.\u{2028}x"] {
+            assert!(
+                with(&|r| r.no_restore_apps = vec![bad.into()]).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(with(&|r| r.no_restore_apps = vec!["a".repeat(256)]).is_err());
+        assert!(
+            with(&|r| r.no_restore_apps = (0..129).map(|i| format!("com.app{i}")).collect())
+                .is_err()
+        );
+        // A rack past the count keeps its shortcuts; the default is not «changed».
+        let mut five = ok.clone();
+        five.count = 5;
+        assert!(five.shortcuts_are_default());
+        five.shortcuts[6].paste = "alt+super+7".into();
+        assert!(five.shortcuts_are_default(), "rack 7 is not in use");
+        five.shortcuts[4].paste = "alt+super+5".into();
+        assert!(!five.shortcuts_are_default());
     }
 
     #[test]

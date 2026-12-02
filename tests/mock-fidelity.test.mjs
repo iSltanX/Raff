@@ -53,6 +53,28 @@ test('the update window opened from the menu checks once, as in the app', async 
   assert.equal(await mockInvoke('consume_update_intent'), false);
 });
 
+test('the racks answer as Rust does: previews in memory, refusals by code', async () => {
+  const racks = () => mockInvoke('get_racks');
+  const first = await racks();
+  assert.equal(first.enabled, true);
+  assert.deepEqual(first.racks, [1, 2, 3].map((n) => ({ n, item: null })), 'three, empty');
+  await mockInvoke('put_on_rack', { n: 2, id: 'r2' });
+  const { item } = (await racks()).racks[1];
+  assert.deepEqual(Object.keys(item).sort(), ['hasImage', 'placedAt', 'sourceApp', 'text', 'type']);
+  assert.equal(item.type, 'link');
+  await assert.rejects(mockInvoke('put_on_rack', { n: 4, id: 'r2' }), /raff\/no-such-rack/u);
+  await assert.rejects(mockInvoke('put_on_rack', { n: 1, id: 'gone' }), /raff\/not-found/u);
+  await mockInvoke('clear_rack', { n: 2 });
+  assert.equal((await racks()).racks[1].item, null);
+  // A racks patch changes only what it names (`RackPatch`).
+  await mockInvoke('update_settings', { settings: { racks: { count: 4 } } });
+  const settings = (await mockInvoke('get_settings')).settings;
+  assert.equal(settings.racks.count, 4);
+  assert.equal(settings.racks.shortcuts.length, 9, 'the shortcuts stay');
+  assert.equal(settings.racks.restoreClipboard, true);
+  await mockInvoke('update_settings', { settings: { racks: { count: 3 } } });
+});
+
 test('clear_history empties history and keeps the shelf', async () => {
   await mockInvoke('clear_history');
   const { pinned, history } = await state();

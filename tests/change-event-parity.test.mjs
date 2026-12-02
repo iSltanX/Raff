@@ -98,10 +98,12 @@ test('the list read from Rust is the one this suite expects', () => {
     [
       'clear_history',
       'clear_learning',
+      'clear_rack',
       'copy_item',
       'delete_item',
       'import_backup',
       'paste_item',
+      'put_on_rack',
       'reorder_pinned',
       'resume_capture',
       'set_label',
@@ -124,6 +126,8 @@ const ARGS = {
   update_settings: { settings: { historyLimit: 400 } },
   search_items: { query: 'item' },
   get_image: { id: 'h1' },
+  put_on_rack: { n: 1, id: 'h1' },
+  clear_rack: { n: 1 },
   report_prepare: { kind: 'problem', category: 'other', description: 'وصف' },
 };
 
@@ -202,6 +206,7 @@ test('the browser mock announces after exactly the commands Rust does', async ()
     copy_item: { id: 'r3' },
     get_image: { id: 'r3' },
     search_items: { query: 'رفّ' },
+    put_on_rack: { n: 1, id: 'r1' },
   };
   const order = [...PAGE_COMMANDS].sort(
     (a, b) => (a === 'clear_history') - (b === 'clear_history')

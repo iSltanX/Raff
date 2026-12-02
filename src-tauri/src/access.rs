@@ -56,6 +56,12 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("report_paste_image", &["report"]),
     ("report_remove_image", &["report"]),
     ("diagnostics_copy", &["settings", "report"]),
+    // «الرفوف» (م-ر١): the panel shows them and puts a row on one; Settings
+    // shows and empties them, and checks a shortcut being recorded.
+    ("get_racks", &["panel", "settings"]),
+    ("put_on_rack", &["panel"]),
+    ("clear_rack", &["panel", "settings"]),
+    ("check_hotkey", &["settings"]),
 ];
 
 /// Commands any window may call: they open a window, open one fixed page in
@@ -103,6 +109,7 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
         retention_days,
         skip_secrets,
         ocr_enabled,
+        racks,
     } = patch;
     label == "settings"
         || (hotkey.is_none()
@@ -116,7 +123,8 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
             && follow_system.is_none()
             && retention_days.is_none()
             && skip_secrets.is_none()
-            && ocr_enabled.is_none())
+            && ocr_enabled.is_none()
+            && racks.is_none())
 }
 
 /// The check each guarded command makes first.
@@ -173,6 +181,18 @@ mod tests {
         }
         assert!(patch_allowed("settings", &hotkey));
         assert!(patch_allowed("settings", &exclusions));
+        // The racks' shortcuts and «بلا استعادة» are Settings' alone (م-ر١).
+        let racks = SettingsPatch {
+            racks: Some(crate::storage::RackPatch {
+                restore_clipboard: Some(false),
+                ..Default::default()
+            }),
+            ..SettingsPatch::default()
+        };
+        for label in ["panel", "firstrun"] {
+            assert!(!patch_allowed(label, &racks), "{label}");
+        }
+        assert!(patch_allowed("settings", &racks));
         assert!(body_of("update_settings").contains("patch_allowed(window.label(), &settings)"));
     }
 
@@ -190,11 +210,13 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 4] = [
+        const SOURCES: [&str; 6] = [
             include_str!("commands.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
             include_str!("backup.rs"),
+            include_str!("racks.rs"),
+            include_str!("hotkeys.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

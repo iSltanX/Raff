@@ -9,12 +9,14 @@ mod backup;
 mod bird;
 mod commands;
 mod diagnostics;
+mod hotkeys;
 mod login_item;
 mod macos;
 mod monitor;
 mod ocr;
 mod panel;
 mod paste;
+mod racks;
 mod report;
 mod report_image;
 mod secrets;
@@ -44,6 +46,8 @@ pub struct AppState {
     pub capture_alive: AtomicBool,
     /// Capture held off on purpose.
     pub pause: Mutex<Pause>,
+    /// «الرفوف», in memory only (ت١٠٦), under a lock of their own.
+    pub racks: racks::RackStore,
 }
 
 /// Capture deliberately held off — the answer to «نسختُ سرًّا للتو» in the
@@ -325,6 +329,10 @@ fn main() {
             updater::restart_to_update,
             updater::consume_update_intent,
             updater::open_updates,
+            racks::get_racks,
+            racks::put_on_rack,
+            racks::clear_rack,
+            hotkeys::check_hotkey,
         ])
         .on_window_event(|window, event| {
             // Any رفّ window but the panel leaving the screen: closed, or the
@@ -377,7 +385,7 @@ fn main() {
             startup_trace::mark("app_data_dir_resolved");
             let store = storage::Store::load(data_dir);
             startup_trace::mark("storage_loaded");
-            let hotkey = store.settings.hotkey.clone();
+            let shortcuts = hotkeys::wanted(&store.settings);
             let open_welcome = should_open_welcome(store.settings.first_run_shown);
             let capture_enabled = store.settings.capture_enabled;
             // Applied directly on `App` (not a cloned AppHandle): at this point
@@ -394,6 +402,7 @@ fn main() {
                 previous_app: Mutex::new(None),
                 capture_alive: AtomicBool::new(true),
                 pause: Mutex::new(Pause::default()),
+                racks: racks::RackStore::new(),
             });
             app.manage(updater::UpdaterState::new());
             startup_trace::mark("state_managed");
@@ -414,9 +423,8 @@ fn main() {
             tray::note_capture_enabled(capture_enabled);
             tray::create(&handle)?;
             startup_trace::mark("tray_created_ICON_NOW_VISIBLE");
-            if let Err(err) = commands::register_hotkey(&handle, &hotkey) {
-                eprintln!("raff: hotkey registration failed: {err}");
-            }
+            hotkeys::init(&handle);
+            hotkeys::register_at_launch(&shortcuts);
             startup_trace::mark("hotkey_registered");
             monitor::start(handle.clone());
             ocr::start(handle.clone());
@@ -569,11 +577,13 @@ mod tests {
         let modules = [
             ("commands.rs", include_str!("commands.rs")),
             ("diagnostics.rs", include_str!("diagnostics.rs")),
+            ("hotkeys.rs", include_str!("hotkeys.rs")),
             ("macos.rs", include_str!("macos.rs")),
             ("main.rs", include_str!("main.rs")),
             ("monitor.rs", include_str!("monitor.rs")),
             ("panel.rs", include_str!("panel.rs")),
             ("paste.rs", include_str!("paste.rs")),
+            ("racks.rs", include_str!("racks.rs")),
             ("report.rs", include_str!("report.rs")),
             ("report_image.rs", include_str!("report_image.rs")),
             ("startup_trace.rs", include_str!("startup_trace.rs")),

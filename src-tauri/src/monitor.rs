@@ -239,6 +239,11 @@ impl PastePermission {
 
 static PASTE_PERMISSION: PastePermission = PastePermission::new();
 
+/// «يحتاج إذن اللصق», for the panel's and Settings' payloads (المرحلة ٩).
+pub fn paste_permission_needed() -> bool {
+    PASTE_PERMISSION.needed()
+}
+
 /// Asks macOS what it will do with a read, holding the gate like every other
 /// touch of the pasteboard: AppKit does not take two threads at once.
 fn ask_access(pb: &impl Pasteboard, own: &OwnWrites) -> macos::PasteAccess {
