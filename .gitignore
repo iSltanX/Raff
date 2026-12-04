@@ -70,3 +70,7 @@ credentials.json
 client_secret*.json
 *service-account*.json
 *service_account*.json
+
+# أضافته أداة git-policy في 2026-12-05
+# ── Tauri [git-policy:tauri] ──
+src-tauri/gen/schemas/
