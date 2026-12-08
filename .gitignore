@@ -74,3 +74,18 @@ client_secret*.json
 # أضافته أداة git-policy في 2026-12-05
 # ── Tauri [git-policy:tauri] ──
 src-tauri/gen/schemas/
+
+# أضافته أداة git-policy في 2026-12-09
+# ── مخرجات الوكلاء الداخلية وتعليماتهم وتقارير المشروع وسجلات حالته وأدلته: خاصة حتى يُعتمد نشرها (الاستثناء المعتمد في policy.json) [git-policy:agent-internal] ──
+/.agent-internal/*
+/AGENTS.md
+/GEMINI.md
+/audit/*
+docs/handoffs/*
+docs/reports/*
+docs/audit/*
+docs/audits/*
+docs/evidence/*
+docs/IMPLEMENTATION_STATUS.md
+Docs/Audit/*
+Docs/Audits/*
