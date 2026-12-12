@@ -333,7 +333,7 @@ brew install --cask isltanx/tap/raff
 
 **تصميم وتطوير: سلطان** · Designed & developed by Sultan
 
-[bysltan.com](https://www.bysltan.com) · [S@BySltan.com](mailto:S@BySltan.com)
+[bysltan.com](https://www.bysltan.com) · [iSultanBy@gmail.com](mailto:iSultanBy@gmail.com)
 
 من الصانع نفسه<br>
 تطبيقات macOS: [بدّل](https://github.com/iSltanX/Baddel) · [Luma](https://github.com/iSltanX/Luma) · [نفّذ](https://github.com/iSltanX/naffith)<br>
