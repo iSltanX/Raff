@@ -171,6 +171,18 @@
 
 ## التثبيت
 
+### Homebrew
+
+<div dir="ltr">
+
+```sh
+brew install --cask isltanx/tap/raff
+```
+
+</div>
+
+### التثبيت اليدوي
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/install-dmg-dark.png">
   <img src="docs/assets/readme/install-dmg-light.png" width="560" alt="نافذة تثبيت رفّ: كلمة «رفّ» كبيرة بلون هادئ، وأيقونة رفّ في موضع شدّتها، وسهم منقّط يتجه إلى مجلد التطبيقات، وفوقها «اسحب رفّ إلى التطبيقات».">
