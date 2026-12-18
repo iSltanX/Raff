@@ -6,7 +6,9 @@
 
 mod access;
 mod backup;
+mod capture_policy;
 mod chord;
+mod collect;
 mod commands;
 mod consent;
 mod diagnostics;
@@ -378,6 +380,14 @@ fn main() {
             rack_queue::get_queue_text,
             rack_queue::edit_queue,
             rack_queue::add_to_queue,
+            capture_policy::saved_from_app,
+            capture_policy::forget_from_app,
+            capture_policy::exclude_app,
+            capture_policy::undo_exclude_app,
+            collect::collect_start,
+            collect::collect_state,
+            collect::collect_cancel,
+            collect::collect_finish,
             hotkeys::check_hotkey,
             switcher::switcher_key,
         ])

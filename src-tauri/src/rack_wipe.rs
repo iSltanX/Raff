@@ -17,15 +17,20 @@ use crate::locked_rack::LockEvent;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// The locked racks first, so a dialog up closes before anything else; then
-/// what waits to be wiped off the clipboard (RA-015); then the temporary
-/// racks, and the windows told if any held something.
+/// what waits to be wiped off the clipboard (RA-015); then the history rows
+/// kept until the lock and the temporary racks, and the windows told if any
+/// held something; then a collection under way.
 fn on_lock(app: &AppHandle, event: LockEvent) {
     let state = app.state::<crate::AppState>();
     state.racks.end_locked_session();
     crate::rack_session::session_ended();
-    if state.racks.wipe_temporary() {
+    let ended = crate::lock_store(&state.store).end_at_lock();
+    if state.racks.wipe_temporary() || ended {
         let _ = app.emit("raff://changed", ());
     }
+    // What an app's policy keeps until the lock (4.1), and a collection
+    // under way (06), end with the session too.
+    crate::collect::end_at_lock(app);
     crate::startup_trace::mark_with(|| format!("RACK session ended: {event:?}"));
 }
 
@@ -62,6 +67,14 @@ mod tests {
             "RA-015"
         );
         assert!(production.contains("wipe_temporary()"));
+        assert!(
+            production.contains("end_at_lock()"),
+            "4.1: rows kept until the lock"
+        );
+        assert!(
+            production.contains("collect::end_at_lock(app)"),
+            "4.1: the collection"
+        );
         assert!(production.contains("raff://changed"));
         assert!(
             !production.contains("addObserver"),

@@ -276,18 +276,42 @@ struct Rules {
     skip_secrets: bool,
     /// An excluded app was in front somewhere the copy could have happened.
     excluded: bool,
+    /// An app kept in memory alone (4.1) was in front somewhere the copy
+    /// could have happened: the copy is kept by that app's policy, whoever
+    /// it is credited to. Judged over the same window as the exclusion.
+    memory_app: Option<String>,
     source: macos::FrontApp,
+}
+
+/// The first app kept in memory alone that held the front anywhere in the
+/// window the copy could have happened, as `window_has_excluded` looks.
+pub(crate) fn memory_app_in_window(
+    log: &[macos::Activation],
+    memory_apps: &[String],
+    front_now: &str,
+    at: Instant,
+    window: Duration,
+) -> Option<String> {
+    memory_apps
+        .iter()
+        .find(|id| {
+            id.as_str() == front_now
+                || macos::window_has_excluded(log, std::slice::from_ref(*id), at, window)
+        })
+        .cloned()
 }
 
 impl Rules {
     fn now(store: &Mutex<Store>, detected_at: Instant, window: Duration) -> Self {
-        let (enabled, respect_concealed, skip_secrets, excluded_apps) = {
+        let (enabled, respect_concealed, skip_secrets, excluded_apps, memory_apps) = {
             let store = crate::lock_store(store);
             (
                 store.settings.capture_enabled,
                 store.settings.respect_concealed,
                 store.settings.skip_secrets,
-                store.settings.excluded_apps.clone(),
+                // The excluded apps, and those whose policy refuses capture (4.1).
+                crate::capture_policy::blocked_apps(&store.settings),
+                crate::capture_policy::memory_apps(&store.settings),
             )
         };
         // Exclusion is decided before the pasteboard is read, and over the
@@ -297,12 +321,20 @@ impl Rules {
         let front_now = macos::frontmost_app();
         let excluded = excluded_apps.contains(&front_now.bundle_id)
             || macos::window_has_excluded(&activations, &excluded_apps, detected_at, window);
+        let memory_app = memory_app_in_window(
+            &activations,
+            &memory_apps,
+            &front_now.bundle_id,
+            detected_at,
+            window,
+        );
         let source = macos::front_at(&activations, detected_at, window).unwrap_or(front_now);
         Rules {
             enabled,
             respect_concealed,
             skip_secrets,
             excluded,
+            memory_app,
             source,
         }
     }
@@ -551,10 +583,45 @@ fn settle(app: &AppHandle, watch: &mut Watch, looked: Looked, late: bool) {
         if late && !still_capturing(&state.store, &state.pause) {
             return;
         }
+        // Collected (06) as the capture decided it, before history merges
+        // a repeat into an earlier row.
+        let noted = collect_reading(&crate::collect::COLLECTION, &reading, &state.store);
         if capture_reading(&state.store, reading) {
             let _ = app.emit("raff://changed", ());
         }
+        if let Some((text, kind, source, memory)) = noted {
+            crate::collect::note_copy(app, &text, kind, &source, memory);
+        }
     }
+}
+
+/// What of a reading a collection under way takes: its text, its kind and
+/// its app. Nothing when none is under way, or the reading is unstable.
+fn collect_reading(
+    collection: &crate::collect::Collection,
+    reading: &ClipReading,
+    store: &Mutex<Store>,
+) -> Option<(String, ItemKind, String, bool)> {
+    if !collection.state().active || !reading.is_stable() {
+        return None;
+    }
+    let text = reading
+        .clip
+        .text
+        .as_deref()
+        .filter(|t| !t.trim().is_empty())?;
+    // Kept in memory alone, as the capture keeps it (4.1).
+    let memory = reading.memory_app.is_some()
+        || crate::capture_policy::in_memory(
+            &crate::lock_store(store).settings,
+            &reading.source.bundle_id,
+        );
+    Some((
+        text.to_string(),
+        detect_kind(text),
+        reading.source.name.clone(),
+        memory,
+    ))
 }
 
 /// Looks at the pasteboard once, with the gate held from the change count to
@@ -649,6 +716,7 @@ fn look(
         after,
         clip,
         source: rules.source,
+        memory_app: rules.memory_app,
     };
     settled(Look::Read(reading), pause_ended, Some(access))
 }
@@ -659,6 +727,8 @@ struct ClipReading {
     after: isize,
     clip: macos::RawClip,
     source: macos::FrontApp,
+    /// An app kept in memory alone in the copy's window (4.1).
+    memory_app: Option<String>,
 }
 
 impl ClipReading {
@@ -679,6 +749,7 @@ fn capture_reading(store_lock: &Mutex<Store>, reading: ClipReading) -> bool {
     let ClipReading {
         clip: raw,
         source: front,
+        memory_app,
         ..
     } = reading;
 
@@ -691,6 +762,9 @@ fn capture_reading(store_lock: &Mutex<Store>, reading: ClipReading) -> bool {
         // Applied and staged under one hold of the lock; the layer is then
         // written with the lock free, so opening the panel does not wait on it.
         return capture_and_persist(store_lock, |store| {
+            // Kept by the policy of an app kept in memory alone, if one was
+            // in the copy's window, whoever it is credited to.
+            store.memory_for = memory_app;
             store.capture(
                 kind,
                 text,
@@ -705,6 +779,16 @@ fn capture_reading(store_lock: &Mutex<Store>, reading: ClipReading) -> bool {
         .is_ok();
     }
 
+    // A picture is only ever kept as a file: from an app kept in memory
+    // alone it is not captured (4.1).
+    if memory_app.is_some()
+        || crate::capture_policy::in_memory(
+            &crate::lock_store(store_lock).settings,
+            &front.bundle_id,
+        )
+    {
+        return false;
+    }
     let Some((png, decoded)) = decode_capture(raw.png, raw.tiff) else {
         return false;
     };
@@ -1066,6 +1150,7 @@ mod tests {
             respect_concealed: true,
             skip_secrets: false,
             excluded: false,
+            memory_app: None,
             source: macos::FrontApp {
                 name: "Safari".into(),
                 bundle_id: "com.apple.Safari".into(),
@@ -1108,6 +1193,244 @@ mod tests {
         let looked = look(board, own, pause, rules(), glance);
         watch.last = looked.last;
         (outcome(looked.found, store), Some(window))
+    }
+
+    /// One copy by `app`, looked at under the rules the settings give it
+    /// (4.1): excluded by `blocked_apps`, collected as `settle` collects.
+    fn copy_from(
+        board: &FakeBoard,
+        store: &Mutex<Store>,
+        collection: &crate::collect::Collection,
+        text: &str,
+        app: (&str, &str),
+    ) -> &'static str {
+        let glance = board.write(text, None);
+        let (enabled, blocked) = {
+            let s = crate::lock_store(store);
+            (
+                s.settings.capture_enabled,
+                crate::capture_policy::blocked_apps(&s.settings),
+            )
+        };
+        let source = macos::FrontApp {
+            name: app.0.into(),
+            bundle_id: app.1.into(),
+            ..Default::default()
+        };
+        let found = look(
+            board,
+            &OwnWrites::new(),
+            &Mutex::new(Pause::Off),
+            Rules {
+                enabled,
+                excluded: blocked.contains(&source.bundle_id),
+                source,
+                ..rules()
+            },
+            glance,
+        )
+        .found;
+        if let Look::Read(reading) = &found {
+            if let Some((text, kind, app, memory)) = collect_reading(collection, reading, store) {
+                collection.offer(&text, kind, &app, memory);
+            }
+        }
+        outcome(found, store)
+    }
+
+    const MAIL: (&str, &str) = ("Mail Example", "com.example.mail");
+    const BROWSER: (&str, &str) = ("Browser Example", "com.example.browser");
+
+    /// 22: after «استبعد هذا التطبيق», a copy from it then one from the
+    /// browser — the browser's alone is new. Undo, and the app is captured
+    /// again.
+    #[test]
+    fn an_excluded_app_then_the_browser_and_undo() {
+        let board = FakeBoard::new(1, "");
+        let (_dir, store) = empty_store();
+        let none = crate::collect::Collection::new();
+        crate::lock_store(&store)
+            .settings
+            .excluded_apps
+            .push(MAIL.1.into());
+        assert_eq!(
+            copy_from(&board, &store, &none, "رسالة عمل", MAIL),
+            "skipped"
+        );
+        assert_eq!(
+            copy_from(&board, &store, &none, "رابط بحث", BROWSER),
+            "captured"
+        );
+        let texts: Vec<_> = crate::lock_store(&store)
+            .history
+            .iter()
+            .map(|i| i.text.clone())
+            .collect();
+        assert_eq!(texts, ["رابط بحث"]);
+        crate::lock_store(&store)
+            .settings
+            .excluded_apps
+            .retain(|id| id != MAIL.1);
+        assert_eq!(
+            copy_from(&board, &store, &none, "رسالة عمل", MAIL),
+            "captured"
+        );
+    }
+
+    /// 06: «أ، ب، أ» collects three pieces in order though history keeps two
+    /// rows; capture turned off collects nothing, and an excluded app (by
+    /// its policy) stays out.
+    #[test]
+    fn collecting_follows_the_capture_decision() {
+        let board = FakeBoard::new(1, "");
+        let (_dir, store) = empty_store();
+        crate::lock_store(&store).settings.app_policies =
+            crate::capture_policy::normalize(vec![crate::capture_policy::AppPolicy {
+                bundle_id: MAIL.1.into(),
+                capture: false,
+                ..Default::default()
+            }]);
+        let c = crate::collect::Collection::new();
+        c.start();
+        copy_from(&board, &store, &c, "أ", BROWSER);
+        copy_from(&board, &store, &c, "ب", BROWSER);
+        copy_from(&board, &store, &c, "أ", BROWSER);
+        assert_eq!(crate::lock_store(&store).history.len(), 2, "history merges");
+        assert_eq!(copy_from(&board, &store, &c, "من البريد", MAIL), "skipped");
+        crate::lock_store(&store).settings.capture_enabled = false;
+        assert_eq!(
+            copy_from(&board, &store, &c, "والالتقاط متوقف", BROWSER),
+            "skipped"
+        );
+        crate::lock_store(&store).settings.capture_enabled = true;
+        copy_from(&board, &store, &c, "د", BROWSER);
+        let pieces = c.finish().unwrap();
+        assert!(
+            pieces.iter().all(|p| !p.memory),
+            "none from an app kept in memory"
+        );
+        let texts: Vec<_> = pieces.into_iter().map(|p| p.text).collect();
+        assert_eq!(texts, ["أ", "ب", "أ", "د"]);
+
+        // From an app kept in memory alone, a piece says so: a temporary
+        // queue alone takes it (4.1).
+        crate::lock_store(&store).settings.app_policies =
+            crate::capture_policy::normalize(vec![crate::capture_policy::AppPolicy {
+                bundle_id: MAIL.1.into(),
+                storage: crate::capture_policy::Storage::Memory,
+                ..Default::default()
+            }]);
+        c.start();
+        copy_from(&board, &store, &c, "من البريد", MAIL);
+        copy_from(&board, &store, &c, "من المتصفح", BROWSER);
+        let memory: Vec<_> = c.finish().unwrap().into_iter().map(|p| p.memory).collect();
+        assert_eq!(memory, [true, false]);
+    }
+
+    /// 4.1 (review): from Safari to an app kept in memory alone, a copy made
+    /// there inside the window is credited to Safari — and still kept in
+    /// memory alone, by that app's policy, never written to history.json.
+    #[test]
+    fn a_memory_app_anywhere_in_the_window_keeps_the_copy_in_memory() {
+        let t0 = Instant::now();
+        let log = vec![
+            front(t0, "com.apple.Safari"),
+            front(t0 + MS(100), "com.example.messages"),
+            front(t0 + MS(200), "com.apple.Safari"),
+        ];
+        let memory = vec!["com.example.messages".to_string()];
+        let (at, window) = (t0 + MS(300), MS(350));
+        assert_eq!(
+            memory_app_in_window(&log, &memory, "com.apple.Safari", at, window).as_deref(),
+            Some("com.example.messages")
+        );
+        assert_eq!(
+            memory_app_in_window(&log[..1], &memory, "com.apple.Safari", at, window),
+            None,
+            "Safari alone: its own policy"
+        );
+        assert!(
+            memory_app_in_window(&[], &memory, "com.example.messages", at, window).is_some(),
+            "in front now"
+        );
+
+        let (dir, store) = empty_store();
+        crate::lock_store(&store).settings.app_policies =
+            crate::capture_policy::normalize(vec![crate::capture_policy::AppPolicy {
+                bundle_id: "com.example.messages".into(),
+                storage: crate::capture_policy::Storage::Memory,
+                ..Default::default()
+            }]);
+        let reading = ClipReading {
+            before: 1,
+            after: 1,
+            clip: macos::RawClip {
+                text: Some("رسالة نُسبت إلى المتصفح".into()),
+                ..Default::default()
+            },
+            source: macos::FrontApp {
+                name: "Safari".into(),
+                bundle_id: "com.apple.Safari".into(),
+                ..Default::default()
+            },
+            memory_app: Some("com.example.messages".into()),
+        };
+        assert!(capture_reading(&store, reading));
+        {
+            let s = crate::lock_store(&store);
+            assert!(s.history[0].memory_only);
+            assert!(s.memory_for.is_none(), "taken by the capture");
+        }
+        let on_disk =
+            std::fs::read_to_string(dir.join(crate::storage::HISTORY_FILE)).unwrap_or_default();
+        assert!(!on_disk.contains("رسالة نُسبت إلى المتصفح"));
+        assert!(!on_disk.contains("com.apple.Safari"));
+    }
+
+    /// 4.1: a picture from an app kept in memory alone is not captured — it
+    /// would only ever be kept as a file.
+    #[test]
+    fn a_picture_from_a_memory_app_is_not_kept() {
+        let (dir, store) = empty_store();
+        crate::lock_store(&store).settings.app_policies =
+            crate::capture_policy::normalize(vec![crate::capture_policy::AppPolicy {
+                bundle_id: MAIL.1.into(),
+                storage: crate::capture_policy::Storage::Memory,
+                ..Default::default()
+            }]);
+        let png = {
+            let mut bytes = Vec::new();
+            image::DynamicImage::new_rgba8(4, 4)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            bytes
+        };
+        let reading = ClipReading {
+            before: 1,
+            after: 1,
+            clip: macos::RawClip {
+                png: Some(png),
+                ..Default::default()
+            },
+            memory_app: None,
+            source: macos::FrontApp {
+                name: MAIL.0.into(),
+                bundle_id: MAIL.1.into(),
+                ..Default::default()
+            },
+        };
+        assert!(!capture_reading(&store, reading));
+        assert!(crate::lock_store(&store).history.is_empty());
+        assert!(
+            !dir.join("images").exists()
+                || std::fs::read_dir(dir.join("images"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+        );
     }
 
     /// IMP-10: with «لا تحفظ ما يشبه مفتاحًا سريًا» on, a copy shaped like a
@@ -1854,6 +2177,7 @@ mod tests {
                 rtf: Some(b"{\\rtf1 synthetic}".to_vec()),
                 ..Default::default()
             },
+            memory_app: None,
             source: rules().source,
         };
         assert!(capture_reading(&store, rich));
@@ -2177,6 +2501,7 @@ mod tests {
                 text: Some(text.into()),
                 ..Default::default()
             },
+            memory_app: None,
             source: macos::FrontApp::default(),
         }
     }
@@ -2225,6 +2550,7 @@ mod tests {
                 png: Some(png),
                 ..Default::default()
             },
+            memory_app: None,
             source: macos::FrontApp::default(),
         }
     }

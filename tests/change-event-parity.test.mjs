@@ -104,6 +104,8 @@ test('the list read from Rust is the one this suite expects', () => {
       'copy_item',
       'delete_item',
       'edit_queue',
+      'exclude_app',
+      'forget_from_app',
       'import_backup',
       'paste_item',
       'put_on_rack',
@@ -114,6 +116,7 @@ test('the list read from Rust is the one this suite expects', () => {
       'set_locked_confirm',
       'toggle_pin',
       'undo_delete',
+      'undo_exclude_app',
       'update_settings',
     ]
   );
@@ -142,6 +145,11 @@ const ARGS = {
   get_queue_text: { n: 1 },
   edit_queue: { n: 1, edit: { op: 'reverse' } },
   add_to_queue: { n: 1, values: ['سلطان', 'رفحاء'] },
+  // 4.1: an app with rows in the fixtures; Undo right after its exclusion.
+  exclude_app: { bundleId: 'com.example.app' },
+  undo_exclude_app: { bundleId: 'com.example.app' },
+  forget_from_app: { bundleId: 'com.example.app' },
+  saved_from_app: { bundleId: 'com.example.app' },
   report_prepare: { kind: 'problem', category: 'other', description: 'وصف' },
 };
 

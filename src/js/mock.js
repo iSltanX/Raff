@@ -104,7 +104,16 @@ const CHANGES = new Set([
   'answer_capture_consent',
   'edit_queue',
   'add_to_queue',
+  'forget_from_app',
+  'exclude_app',
+  'undo_exclude_app',
 ]);
+
+// «التجميع أثناء النسخ» (4.1): the pieces of a collection under way, or null.
+// The preview has no clipboard: `?collect=demo` starts one with three pieces.
+let MOCK_COLLECTION = null;
+// The panel's own last exclusion, while its Undo may take it back.
+let MOCK_LAST_EXCLUDED = null;
 
 // «الرفوف» (م-ر١), as previews only (`racks.rs`): rack n → its items, first
 // first. A queue holds up to MOCK_MAX_QUEUE; the others one.
@@ -291,6 +300,8 @@ const SETTINGS = {
   skipSecrets: false,
   ocrEnabled: false,
   excludedApps: ['com.1password.1password'],
+  // «سياسة كل تطبيق» (4.1).
+  appPolicies: [],
   learningEnabled: true,
   firstRunShown: false,
   appearance: 'light',
@@ -634,6 +645,50 @@ function answer(cmd, args) {
           lastUsedAt: i.lastUsedAt,
         }))
       );
+    case 'saved_from_app': {
+      const from = (item) => item.sourceAppBundleId === args.bundleId;
+      return Promise.resolve({ onDisk: RECENT.filter(from).length, inMemory: 0, pinned: PINNED.filter(from).length });
+    }
+    case 'forget_from_app': {
+      const before = RECENT.length;
+      for (let i = RECENT.length - 1; i >= 0; i--) if (RECENT[i].sourceAppBundleId === args.bundleId) RECENT.splice(i, 1);
+      return Promise.resolve(before - RECENT.length);
+    }
+    case 'exclude_app': {
+      if (!args.bundleId) return Promise.reject('raff/no-source');
+      const added = !SETTINGS.excludedApps.includes(args.bundleId);
+      if (added) SETTINGS.excludedApps = [...SETTINGS.excludedApps, args.bundleId];
+      MOCK_LAST_EXCLUDED = added ? args.bundleId : null;
+      const from = (item) => item.sourceAppBundleId === args.bundleId;
+      return Promise.resolve({ added, saved: { onDisk: RECENT.filter(from).length, inMemory: 0, pinned: PINNED.filter(from).length } });
+    }
+    case 'undo_exclude_app': {
+      if (MOCK_LAST_EXCLUDED !== args.bundleId) return Promise.resolve(false);
+      SETTINGS.excludedApps = SETTINGS.excludedApps.filter((id) => id !== args.bundleId);
+      MOCK_LAST_EXCLUDED = null;
+      return Promise.resolve(true);
+    }
+    case 'collect_start':
+      MOCK_COLLECTION ??=
+        params.get('collect') === 'demo'
+          ? [
+              { text: 'Raff — a keyboard-first clipboard', type: 'text', sourceApp: 'Safari' },
+              { text: 'A quote from the article', type: 'text', sourceApp: 'Notes' },
+              { text: 'Raff — a keyboard-first clipboard', type: 'text', sourceApp: 'Safari' },
+            ]
+          : [];
+      announce('raff://collect', { active: true, count: MOCK_COLLECTION.length, full: false });
+      return Promise.resolve({ active: true, count: MOCK_COLLECTION.length, full: false });
+    case 'collect_state':
+      return Promise.resolve({ active: MOCK_COLLECTION !== null, count: MOCK_COLLECTION?.length ?? 0, full: false });
+    case 'collect_cancel':
+    case 'collect_finish': {
+      const pieces = MOCK_COLLECTION ?? [];
+      const had = MOCK_COLLECTION !== null;
+      MOCK_COLLECTION = null;
+      announce('raff://collect', { active: false, count: 0, full: false });
+      return Promise.resolve(cmd === 'collect_finish' ? pieces : had);
+    }
     case 'list_running_apps':
       return Promise.resolve([
         { name: 'Safari', bundleId: 'com.apple.Safari' },

@@ -88,6 +88,19 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("get_queue_text", &["panel"]),
     ("edit_queue", &["panel"]),
     ("add_to_queue", &["panel"]),
+    // «سياسة كل تطبيق» (4.1): what is held from one app, reviewed and
+    // forgotten on request — from Settings, and from the panel's exclusion.
+    ("saved_from_app", &["panel", "settings"]),
+    ("forget_from_app", &["panel", "settings"]),
+    // «استبعد هذا التطبيق» from an item's preview (22), and its Undo, which
+    // takes back the panel's own last exclusion and nothing else.
+    ("exclude_app", &["panel"]),
+    ("undo_exclude_app", &["panel"]),
+    // «التجميع أثناء النسخ» (4.1): the panel starts, reviews and ends it.
+    ("collect_start", &["panel"]),
+    ("collect_state", &["panel"]),
+    ("collect_cancel", &["panel"]),
+    ("collect_finish", &["panel"]),
     ("check_hotkey", &["settings"]),
     // The racks' switcher (المرحلة ١٣): its keys, from its own page alone.
     ("switcher_key", &["switcher"]),
@@ -131,6 +144,7 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
         capture_enabled: _,
         respect_concealed,
         excluded_apps,
+        app_policies,
         learning_enabled,
         first_run_shown,
         appearance,
@@ -149,6 +163,7 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
             && history_limit.is_none()
             && respect_concealed.is_none()
             && excluded_apps.is_none()
+            && app_policies.is_none()
             && learning_enabled.is_none()
             && first_run_shown.is_none()
             && appearance.is_none()
@@ -242,7 +257,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 12] = [
+        const SOURCES: [&str; 14] = [
             include_str!("commands.rs"),
             include_str!("transforms_store.rs"),
             include_str!("report.rs"),
@@ -255,6 +270,8 @@ mod tests {
             include_str!("consent.rs"),
             include_str!("rack_queue.rs"),
             include_str!("ocr.rs"),
+            include_str!("capture_policy.rs"),
+            include_str!("collect.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

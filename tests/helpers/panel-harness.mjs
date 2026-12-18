@@ -91,6 +91,10 @@ const ANNOUNCES = new Set([
   'answer_capture_consent',
   'edit_queue',
   'add_to_queue',
+  // 4.1
+  'forget_from_app',
+  'exclude_app',
+  'undo_exclude_app',
 ]);
 
 export function emptyState() {

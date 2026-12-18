@@ -1,10 +1,13 @@
 // «التجميعة» (3.1, features 01 and 25): one model for everything pasted as
 // one — whole items picked in the list («الصق معًا») and parts taken from
-// several items' previews («أضِف إلى التجميعة»), later the collecting of 06.
+// several items' previews («أضِف إلى التجميعة»), and the collecting of 06
+// (4.1): «ابدأ التجميع», copy in any app while the menu bar counts, then
+// «أنهِ التجميع» brings the pieces here, in the order copied, for the review
+// — to paste together or send to a queue.
 //
 // A composition is an ordered list of entries:
 //
-//   { key, sourceId, kind: 'item' | 'fragment', text, range?, type, sourceApp }
+//   { key, sourceId, kind: 'item' | 'fragment' | 'collected', text, range?, type, sourceApp }
 //
 // - `text` is a snapshot taken when the entry was added: deleting the item
 //   from history, or the item changing, never changes it.
@@ -18,11 +21,12 @@
 
 import { onLanguageChange, plural, t } from '../i18n.js';
 import { registry } from '../actions/registry.js';
-import { api } from '../store.js';
+import { api, on } from '../store.js';
 import { panelEl, searchEl } from './dom.js';
 import { announce, errorMessage, showToast } from './feedback.js';
 import { openOverlay } from './overlay.js';
-import { rackKeyFor } from './racks.js';
+import { rackKeyFor, rackName } from './racks.js';
+import { queueRacks } from './split.js';
 import { ACCESS_TOAST_MS, PIN_TOAST_MS, S, hooks } from './state.js';
 
 /** What the rows carry of a text (Rust's `PREVIEW_MAX_CHARS`). */
@@ -99,6 +103,15 @@ export function createComposition() {
       entries = entries.filter((_, i) => i !== index);
       changed();
     },
+    /** Takes out every entry `gone` picks. Returns how many went. */
+    removeWhere(gone) {
+      const kept = entries.filter((entry) => !gone(entry));
+      const count = entries.length - kept.length;
+      if (count === 0) return 0;
+      entries = kept;
+      changed();
+      return count;
+    },
     move(index, delta) {
       const to = index + delta;
       if (index < 0 || index >= entries.length || to < 0 || to >= entries.length) return false;
@@ -143,12 +156,27 @@ export function fragmentEntry(item, text, range) {
   };
 }
 
+/** An entry for a piece collected while copying (06): a snapshot of the
+ *  copy, not of any row — history may have merged it with an earlier one. */
+export function collectedEntry(piece) {
+  return {
+    sourceId: null,
+    kind: 'collected',
+    text: piece.text,
+    type: piece.type ?? 'text',
+    sourceApp: piece.sourceApp || null,
+    // From an app kept in memory alone (4.1): a temporary queue alone takes it.
+    memory: piece.memory === true,
+  };
+}
+
 /** The panel's composition: the bar above the racks. */
 export const composition = createComposition();
 
 /** Tests only: an empty bar. */
 export function resetCompositionForTests() {
   composition.clear();
+  collecting = { active: false, count: 0, full: false };
 }
 
 /** An item's whole text: the row's, or Rust's when the row carries it cut.
@@ -267,6 +295,7 @@ function announceAdded(added, pictures) {
 let barEl = null;
 let barTitleEl = null;
 let barListEl = null;
+let barCollectEl = null;
 
 /** A short line of an entry, for the bar and the review. */
 export function entryGlimpse(text, most = 60) {
@@ -276,6 +305,7 @@ export function entryGlimpse(text, most = 60) {
 
 function entrySourceWords(entry) {
   const app = entry.sourceApp ? `\u2068${entry.sourceApp}\u2069` : null;
+  if (entry.kind === 'collected') return app ? t('compose.source.collectedFrom', { app }) : t('compose.source.collected');
   if (entry.kind === 'fragment') return app ? t('compose.source.fragmentFrom', { app }) : t('compose.source.fragment');
   return app ? t('compose.source.itemFrom', { app }) : t('compose.source.item');
 }
@@ -311,7 +341,8 @@ function buildBar() {
 
   barListEl = document.createElement('ol');
   barListEl.className = 'compose-chips';
-  barEl.append(head, barListEl);
+  barCollectEl = buildCollectRow();
+  barEl.append(barCollectEl, head, barListEl);
 
   barEl.addEventListener('click', (e) => {
     const button = e.target.closest?.('[data-compose-action]');
@@ -322,6 +353,12 @@ function buildBar() {
         return;
       case 'clear':
         clearComposition();
+        return;
+      case 'collect-finish':
+        void finishCollecting();
+        return;
+      case 'collect-cancel':
+        void cancelCollecting();
         return;
       case 'remove': {
         const index = Number(button.dataset.index);
@@ -353,8 +390,10 @@ function keysBdi(keys) {
 
 function renderBar() {
   if (!barEl) return;
-  barEl.hidden = composition.size === 0;
+  barEl.hidden = composition.size === 0 && !collecting.active;
   panelEl.classList.toggle('has-compose', !barEl.hidden);
+  renderCollectRow();
+  barTitleEl.parentNode.hidden = composition.size === 0;
   barTitleEl.textContent = plural('compose.bar.title', composition.size);
   barListEl.replaceChildren(
     ...composition.entries.map((entry, index) => {
@@ -392,6 +431,108 @@ export function clearComposition() {
   composition.clear();
   announce(t('compose.cleared'));
   showToast(t('compose.cleared'));
+}
+
+// ─── Collecting while copying (06) ────────────────────────────────────────
+
+/** What Rust last said of the collection: under way, how many, full. */
+let collecting = { active: false, count: 0, full: false };
+
+export function collectingState() {
+  return { ...collecting };
+}
+
+/** Takes in what Rust said (`raff://collect`, `collect_state`). */
+export function syncCollecting(state) {
+  const next = { active: state?.active === true, count: Number(state?.count) || 0, full: state?.full === true };
+  const changed = next.active !== collecting.active || next.count !== collecting.count || next.full !== collecting.full;
+  collecting = next;
+  if (changed) renderBar();
+}
+
+function buildCollectRow() {
+  const row = document.createElement('div');
+  row.className = 'compose-head compose-collect';
+  row.hidden = true;
+  row.setAttribute('role', 'status');
+  const words = document.createElement('span');
+  words.className = 'compose-title compose-collect-words';
+  words.id = 'compose-collect-words';
+  const finish = document.createElement('button');
+  finish.type = 'button';
+  finish.tabIndex = -1;
+  finish.className = 'compose-btn compose-btn-primary';
+  finish.dataset.composeAction = 'collect-finish';
+  finish.append(wordsSpan('compose.collect.finish'));
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.tabIndex = -1;
+  cancel.className = 'compose-btn';
+  cancel.dataset.composeAction = 'collect-cancel';
+  cancel.append(wordsSpan('compose.collect.cancel'));
+  row.append(words, finish, cancel);
+  return row;
+}
+
+function renderCollectRow() {
+  if (!barCollectEl) return;
+  barCollectEl.hidden = !collecting.active;
+  const words = collecting.full ? t('compose.collect.full', { count: String(collecting.count) }) : plural('compose.collect.counting', collecting.count);
+  barCollectEl.querySelector('#compose-collect-words').textContent = words;
+}
+
+/** The screen locked (`raff://collect-ended`): the collected pieces leave the
+ *  panel's memory too, as the collection left Rust's — from the composition
+ *  and from a review open on it. */
+export function forgetCollected() {
+  const gone = composition.removeWhere((entry) => entry.kind === 'collected');
+  syncCollecting({ active: false, count: 0 });
+  if (gone > 0 && review?.mode === 'composition' && composition.size === 0) closeReview();
+  return gone;
+}
+
+/** «ابدأ التجميع»: from now on every copy رفّ may keep is collected too. */
+export async function startCollecting() {
+  try {
+    syncCollecting(await api.collectStart());
+    showToast(t('compose.collect.started'), ACCESS_TOAST_MS);
+    return true;
+  } catch (err) {
+    showToast(errorMessage(err), PIN_TOAST_MS, 'error');
+    return false;
+  }
+}
+
+/** «أنهِ التجميع»: the pieces join the composition, in the order copied, and
+ *  the review opens on it. */
+export async function finishCollecting() {
+  let pieces;
+  try {
+    pieces = await api.collectFinish();
+  } catch (err) {
+    showToast(errorMessage(err), PIN_TOAST_MS, 'error');
+    return false;
+  }
+  syncCollecting({ active: false, count: 0 });
+  const added = composition.add(...(pieces ?? []).map(collectedEntry));
+  if (added === 0) {
+    showToast(t('compose.collect.nothing'));
+    return false;
+  }
+  return openReview('composition');
+}
+
+/** «ألغِ التجميع»: the collection alone goes; history keeps its own. */
+export async function cancelCollecting() {
+  try {
+    await api.collectCancel();
+  } catch (err) {
+    showToast(errorMessage(err), PIN_TOAST_MS, 'error');
+    return false;
+  }
+  syncCollecting({ active: false, count: 0 });
+  showToast(t('compose.collect.cancelled'));
+  return true;
 }
 
 // ─── The review: order and shape, then one paste ──────────────────────────
@@ -462,7 +603,15 @@ function buildReview() {
   copy.append(wordsSpan('compose.review.copy'));
   const cancel = el('button', 'compose-btn', { type: 'button', 'data-review': 'cancel', 'aria-keyshortcuts': 'Escape' });
   cancel.append(wordsSpan('compose.review.cancel'), keysBdi('esc'));
-  actions.append(paste, copy, cancel);
+  // «أرسل إلى طابور» (06): each entry one value of a queue rack.
+  const queueSelect = el('select', 'select compose-queue-select', {
+    id: 'compose-queue-select',
+    'data-i18n-attrs': 'aria-label=compose.queue.choose',
+    'aria-label': t('compose.queue.choose'),
+  });
+  const queue = el('button', 'compose-btn', { type: 'button', 'data-review': 'queue', id: 'compose-queue-send' });
+  queue.append(wordsSpan('compose.queue.send'));
+  actions.append(paste, copy, queueSelect, queue, cancel);
 
   card.append(title, note, list, tools, formats, outLabel, out, actions);
   reviewEl.append(card);
@@ -491,6 +640,9 @@ function buildReview() {
         return;
       case 'copy':
         void finishReview('copy');
+        return;
+      case 'queue':
+        void sendToQueue();
         return;
       case 'cancel':
         closeReview();
@@ -568,6 +720,7 @@ function syncReview() {
   for (const radio of reviewEl.querySelectorAll('input[name="compose-format"]')) radio.checked = radio.value === chosenFormat;
   const separator = reviewEl.querySelector('#compose-separator');
   if (separator.value !== chosenSeparator) separator.value = chosenSeparator;
+  syncQueueChoice();
   reviewEl.querySelector('#compose-review-out').textContent = reviewResult();
 }
 
@@ -631,6 +784,61 @@ export function closeReview() {
   reviewHandle = null;
 }
 
+/** The queue racks the review offers, the chosen one kept while it lasts. */
+function syncQueueChoice() {
+  const send = reviewEl.querySelector('#compose-queue-send');
+  const select = reviewEl.querySelector('#compose-queue-select');
+  let queues = [];
+  try {
+    queues = queueRacks();
+  } catch {
+    queues = [];
+  }
+  send.hidden = queues.length === 0;
+  select.hidden = queues.length === 0;
+  const chosen = select.value;
+  select.replaceChildren(
+    ...queues.map((rack) => {
+      const option = document.createElement('option');
+      option.value = String(rack.n);
+      option.textContent = rackName(rack.n);
+      return option;
+    })
+  );
+  if (queues.some((rack) => String(rack.n) === chosen)) select.value = chosen;
+}
+
+/** The entries, each one value, added to the chosen queue all together or
+ *  not at all (`add_to_queue`). Nothing enters history. */
+export async function sendToQueue(n = Number(reviewEl?.querySelector('#compose-queue-select')?.value)) {
+  if (!review || !Number.isInteger(n) || n < 1) return false;
+  const entries = review.list.entries.filter((entry) => String(entry.text).trim().length > 0);
+  const values = entries.map((entry) => String(entry.text).trim());
+  if (values.length === 0) return false;
+  const mode = review.mode;
+  // Rust asks the rows they came from whether they are kept in memory alone.
+  const from = [...new Set(entries.map((entry) => entry.sourceId).filter(Boolean))];
+  const memory = entries.some((entry) => entry.memory === true);
+  try {
+    await api.addToQueue(n, values, null, { from, memory });
+  } catch (err) {
+    const code = String(err);
+    const words =
+      code === 'raff/memory-only-rack'
+        ? t('compose.queue.memoryOnly', { rack: rackName(n) })
+        : code === 'raff/queue-room' || code === 'raff/queue-full' || code === 'raff/batch-invalid'
+          ? t('compose.queue.noRoom', { rack: rackName(n), count: String(values.length) })
+          : errorMessage(err);
+    showToast(words, ACCESS_TOAST_MS, 'error');
+    return false;
+  }
+  closeReview();
+  showToast(plural('compose.queue.sent', values.length, { rack: rackName(n) }));
+  if (mode === 'composition') composition.clear();
+  else deps.clearPicks();
+  return true;
+}
+
 async function finishReview(how) {
   if (!review) return;
   const text = reviewResult();
@@ -642,7 +850,7 @@ async function finishReview(how) {
 
 /** Tab stays inside the review while it is open. */
 function trapTab(e) {
-  const focusables = [...reviewEl.querySelectorAll('button:not(:disabled), input')].filter(
+  const focusables = [...reviewEl.querySelectorAll('button:not(:disabled), input, select')].filter(
     (node) => !node.hidden && !(node.type === 'radio' && !node.checked)
   );
   if (focusables.length === 0) return;
@@ -762,6 +970,27 @@ function registerComposeActions(target) {
     run: () => openReview('composition'),
   });
   target.registerAction({
+    id: 'compose:collect-start',
+    group: 'compose',
+    label: 'compose.action.collectStart',
+    applies: () => !collecting.active,
+    run: () => startCollecting(),
+  });
+  target.registerAction({
+    id: 'compose:collect-finish',
+    group: 'compose',
+    label: 'compose.action.collectFinish',
+    applies: () => collecting.active,
+    run: () => finishCollecting(),
+  });
+  target.registerAction({
+    id: 'compose:collect-cancel',
+    group: 'compose',
+    label: 'compose.action.collectCancel',
+    applies: () => collecting.active,
+    run: () => cancelCollecting(),
+  });
+  target.registerAction({
     id: 'compose:clear',
     group: 'compose',
     label: 'compose.action.clear',
@@ -796,6 +1025,13 @@ export function installCompose(bound = {}) {
   renderBar();
   registerComposeActions(registry);
   window.addEventListener('keydown', composeKey, true);
+  // The collection lives in Rust; the bar follows what it says.
+  void Promise.resolve(on('raff://collect', (event) => syncCollecting(event?.payload))).catch(() => {});
+  void Promise.resolve(on('raff://collect-ended', () => forgetCollected())).catch(() => {});
+  void Promise.resolve()
+    .then(() => api.collectState())
+    .then(syncCollecting)
+    .catch(() => {});
   onLanguageChange(() => {
     renderBar();
     syncReview();
