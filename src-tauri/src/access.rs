@@ -242,7 +242,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 10] = [
+        const SOURCES: [&str; 12] = [
             include_str!("commands.rs"),
             include_str!("transforms_store.rs"),
             include_str!("report.rs"),
