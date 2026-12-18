@@ -284,9 +284,9 @@ body {
 
 .legend-glyph {
   order: 2;
-  /* The menu-bar glyph at 1.5×: «الطائر الحائم», 20 × 16 pt. */
-  width: 30px;
-  height: 24px;
+  /* The menu-bar glyph at 1.5×: «المستندة», 18 × 18 pt. */
+  width: 27px;
+  height: 27px;
   flex: none;
   background: var(--ink);
   -webkit-mask: url('assets/brand/menubar.svg') center / contain no-repeat;

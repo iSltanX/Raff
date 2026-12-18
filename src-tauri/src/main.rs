@@ -6,7 +6,6 @@
 
 mod access;
 mod backup;
-mod bird;
 mod chord;
 mod commands;
 mod consent;
@@ -485,8 +484,8 @@ fn main() {
             i18n::retitle_windows(&handle);
             startup_trace::mark("panel_init_done");
             // So the icon is truthful from the first frame, not from whenever
-            // something first happens to ask: the bird starts in the state
-            // known at launch rather than flying to it.
+            // something first happens to ask: the glyph starts in the state
+            // known at launch.
             tray::note_permission(macos::ax_trusted());
             tray::note_capture_enabled(capture_enabled);
             tray::note_racks_enabled(racks_enabled);

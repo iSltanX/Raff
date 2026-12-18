@@ -4,12 +4,11 @@
 //   src/assets/brand/mark*.svg            the word, and its two halves as masks
 //       (the word without its shadda, and the shadda); mark-micro-* carries
 //       the same drawing to the panel's footer;
-//   src/assets/brand/menubar*.svg         the menu-bar glyph «الطائر الحائم»,
-//       four 20 × 16 pt template states at rest — capturing (hovering),
-//       paused (landed), off (landed, faded, slashed), fault (tilted, «!») —
-//       from scripts/bird-geometry.mjs, and src-tauri/icons/tray*.png from
-//       them; src-tauri/icons/bird-ref/, the poses and the motion
-//       (scripts/bird-motion.mjs) the native renderer is tested against;
+//   src/assets/brand/menubar*.svg         the menu-bar glyph «المستندة» (ج٣),
+//       four 18 × 18 pt template states — capturing, paused (‖), off (slashed),
+//       fault («!») — and src-tauri/icons/tray*.png from them; and
+//       src-tauri/icons/tray-motion/, the frames of a rack's copy (the card
+//       stands up) and paste (the nuqta lifts), which tray.rs plays;
 //   src/assets/app-icon/raff-app-icon.svg the flat 1024 master, a copy of
 //       docs/brand/assets/app-icon.svg: a teal/50 plate, the word in ink and
 //       its shadda in teal. No shadow of its own;
@@ -28,8 +27,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as brand from './brand-geometry.mjs';
-import * as bird from './bird-geometry.mjs';
-import { timelinesJson } from './bird-motion.mjs';
 
 const MASTER_SVG = 'src/assets/app-icon/raff-app-icon.svg';
 const MASTER = 'src/assets/app-icon/raff-app-icon-1024.png';
@@ -53,8 +50,8 @@ write('src/assets/brand/mark-base.svg', brand.markBaseSvg());
 write('src/assets/brand/mark-card.svg', brand.markCardSvg());
 write('src/assets/brand/mark-micro-base.svg', brand.markBaseSvg());
 write('src/assets/brand/mark-micro-card.svg', brand.markCardSvg());
-for (const { pose, svg } of Object.values(bird.STATES)) {
-  write(`src/assets/brand/${svg}`, `${bird.birdSvg(pose)}\n`);
+for (const [state, { svg }] of Object.entries(brand.MENUBAR_STATES)) {
+  write(`src/assets/brand/${svg}`, brand.menubarSvg({ state }));
 }
 write(MASTER_SVG, brand.appIconSvg());
 write('src/assets/brand/icon-layer-word.svg', brand.iconLayerSvg('word'));
@@ -92,22 +89,22 @@ try {
   rmSync(join(iconset, '..'), { recursive: true, force: true });
 }
 
-// AppKit derives every menu-bar appearance from these alpha masks: 40 × 32,
-// @2x of the 20 × 16 pt glyph. tray.rs draws the frames between them at run
-// time; these are its resting states and its fallback.
-const birdPng = (svg) => new Resvg(svg).render().asPng();
-for (const { svg, png: out } of Object.values(bird.STATES)) {
-  writeFileSync(`src-tauri/icons/${out}`, birdPng(readFileSync(`src/assets/brand/${svg}`, 'utf8')));
-  console.log(`src-tauri/icons/${out} (40px)`);
+// AppKit derives every menu-bar appearance from these alpha masks: 36 × 36,
+// @2x of the 18 × 18 pt glyph.
+const glyphPng = (svg) => png(svg, brand.MENUBAR.width * brand.MENUBAR.scale);
+for (const { svg, png: out } of Object.values(brand.MENUBAR_STATES)) {
+  writeFileSync(`src-tauri/icons/${out}`, glyphPng(readFileSync(`src/assets/brand/${svg}`, 'utf8')));
+  console.log(`src-tauri/icons/${out} (36px)`);
 }
-// The references src-tauri/src/bird.rs is tested against: each pose rendered
-// by resvg, the poses' values, and every frame of the motion at 60 fps.
-mkdirSync('src-tauri/icons/bird-ref', { recursive: true });
-for (const [name, pose] of Object.entries(bird.REF_POSES)) {
-  writeFileSync(`src-tauri/icons/bird-ref/${name}.png`, birdPng(bird.birdSvg(pose)));
-}
-write('src-tauri/icons/bird-ref/poses.json', bird.posesJson());
-write('src-tauri/icons/bird-ref/timelines.json', timelinesJson());
+rmSync('src-tauri/icons/bird-ref', { recursive: true, force: true });
+mkdirSync('src-tauri/icons/tray-motion', { recursive: true });
+brand.MOTION.copy.lean.forEach((lean, k) => {
+  writeFileSync(`src-tauri/icons/tray-motion/copy-${k + 1}.png`, glyphPng(brand.menubarSvg({ lean })));
+});
+brand.MOTION.paste.lift.forEach((lift, k) => {
+  writeFileSync(`src-tauri/icons/tray-motion/paste-${k + 1}.png`, glyphPng(brand.menubarSvg({ lift })));
+});
+console.log(`src-tauri/icons/tray-motion/ (${brand.MOTION.frames * 2} frames)`);
 
 render('src/assets/brand/icon-layer-word.svg', 1024, 'src-tauri/icon-composer/AppIcon.icon/Assets/word.png');
 render('src/assets/brand/icon-layer-shadda.svg', 1024, 'src-tauri/icon-composer/AppIcon.icon/Assets/shadda.png');

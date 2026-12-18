@@ -25,10 +25,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_nspanel::{ManagerExt, WebviewWindowExt};
 
-use crate::bird::Cue;
 use crate::i18n::{t, tf};
 use crate::macos;
 use crate::rack_session::{Event, Why};
+use crate::tray::Cue;
 
 pub const HUD_LABEL: &str = "hud";
 const WIDTH: f64 = 300.0;

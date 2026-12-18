@@ -6,17 +6,18 @@
   packs background.tiff, which scripts/dmg-layout.mjs puts in the DMG.
   Colours, fonts and the word come from the app itself (src/).
 
-  The word «رفّ» sits at the top, quiet, as decoration. Finder draws Raff.app
-  on the left and the Applications link on the right (dmg-layout.mjs), with an
-  arrow between them, and the instruction under them in both languages. The
-  Gatekeeper line keeps what a first launch may need.
+  Finder draws Raff.app on the left and the Applications link on the right
+  (dmg-layout.mjs), with an arrow between them, and the instruction under them
+  in both languages. No word is drawn beside the icon: the icon carries the
+  Arabic word itself (BRAND §8, 18/12/2026). The Gatekeeper line keeps what a
+  first launch may need.
 
   Light only: Finder takes one background picture, never one per appearance,
   and draws such a window light with dark labels even in Dark Mode (seen in
   Finder on macOS 27, 2026-10-22). Finder also draws a soft shadow round
   every icon, so the window is a step darker than the icon's light plate
-  (--brand-ground, neutral 200, 1.39:1). The word and the arrow are a step
-  darker again (--brand-tone, neutral 300), and a dark label reads on both.
+  (--brand-ground, neutral 200, 1.39:1). The arrow is a step darker again
+  (--brand-tone, neutral 300), and a dark label reads on the window.
 -->
 <html lang="ar" dir="rtl" data-appearance="light">
 <head>
@@ -33,28 +34,18 @@
   }
   .abs { position: absolute; }
 
-  /* The word, 54 pt tall: the app's two masks, both in one quiet tone. */
-  .word { left: 286.79px; top: 34px; width: 86.43px; height: 54px; }
-  .word span { position: absolute; inset: 0; background: var(--brand-tone);
-    -webkit-mask: var(--mask) 0 0 / 100% 100% no-repeat;
-    mask: var(--mask) 0 0 / 100% 100% no-repeat; }
-  .word .word-base { --mask: url('../../src/assets/brand/mark-base.svg'); }
-  .word .word-shadda { --mask: url('../../src/assets/brand/mark-card.svg'); }
-
   /* The drag, left to right at the icons' centre line. */
-  .shaft { left: 268px; top: 195px; width: 116px; height: 2px; background: var(--brand-tone); }
-  .head { left: 382px; top: 189px; width: 0; height: 0; border-block: 7px solid transparent; border-left: 10px solid var(--brand-tone); }
+  .shaft { left: 268px; top: 171px; width: 116px; height: 2px; background: var(--brand-tone); }
+  .head { left: 382px; top: 165px; width: 0; height: 0; border-block: 7px solid transparent; border-left: 10px solid var(--brand-tone); }
 
   .line { left: 40px; width: 580px; text-align: center; }
-  .instruction { top: 318px; font: 400 13px/20px var(--font-ar); color: var(--ink-2); }
+  .instruction { top: 286px; font: 400 13px/20px var(--font-ar); color: var(--ink-2); }
   .instruction .en { font-family: var(--font-latin); }
-  .gatekeeper { top: 356px; font: 400 11.5px/18px var(--font-ar); color: var(--ink-2); }
+  .gatekeeper { top: 352px; font: 400 11.5px/18px var(--font-ar); color: var(--ink-2); }
   bdi { font-family: var(--font-latin); }
 </style>
 </head>
 <body>
-  <div class="abs word"><span class="word-base"></span><span class="word-shadda"></span></div>
-
   <div class="abs shaft"></div>
   <div class="abs head"></div>
 
