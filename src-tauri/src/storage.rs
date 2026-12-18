@@ -92,6 +92,8 @@ pub const MAX_QUEUE: usize = 20;
 /// to `MAX_QUEUE` and pastes them first to last; a temporary one is never
 /// written to disk and empties by itself. A locked one (المرحلة ١٣ب) holds one
 /// thing sealed under this Mac's Secure Enclave, and opens with its owner.
+/// A temporary queue (3.2) is a queue kept in memory alone, emptied as a
+/// temporary rack is (`rack_queue.rs`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum RackKind {
@@ -100,7 +102,13 @@ pub enum RackKind {
     Queue,
     Temporary,
     Locked,
+    TemporaryQueue,
 }
+
+/// The longest name a rack takes (3.2), in characters.
+pub const RACK_NAME_MAX: usize = 40;
+/// The longest symbol a rack takes: an emoji and its joiners.
+pub const RACK_SYMBOL_MAX: usize = 8;
 
 /// One rack's two shortcuts, as accelerators (`ctrl+alt+1`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -155,6 +163,18 @@ pub struct RackSettings {
     /// asking, still sealed. Not in `RackPatch`: turning it off takes the
     /// owner's confirmation, so only `set_locked_confirm` changes it.
     pub locked_confirm: bool,
+    /// Rack N's name at N − 1 (3.2): empty, or absent, is its number alone.
+    /// Not written while every rack has none, so a file without them — any
+    /// before 3.2 — reads as it always did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    /// Rack N's symbol at N − 1, shown before its name; empty is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<String>,
+    /// «كرّر الطابور» for rack N at N − 1 (3.2): a queue that goes back to
+    /// its first after its last. Read for a queue rack alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<bool>,
 }
 
 impl Default for RackSettings {
@@ -171,6 +191,9 @@ impl Default for RackSettings {
             clear_on_restart: false,
             chord: true,
             locked_confirm: true,
+            names: Vec::new(),
+            symbols: Vec::new(),
+            loops: Vec::new(),
         }
     }
 }
@@ -183,6 +206,34 @@ impl RackSettings {
             .and_then(|i| self.kinds.get(i))
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Rack `n`'s name (from 1), trimmed; `None` where it has none.
+    pub fn name_for(&self, n: u8) -> Option<&str> {
+        Self::at(&self.names, n)
+    }
+
+    /// Rack `n`'s symbol (from 1), trimmed; `None` where it has none.
+    pub fn symbol_for(&self, n: u8) -> Option<&str> {
+        Self::at(&self.symbols, n)
+    }
+
+    /// Whether rack `n` repeats its queue: on, and a queue.
+    pub fn loops_for(&self, n: u8) -> bool {
+        self.kind_for(n) == RackKind::Queue
+            && usize::from(n)
+                .checked_sub(1)
+                .and_then(|i| self.loops.get(i))
+                .copied()
+                .unwrap_or(false)
+    }
+
+    fn at(list: &[String], n: u8) -> Option<&str> {
+        usize::from(n)
+            .checked_sub(1)
+            .and_then(|i| list.get(i))
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
     }
 
     /// Rack `n`'s shortcuts (from 1), or the defaults where none are stored.
@@ -218,13 +269,25 @@ impl RackSettings {
                 .all(|keys| reads(&keys.copy) && reads(&keys.paste))
             && self.kinds.len() <= usize::from(MAX_RACKS)
             && (1..=1440).contains(&self.temporary_minutes)
-            && bundle_ids_sound(&self.no_restore_apps);
+            && bundle_ids_sound(&self.no_restore_apps)
+            && labels_sound(&self.names, RACK_NAME_MAX)
+            && labels_sound(&self.symbols, RACK_SYMBOL_MAX)
+            && self.loops.len() <= usize::from(MAX_RACKS);
         if sound {
             Ok(())
         } else {
             Err(invalid)
         }
     }
+}
+
+/// The racks' names or symbols (3.2): one per rack at most, each within
+/// `max` characters and with no control character.
+fn labels_sound(list: &[String], max: usize) -> bool {
+    list.len() <= usize::from(MAX_RACKS)
+        && list
+            .iter()
+            .all(|label| label.chars().count() <= max && !label.chars().any(char::is_control))
 }
 
 /// A list of bundle ids as Settings keeps them: at most 128, each 1–255
@@ -284,6 +347,9 @@ pub struct RackPatch {
     pub temporary_minutes: Option<u16>,
     pub clear_on_restart: Option<bool>,
     pub chord: Option<bool>,
+    pub names: Option<Vec<String>>,
+    pub symbols: Option<Vec<String>>,
+    pub loops: Option<Vec<bool>>,
 }
 
 impl RackPatch {
@@ -318,6 +384,15 @@ impl RackPatch {
         }
         if let Some(value) = self.chord {
             next.chord = value;
+        }
+        if let Some(value) = self.names {
+            next.names = value;
+        }
+        if let Some(value) = self.symbols {
+            next.symbols = value;
+        }
+        if let Some(value) = self.loops {
+            next.loops = value;
         }
         next
     }
@@ -5336,6 +5411,9 @@ mod tests {
                 // No patch turns it off (`set_locked_confirm` does): the
                 // patch below carries it, and it stays on.
                 locked_confirm: true,
+                names: vec!["التوقيع".into()],
+                symbols: vec!["✍️".into()],
+                loops: vec![true],
             },
             language: crate::i18n::Language::En,
             settings_recovered: false,

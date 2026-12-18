@@ -85,14 +85,36 @@ impl HudMessage {
 
 /// The HUD's words for a rack event, or `None` for one it does not show.
 pub fn message(event: &Event) -> Option<HudMessage> {
+    message_as(event, &Named::default())
+}
+
+/// What the HUD knows of a rack beyond the event (3.2): what it is called,
+/// and a repeating queue's place after the paste.
+#[derive(Default)]
+pub struct Named {
+    /// «2 · الردود»; the number alone when empty.
+    pub label: String,
+    /// «1 من 3»: the value just pasted, and how many the queue repeats.
+    pub round: Option<(usize, usize)>,
+}
+
+/// `message`, with the rack called by its name.
+pub fn message_as(event: &Event, named: &Named) -> Option<HudMessage> {
+    let label = |n: &u8| {
+        if named.label.is_empty() {
+            n.to_string()
+        } else {
+            named.label.clone()
+        }
+    };
     match event {
         Event::Copied { n, glimpse, left } => Some(HudMessage {
             tone: "ok",
             action: "copy",
             rack: *n,
             title: match left {
-                Some(count) => tf("hud.copied_count", &[("n", n), ("count", count)]),
-                None => tf("hud.copied", &[("n", n)]),
+                Some(count) => tf("hud.copied_count", &[("n", &label(n)), ("count", count)]),
+                None => tf("hud.copied", &[("n", &label(n))]),
             },
             detail: glimpse.clone(),
         }),
@@ -100,9 +122,16 @@ pub fn message(event: &Event) -> Option<HudMessage> {
             tone: "ok",
             action: "paste",
             rack: *n,
-            title: match left {
-                Some(count) => tf("hud.pasted_count", &[("n", n), ("count", count)]),
-                None => tf("hud.pasted", &[("n", n)]),
+            title: match (named.round, left) {
+                // A repeating queue: its place and its mark, never «بقي».
+                (Some((place, total)), _) => tf(
+                    "racks.loop.pasted",
+                    &[("n", &label(n)), ("place", &place), ("total", &total)],
+                ),
+                (None, Some(count)) => {
+                    tf("hud.pasted_count", &[("n", &label(n)), ("count", count)])
+                }
+                (None, None) => tf("hud.pasted", &[("n", &label(n))]),
             },
             detail: glimpse.clone(),
         }),
@@ -114,7 +143,7 @@ pub fn message(event: &Event) -> Option<HudMessage> {
             },
             action: if *paste { "paste" } else { "copy" },
             rack: *n,
-            title: why.say(),
+            title: why.say_as(&|m| if m == *n { label(&m) } else { m.to_string() }),
             detail: String::new(),
         }),
         Event::PanelKey { .. } => None,
@@ -153,7 +182,24 @@ pub fn on_rack_event(app: &AppHandle, event: Event) {
             return;
         }
     }
-    if let Some(message) = message(&event) {
+    let named = {
+        let state = app.state::<crate::AppState>();
+        let n = match &event {
+            Event::Copied { n, .. } | Event::Pasted { n, .. } | Event::Failed { n, .. } => *n,
+            Event::PanelKey { n, .. } => *n,
+        };
+        // A repeating queue's place has moved on: the value just pasted is
+        // the one before it.
+        let round = matches!(event, Event::Pasted { .. })
+            .then(|| state.racks.loop_place(n))
+            .flatten()
+            .map(|(next, total)| ((next + total - 2) % total + 1, total));
+        Named {
+            label: state.racks.label(n),
+            round,
+        }
+    };
+    if let Some(message) = message_as(&event, &named) {
         let name_only = {
             let state = app.state::<crate::AppState>();
             let on = crate::lock_store(&state.store)
@@ -483,5 +529,47 @@ mod tests {
         assert!(production.contains("set_style_mask(NON_ACTIVATING)"));
         assert!(!production.contains("make_key"));
         assert!(!production.contains(".show()"));
+    }
+
+    /// A rack is called by its name (3.2), and a repeating queue says its
+    /// place and its mark, never how many are left.
+    #[test]
+    fn a_named_rack_and_a_repeating_queue_are_said_as_such() {
+        let named = Named {
+            label: "2 · الردود".into(),
+            round: Some((1, 3)),
+        };
+        let pasted = message_as(
+            &Event::Pasted {
+                n: 2,
+                glimpse: "x".into(),
+                left: Some(3),
+            },
+            &named,
+        )
+        .unwrap();
+        assert!(pasted.title.contains("2 · الردود"), "{}", pasted.title);
+        assert!(pasted.title.contains('↻'), "{}", pasted.title);
+        let failed = message_as(
+            &Event::Failed {
+                paste: true,
+                n: 2,
+                why: Why::Empty(2),
+            },
+            &Named {
+                label: "2 · الردود".into(),
+                round: None,
+            },
+        )
+        .unwrap();
+        assert!(failed.title.contains("2 · الردود"), "{}", failed.title);
+        // Without a name: the number, as before.
+        let plain = message(&Event::Copied {
+            n: 4,
+            glimpse: String::new(),
+            left: None,
+        })
+        .unwrap();
+        assert!(plain.title.contains('4'));
     }
 }

@@ -26,6 +26,8 @@ pub enum Mode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub n: u8,
+    /// What the rack is called (3.2): «2 · الردود», or its number.
+    pub label: String,
     pub filled: bool,
     /// What VoiceOver says of its content (40 characters, `GLIMPSE`).
     pub glimpse: String,
@@ -80,18 +82,19 @@ impl Open {
             "switcher.position",
             &[("place", &place), ("total", &filled.len())],
         );
-        let glimpse = self
-            .cards
-            .iter()
-            .find(|c| c.n == n)
-            .map(|c| c.glimpse.as_str())
-            .unwrap_or("");
+        let card = self.cards.iter().find(|c| c.n == n);
+        let glimpse = card.map(|c| c.glimpse.as_str()).unwrap_or("");
+        let label = card.map_or_else(|| n.to_string(), |c| c.label.clone());
         if self.name_only || glimpse.is_empty() {
-            tf("switcher.line", &[("n", &n), ("position", &position)])
+            tf("switcher.line", &[("n", &label), ("position", &position)])
         } else {
             tf(
                 "switcher.line_glimpse",
-                &[("n", &n), ("glimpse", &glimpse), ("position", &position)],
+                &[
+                    ("n", &label),
+                    ("glimpse", &glimpse),
+                    ("position", &position),
+                ],
             )
         }
     }
@@ -184,7 +187,10 @@ impl Machine {
         };
         match open.cards.iter().find(|c| c.n == n) {
             Some(card) if card.filled => open.choose(n),
-            Some(_) => Outcome::Say(crate::i18n::tf("switcher.empty_rack", &[("n", &n)])),
+            Some(card) => Outcome::Say(crate::i18n::tf(
+                "switcher.empty_rack",
+                &[("n", &card.label)],
+            )),
             None => Outcome::Nothing,
         }
     }
@@ -351,6 +357,7 @@ fn card(view: &RackView) -> Card {
     let locked = view.kind == crate::storage::RackKind::Locked;
     Card {
         n: view.n,
+        label: crate::rack_queue::label_text(view.n, view.name.as_deref(), view.symbol.as_deref()),
         filled: view.item.is_some(),
         // A locked rack is said as one, never by what it holds.
         glimpse: match &view.item {
@@ -710,6 +717,11 @@ mod tests {
             queued: 1,
             expires_at: None,
             seal_state: Some("ok"),
+            name: None,
+            symbol: None,
+            looping: false,
+            position: None,
+            can_restore: false,
             item: Some(RackItemView {
                 kind: crate::storage::ItemKind::Text,
                 text: crate::racks::LOCKED_GLIMPSE.into(),
@@ -728,6 +740,7 @@ mod tests {
             .enumerate()
             .map(|(i, f)| Card {
                 n: i as u8 + 1,
+                label: (i + 1).to_string(),
                 filled: *f,
                 glimpse: if *f {
                     format!("محتوى {}", i + 1)

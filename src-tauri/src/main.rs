@@ -24,6 +24,7 @@ mod paste;
 mod pb_snapshot;
 mod rack_disk;
 mod rack_locked;
+mod rack_queue;
 mod rack_session;
 mod rack_wipe;
 mod racks;
@@ -368,6 +369,10 @@ fn main() {
             racks::seal_onto_rack,
             racks::set_locked_confirm,
             rack_session::paste_from_rack,
+            rack_queue::get_queue,
+            rack_queue::get_queue_text,
+            rack_queue::edit_queue,
+            rack_queue::add_to_queue,
             hotkeys::check_hotkey,
             switcher::switcher_key,
         ])

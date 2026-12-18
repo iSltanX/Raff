@@ -255,12 +255,17 @@ const COPY_TAG: isize = 100;
 
 /// A rack item's title: «الصق من الرفّ ن» or «انسخ إلى الرفّ ن».
 fn rack_title(paste: bool, n: u8) -> String {
+    rack_title_as(paste, &n.to_string())
+}
+
+/// The same for a rack called `label` (3.2): «الصق من الرفّ 2 · الردود».
+fn rack_title_as(paste: bool, label: &str) -> String {
     let key = if paste {
         "tray.rack.paste"
     } else {
         "tray.rack.copy"
     };
-    tf(key, &[("n", &n)])
+    tf(key, &[("n", &label)])
 }
 
 /// A rack item's tag, as `rack_of_tag` reads it back.
@@ -978,7 +983,7 @@ fn refresh_menu(items: &MenuItems) {
 /// «الرفوف» as the settings have them: hidden when off, the racks in use
 /// shown, and a paste from an empty one disabled — it would only say so.
 fn refresh_racks(items: &MenuItems) {
-    let (enabled, count, holds) = APP
+    let (enabled, count, holds, labels) = APP
         .get()
         .map(|app| {
             let state = app.state::<crate::AppState>();
@@ -989,16 +994,37 @@ fn refresh_racks(items: &MenuItems) {
             let holds: Vec<bool> = (1..=crate::storage::MAX_RACKS)
                 .map(|n| state.racks.holds(n))
                 .collect();
-            (enabled, count, holds)
+            // Each rack by its name too (3.2): renamed, the menu follows.
+            let labels: Vec<String> = (1..=crate::storage::MAX_RACKS)
+                .map(|n| state.racks.label(n))
+                .collect();
+            (enabled, count, holds, labels)
         })
-        .unwrap_or((false, 0, Vec::new()));
+        .unwrap_or((false, 0, Vec::new(), Vec::new()));
     let (hidden, rows) = rack_rows(enabled, count, &holds);
     items.racks.setHidden(hidden);
-    for ((paste, copy), (shown, holds)) in items.rack_paste.iter().zip(&items.rack_copy).zip(rows) {
+    for (i, ((paste, copy), (shown, holds))) in items
+        .rack_paste
+        .iter()
+        .zip(&items.rack_copy)
+        .zip(rows)
+        .enumerate()
+    {
+        if let Some(label) = labels.get(i) {
+            set_title_if(paste, &rack_title_as(true, label));
+            set_title_if(copy, &rack_title_as(false, label));
+        }
         paste.setHidden(!shown);
         copy.setHidden(!shown);
         paste.setEnabled(holds);
         copy.setEnabled(true);
+    }
+}
+
+/// A menu item's title, written only when it changed.
+fn set_title_if(item: &NSMenuItem, title: &str) {
+    if item.title().to_string() != title {
+        item.setTitle(&NSString::from_str(title));
     }
 }
 
