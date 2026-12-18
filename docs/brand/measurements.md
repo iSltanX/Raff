@@ -104,7 +104,7 @@ Each path below is the source path byte for byte, under a uniform positive scale
 | shadda-mono-dark.svg | 1 | 1 | — |
 | shadda-mono-light.svg | 1 | 1 | — |
 
-board.html: 56 inline SVGs, 219 source paths, all checked the same way.
+board.html: 54 inline SVGs, 217 source paths, all checked the same way.
 
 ## 5. التباين · Contrast (WCAG 2.2)
 
@@ -150,4 +150,4 @@ board.html: 56 inline SVGs, 219 source paths, all checked the same way.
 
 ## النتيجة · Result
 
-✓ All checks pass: 83 SVGs, 28 colour steps, 37 pairs.
+✓ All checks pass: 81 SVGs, 28 colour steps, 37 pairs.

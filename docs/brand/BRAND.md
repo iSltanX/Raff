@@ -14,7 +14,7 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 ## القرارات المعتمدة · Approved decisions (18/12/2026)
 
 1. الموازنة (ب): الإنجليزي ×0.9549. · Balance B: the English at ×0.9549.
-2. أيقونة شريط القوائم: الشدة وحدها قالبًا، بدل «الطائر الحائم»، والتطبيق في المرحلة 3.3. · Menu-bar icon: the shadda alone as a template, replacing the «hovering bird»; applied in phase 3.3.
+2. أيقونة شريط القوائم: «المستندة» (ج٣، §5)، بدل «الطائر الحائم». حلّت محل قرار «الشدة وحدها» بعد جولتين من الاتجاهات. · Menu-bar icon: «al-Mustanida» (ج٣, §5), replacing the «hovering bird»; it supersedes «the shadda alone» after two rounds of directions.
 3. الإنجليزي بالحبر وحده في النسخة الملونة، بلا لمسة فيروزية. · The English in ink only in the colour version, with no teal touch.
 4. الدرجات الست الجديدة تُضاف إلى `src/tokens.css` في المرحلة 3.3، لا الآن. · The six new colour steps join `src/tokens.css` in phase 3.3, not now.
 5. قاعدة الأيقونة والشعار (§8). · The icon-and-word rule (§8).
@@ -50,7 +50,7 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 الإنجليزي بالحبر وحده في كل النسخ: الشدة للعربي وحده.
 
 ### ٥. الشدة عنصرًا مستقلًا
-- **أيقونة صغيرة**: أدنى عرض 8 px (خط 1.5 px)، و1.3 mm طباعة. وفي شريط القوائم بعرض 16 pt (ارتفاع 9.59 pt، وخط 3.3 pt).
+- **أيقونة صغيرة**: أدنى عرض 8 px (خط 1.5 px)، و1.3 mm طباعة.
 - **مؤشر**: بين 8 و16 px، بالفيروزي وحده. مؤشر واحد في المشهد، ولا يحل محل نص.
 - **علامة مائية**: لا تقل عن خُمس الضلع الأقصر، وتباينها مع أرضها ≤ 1.25:1.
 - مساحتها الآمنة نصف نقطة. لا تُدار ولا تُمط ولا تُحدَّد بخط، ولا توضع على حرف لاتيني.
@@ -69,7 +69,12 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 | عمودي | 26 × 27 px | 6.4 × 6.7 mm |
 | الشدة وحدها | 8 × 5 px | 1.3 × 0.8 mm |
 
-**شريط القوائم**: الكلمة لا تصلح له. فخط شدتها عند ارتفاع 16 pt يصير 1.05 pt، ويلزمها 23 pt لتبلغ 1.5 pt. لذلك الشدة وحدها هي أيقونة الشريط.
+**شريط القوائم**: الكلمة لا تصلح له. فخط شدتها عند ارتفاع 16 pt يصير 1.05 pt، ويلزمها 23 pt لتبلغ 1.5 pt. فرمز الشريط «المستندة» (ج٣، سلطان، 18/12/2026):
+- قالب بلون واحد على إطار 18 × 18 pt، يلوّنه macOS في الفاتح والداكن.
+- لوح الفاء بسماكة 2.5 pt وطرفه الأيمن صاعد مسندًا (ذيل الراء رفًّا)، ونقطة مربعة 3 pt عليه بفجوة نقطة، وبطاقة 3 pt تميل 15° فتستند إلى المسند.
+- الحالات: يلتقط (الرمز كاملًا)، موقوف (شارة ‖ في الركن)، متوقف (خط مائل بفجوة)، عطل (شارة «!»).
+- الحركة: نسخ إلى رفّ تُقيم البطاقة، ولصق منه يرفع النقطة، في نصف ثانية، ولا حركة مع «تقليل الحركة».
+- مصدره `scripts/brand-geometry.mjs` (`menubarSvg`)، ويولّده `npm run icons`.
 
 ### ٧. الألوان («المدّ»)
 - الفيروزي على صبغة 200 وصفاء 0.089، وتنخفض صفاءته عند الطرفين ليبقى داخل sRGB.
@@ -123,7 +128,7 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 The English is ink only in every version: the shadda belongs to the Arabic alone.
 
 ### 5. The shadda on its own
-- **Small icon**: at least 8 px wide (1.5 px stroke), 1.3 mm in print. In the menu bar, 16 pt wide (9.59 pt tall, 3.3 pt stroke).
+- **Small icon**: at least 8 px wide (1.5 px stroke), 1.3 mm in print.
 - **Indicator**: 8–16 px, teal only. One per view, and it never replaces a label.
 - **Watermark**: at least a fifth of the shorter side, with contrast against its ground ≤ 1.25:1.
 - Clear space: half a nuqta. Never rotated, stretched or outlined, and never set on a Latin letter.
@@ -142,7 +147,12 @@ The English is ink only in every version: the shadda belongs to the Arabic alone
 | Vertical | 26 × 27 px | 6.4 × 6.7 mm |
 | Shadda alone | 8 × 5 px | 1.3 × 0.8 mm |
 
-**Menu bar**: the word does not fit. At 16 pt tall its shadda stroke is 1.05 pt, and it would need 23 pt to reach 1.5 pt. So the shadda alone is the menu-bar icon.
+**Menu bar**: the word does not fit. At 16 pt tall its shadda stroke is 1.05 pt, and it would need 23 pt to reach 1.5 pt. So the menu-bar glyph is «al-Mustanida» (ج٣, Sultan, 18/12/2026):
+- A one-colour template on an 18 × 18 pt frame, which macOS colours for light and dark.
+- The faa's plank, 2.5 pt thick, its right end rising into a bookend (the raa's tail as a shelf); a 3 pt square nuqta on it, a point clear; and a 3 pt card leaning 15° on the bookend.
+- States: capturing (whole), paused (a ‖ badge in the corner), off (slashed, with a gap), fault (a «!» badge).
+- Motion: a copy to a rack stands the card up, a paste from it lifts the nuqta, in half a second; none under Reduce Motion.
+- Its source is `scripts/brand-geometry.mjs` (`menubarSvg`); `npm run icons` writes it.
 
 ### 7. Colour («Al-Madd»)
 - Teal sits at hue 200, chroma 0.089, with the chroma lowered at the ends to stay inside sRGB.

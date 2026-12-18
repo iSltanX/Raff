@@ -1,8 +1,8 @@
 // «المدّ»: the approved word (18 December 2026). These are the decisions a
 // regression would pass through: every drawing is the source paths byte for
 // byte, the two halves share one frame, and the brand has one set of colours
-// in the generator and tokens.css. The menu-bar glyph is the bird still
-// (tests/menubar-bird.test.mjs).
+// in the generator and tokens.css. The menu-bar glyph has its own test
+// (tests/brand/menubar-glyph.test.mjs).
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

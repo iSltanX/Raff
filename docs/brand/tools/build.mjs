@@ -7,7 +7,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import * as L from './lib.mjs';
-import { squirclePath } from '../../../scripts/brand-geometry.mjs';
+import { menubarSvg, squirclePath } from '../../../scripts/brand-geometry.mjs';
 
 const { at, fmt, round } = L;
 const SRC = L.sources();
@@ -459,7 +459,11 @@ const welcome = (lang) => {
 
 const menubar = (theme) =>
   `<div class="mb mb-${theme}"><div class="mb-l"><span class="apple"></span><b>Finder</b><span>File</span><span>Edit</span><span>View</span></div>` +
-  `<div class="mb-r"><span class="mb-item sel" title="shadda, ${R.menuBar.shaddaWidthPt} pt">${inline(adaptive.shadda, 'mbi')}</span><span class="mb-item alt" title="word, 16 pt">${inline(adaptive.ar, 'mbw')}</span><span class="clock">Thu 9:41</span></div></div>`;
+  `<div class="mb-r"><span class="mb-item sel" title="«المستندة», 18 pt">${glyphImg(theme)}</span><span class="mb-item alt" title="word, 16 pt">${inline(adaptive.ar, 'mbw')}</span><span class="clock">Thu 9:41</span></div></div>`;
+// The menu-bar glyph (ج٣) is a template, not a logo: an image here, coloured
+// as AppKit would for the bar, so measure.mjs keeps to the logos.
+const glyphImg = (theme) =>
+  `<img class="mbi" alt="" src="data:image/svg+xml,${encodeURIComponent(menubarSvg().replaceAll('#000', hex(theme === 'light' ? 'neutral.950' : 'neutral.50')))}">`;
 
 const readmeHeader = (lang) =>
   `<div class="frame-wrap"><div class="frame readme" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><div class="rh-lock">${inline(adaptive.h)}</div><p class="rh-tag">${tagline[lang]}</p></div></div>`;
@@ -586,7 +590,7 @@ button.primary{font:700 13px var(--ff-ui);background:${v('accent')};color:${v('o
 .apple{width:12px;height:14px;border-radius:3px;background:currentColor;opacity:.85}
 .mb-item{display:flex;align-items:center;height:22px;padding:0 6px;border-radius:5px}
 .mb-item.sel{box-shadow:inset 0 0 0 1px currentColor}
-.mbi{width:${R.menuBar.shaddaWidthPt}px;height:auto;display:block}
+.mbi{width:18px;height:18px;display:block}
 .mbw{height:16px;width:auto;display:block}
 .mb-note{font-size:12px;color:${v('ink2')};margin-block-start:6px}
 .frame-wrap{width:fit-content;max-width:100%;overflow:hidden;border-radius:12px;border:1px solid ${v('line')}}
@@ -729,7 +733,7 @@ const sec = {
     <div class="ladder" style="margin-block:14px 26px">${iconLadder}</div>
     <h3>${bi('شريط القوائم', 'Menu bar')}</h3>
     <div class="grid g2" style="margin-block:12px 6px">${menubar('light')}${menubar('dark')}</div>
-    <p class="mb-note">${bi(`المحدد: الشدة قالبًا بعرض ${R.menuBar.shaddaWidthPt} pt (معتمد). وإلى جانبها الكلمة بارتفاع 16 pt للمقارنة: شدتها ${R.menuBar.wordAt16ptShaddaStrokePt} pt فتذوب.`, `Outlined: the shadda as a template, ${R.menuBar.shaddaWidthPt} pt wide (approved). Beside it the word at 16 pt for comparison: its shadda is ${R.menuBar.wordAt16ptShaddaStrokePt} pt and dissolves.`)}</p>
+    <p class="mb-note">${bi(`المحدد: «المستندة» (ج٣، معتمد 18/12/2026)، قالب 18 × 18 pt: لوح الفاء بطرفه الصاعد مسندًا، والنقطة المربعة، وبطاقة تستند إليه. وإلى جانبه الكلمة بارتفاع 16 pt للمقارنة: شدتها ${R.menuBar.wordAt16ptShaddaStrokePt} pt فتذوب.`, `Outlined: «al-Mustanida» (ج٣, approved 18/12/2026), an 18 × 18 pt template: the faa's plank with its end rising into a bookend, the square nuqta, and a card leaning on it. Beside it the word at 16 pt for comparison: its shadda is ${R.menuBar.wordAt16ptShaddaStrokePt} pt and dissolves.`)}</p>
     <div class="grid g2" style="margin-top:22px">
       <div><h3 style="margin-bottom:10px">${bi('نافذة «حول»', 'About')}</h3><div class="grid g2">${about('ar')}${about('en')}</div></div>
       <div><h3 style="margin-bottom:10px">${bi('نافذة الترحيب', 'Welcome')}</h3><div class="grid" style="gap:12px">${welcome('ar')}${welcome('en')}</div></div>
@@ -747,7 +751,7 @@ const sec = {
     <p class="lead">${bi('اعتمدها سلطان في 18 ديسمبر 2026.', 'Approved by Sultan on 18 December 2026.')}</p>
     <ol>
       <li>${bi(`الموازنة (ب) كتلة واحدة: الإنجليزي ×${n2(REC.scale, 4)}.`, `Balance B, one mass: the English at ×${n2(REC.scale, 4)}.`)}</li>
-      <li>${bi('أيقونة شريط القوائم: الشدة وحدها قالبًا، بدل «الطائر الحائم». التطبيق في المرحلة 3.3.', 'Menu-bar icon: the shadda alone, as a template, replacing the «hovering bird». Applied in phase 3.3.')}</li>
+      <li>${bi('أيقونة شريط القوائم: «المستندة» (ج٣) بدل «الطائر الحائم»، وقد حلّت محل قرار الشدة وحدها (18/12/2026).', 'Menu-bar icon: «al-Mustanida» (ج٣) replacing the «hovering bird»; it supersedes the shadda-alone decision (18/12/2026).')}</li>
       <li>${bi('الإنجليزي بالحبر وحده في النسخة الملونة، بلا لمسة فيروزية.', 'The English in ink only in the colour version, with no teal touch.')}</li>
       <li>${bi('الدرجات الست الجديدة (فيروزي 200 و500 و800 و950، ومحايد 400 و800) تُضاف إلى src/tokens.css في المرحلة 3.3، لا الآن.', 'The six new steps (teal 200, 500, 800, 950; neutral 400, 800) join src/tokens.css in phase 3.3, not now.')}</li>
     </ol>

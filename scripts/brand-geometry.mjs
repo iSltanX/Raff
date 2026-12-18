@@ -107,3 +107,71 @@ export function iconLayerSvg(layer) {
   const transform = appIconSvg().match(/<g transform="(translate\([^)]*\) scale\([^)]*\))">/u)[1];
   return svg(1024, 1024, `<g transform="${transform}"><path d="${d}" fill="white"/></g>`);
 }
+
+/* ───────────────────────── the menu-bar glyph ───────────────────────── */
+
+// «المستندة» (ج٣, chosen by Sultan, 18/12/2026): the faa's plank with its
+// right end rising — the raa's tail turned into a shelf and its bookend —
+// holding the logo's square nuqta and one card that leans on the bookend.
+// A template image on an 18 × 18 pt frame; AppKit colours it for the bar.
+// Straight edges sit on half points, so they fall on whole pixels at 2×.
+
+/** The frame, in points; the bundled PNGs are 2×. */
+export const MENUBAR = Object.freeze({ width: 18, height: 18, scale: 2 });
+
+/** The card's resting lean, in degrees, towards the bookend. */
+export const LEAN = 15;
+
+/** The two motions a rack makes (ت-٣), as frames between rest and peak:
+ *  a copy stands the card up, a paste lifts the nuqta off the shelf. */
+export const MOTION = Object.freeze({
+  frames: 5,
+  copy: { lean: [12, 9, 6, 3, 0], up: 140, hold: 120, down: 240 },
+  paste: { lift: [0.5, 1, 1.5, 2, 2.5], up: 120, hold: 80, down: 200 },
+});
+
+/** The glyph in one state: capturing, paused, off or fault. */
+export function menubarSvg({ state = 'capturing', lean = LEAN, lift = 0 } = {}) {
+  const f = (v) => Number(v.toFixed(3)).toString();
+  // The plank: 2.5 thick from x 1.5 to 16, its bookend rising to y 3, the
+  // outer corner round by 3, the free end round by half its thickness.
+  const plank = '<path d="M13.5 13.5V3H16V13A3 3 0 0 1 13 16H2.75A1.25 1.25 0 0 1 1.5 14.75A1.25 1.25 0 0 1 2.75 13.5Z"/>';
+  const nuqta = `<rect x="3" y="${f(9.5 - lift)}" width="3" height="3" rx="0.6"/>`;
+  const card = `<path transform="rotate(${f(lean)} 11 12.5)" d="M8 12.5V5.5A1 1 0 0 1 9 4.5H10A1 1 0 0 1 11 5.5V12.5Z"/>`;
+  const shelf = plank + nuqta + card;
+  const frame = (body) =>
+    `<svg width="${MENUBAR.width}" height="${MENUBAR.height}" viewBox="0 0 18 18" fill="#000" xmlns="http://www.w3.org/2000/svg">${body}</svg>\n`;
+  // The corner a badge takes, cut from the shelf with a clear point round it.
+  const cut = (id, shape) =>
+    `<mask id="${id}" maskUnits="userSpaceOnUse"><rect width="18" height="18" fill="white"/>${shape}</mask>`;
+  const corner = '<rect x="10.5" y="9.5" width="8" height="9" rx="2" fill="black"/>';
+  switch (state) {
+    case 'capturing':
+      return frame(shelf);
+    case 'paused':
+      return frame(
+        `${cut('m', corner)}<g mask="url(#m)">${shelf}</g>` +
+          '<rect x="12" y="11" width="1.75" height="6" rx="0.5"/><rect x="15.25" y="11" width="1.75" height="6" rx="0.5"/>',
+      );
+    case 'fault':
+      return frame(
+        `${cut('m', corner)}<g mask="url(#m)">${shelf}</g>` +
+          '<rect x="13.5" y="10.5" width="2" height="4.5" rx="1"/><rect x="13.5" y="15.5" width="2" height="2" rx="1"/>',
+      );
+    case 'off':
+      return frame(
+        `${cut('m', '<path d="M1.5 0.5L17.5 16.5" stroke="black" stroke-width="4.5" stroke-linecap="round"/>')}` +
+          `<g mask="url(#m)">${shelf}</g><path d="M1.75 1.25L16.75 16.25" stroke="#000" stroke-width="1.5" stroke-linecap="round"/>`,
+      );
+    default:
+      throw new Error(`unknown menu-bar state ${state}`);
+  }
+}
+
+/** The four states, their asset and the PNG tray.rs bundles. */
+export const MENUBAR_STATES = Object.freeze({
+  capturing: { svg: 'menubar.svg', png: 'tray.png' },
+  paused: { svg: 'menubar-paused.svg', png: 'tray-paused.png' },
+  off: { svg: 'menubar-off.svg', png: 'tray-off.png' },
+  fault: { svg: 'menubar-fault.svg', png: 'tray-fault.png' },
+});

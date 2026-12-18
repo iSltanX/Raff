@@ -539,7 +539,7 @@ impl Why {
     }
 }
 
-/// What a rack operation came to, for the HUD, VoiceOver, the menu-bar bird
+/// What a rack operation came to, for the HUD, VoiceOver, the menu-bar glyph
 /// and the windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
