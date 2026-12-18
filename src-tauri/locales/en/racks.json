@@ -11,6 +11,7 @@
   "racks.why.paused": "Capture is paused, so racks get nothing. Resume it from the Raff menu.",
   "racks.why.capture_off": "Capture is off, so racks get nothing. Turn it on from the Raff menu.",
   "racks.why.excluded": "This app is excluded, so nothing from it is copied to the racks.",
+  "racks.why.memory_only": "Memory-only app: a temporary rack takes its copies, not rack {n}.",
   "racks.why.keys_held": "Keys are still held down. Release them and try again.",
   "racks.why.busy": "A previous rack action is still running. Try again in a moment.",
   "racks.why.file_promise": "A file on your clipboard can’t be saved for now. Nothing was touched.",

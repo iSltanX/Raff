@@ -2105,13 +2105,14 @@ impl Store {
         hash: Option<String>,
         source: (String, String), // (name, bundle_id)
     ) -> CaptureResult {
+        // Taken first, so it never outlives this capture, however it ends.
+        let forced = self.memory_for.take();
         if let Err(err) = self.try_finish_pending_pin() {
             eprintln!("raff: capture deferred until pin transaction completes: {err}");
             return CaptureResult::failed();
         }
         let now = self.next_stamp();
         let learning = self.settings.learning_enabled;
-        let forced = self.memory_for.take();
         let mut place = crate::capture_policy::placement(&self.settings, &source.1, now);
         if let Some(app) = forced.filter(|_| !place.memory) {
             let theirs = crate::capture_policy::placement(&self.settings, &app, now);

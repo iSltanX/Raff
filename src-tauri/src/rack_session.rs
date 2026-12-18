@@ -304,6 +304,9 @@ pub struct Rules {
     /// next copy the user makes, and a rack's copy gives the clipboard back.
     pub paused: bool,
     pub excluded_apps: Vec<String>,
+    /// The apps kept in memory alone (4.1): what is copied in one goes on a
+    /// temporary rack or queue alone.
+    pub memory_apps: Vec<String>,
     /// «أعد حافظة النظام كما كانت».
     pub restore: bool,
     /// «لا تحفظ ما يشبه مفتاحًا سريًا» (IMP-10): what looks like a key is
@@ -322,6 +325,7 @@ impl Default for Rules {
             capture_enabled: true,
             paused: false,
             excluded_apps: Vec::new(),
+            memory_apps: Vec::new(),
             restore: true,
             skip_secrets: false,
             no_restore_apps: Vec::new(),
@@ -342,6 +346,13 @@ pub trait Platform: Send + Sync + 'static {
     fn focused_field(&self) -> FocusedField;
     fn paste_access(&self) -> PasteAccess;
     fn rules(&self) -> Rules;
+    /// One of `apps` held the front at some moment since `since` (4.1), as
+    /// the capture judges its window. None by default: the tests' platform
+    /// has no activations.
+    fn memory_app_since(&self, apps: &[String], since: Instant) -> Option<String> {
+        let _ = (apps, since);
+        None
+    }
     fn panel_shown(&self) -> bool;
     fn gate(&self) -> &OwnWrites;
     fn racks(&self) -> &RackStore;
@@ -401,6 +412,9 @@ pub enum Why {
     Paused,
     CaptureOff,
     Excluded,
+    /// The app is kept in memory alone (4.1) and the rack is written to
+    /// disk: a temporary rack or queue alone takes its copy.
+    MemoryOnly(u8),
     KeysHeld,
     Busy,
     Snapshot(SnapError),
@@ -480,6 +494,7 @@ impl Why {
             Why::Paused => ("racks.why.paused", None),
             Why::CaptureOff => ("racks.why.capture_off", None),
             Why::Excluded => ("racks.why.excluded", None),
+            Why::MemoryOnly(n) => ("racks.why.memory_only", Some(n)),
             Why::KeysHeld => ("racks.why.keys_held", None),
             Why::Busy => ("racks.why.busy", None),
             Why::Snapshot(SnapError::FilePromise) => ("racks.why.file_promise", None),
@@ -525,6 +540,7 @@ impl Why {
             Why::LockedElsewhere(_) => crate::racks::LOCKED_ELSEWHERE,
             Why::LockDamaged(_) => crate::racks::LOCKED_DAMAGED,
             Why::LockUnavailable => crate::racks::LOCKED_UNAVAILABLE,
+            Why::MemoryOnly(_) => crate::capture_policy::MEMORY_ONLY_RACK,
             _ => crate::commands::err::PASTE_FAILED,
         }
     }
@@ -534,7 +550,7 @@ impl Why {
     pub fn is_warning(&self) -> bool {
         matches!(
             self,
-            Why::Paused | Why::CaptureOff | Why::Excluded | Why::LockCancelled
+            Why::Paused | Why::CaptureOff | Why::Excluded | Why::MemoryOnly(_) | Why::LockCancelled
         )
     }
 }
@@ -899,6 +915,18 @@ impl<P: Platform> Engine<P> {
         }
         if rules.excluded_apps.contains(&press.front.bundle_id) {
             return Err(Why::Excluded);
+        }
+        // An app kept in memory alone in front since the press (4.1, as the
+        // capture judges its window): a rack written to disk refuses it
+        // before anything is sent.
+        if !crate::capture_policy::rack_takes_memory(self.platform.racks().kind_of(n))
+            && (rules.memory_apps.contains(&press.front.bundle_id)
+                || self
+                    .platform
+                    .memory_app_since(&rules.memory_apps, press.at)
+                    .is_some())
+        {
+            return Err(Why::MemoryOnly(n));
         }
         let board = self.board()?;
         let cfg = self.cfg();
@@ -1372,12 +1400,14 @@ impl Platform for SystemPlatform {
     fn rules(&self) -> Rules {
         use tauri::Manager;
         let state = self.app.state::<crate::AppState>();
-        let (racks, capture_enabled, excluded_apps, skip_secrets) = {
+        let (racks, capture_enabled, excluded_apps, memory_apps, skip_secrets) = {
             let store = crate::lock_store(&state.store);
             (
                 store.settings.racks.clone(),
                 store.settings.capture_enabled,
-                store.settings.excluded_apps.clone(),
+                // With the apps whose policy refuses capture (4.1).
+                crate::capture_policy::blocked_apps(&store.settings),
+                crate::capture_policy::memory_apps(&store.settings),
                 store.settings.skip_secrets,
             )
         };
@@ -1388,10 +1418,24 @@ impl Platform for SystemPlatform {
             capture_enabled,
             paused,
             excluded_apps,
+            memory_apps,
             restore: racks.restore_clipboard,
             skip_secrets,
             no_restore_apps: racks.no_restore_apps,
         }
+    }
+    fn memory_app_since(&self, apps: &[String], since: Instant) -> Option<String> {
+        if apps.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        crate::monitor::memory_app_in_window(
+            &crate::macos::activation_snapshot(),
+            apps,
+            "",
+            now,
+            now.saturating_duration_since(since),
+        )
     }
     fn panel_shown(&self) -> bool {
         crate::panel::is_shown()
@@ -2288,6 +2332,41 @@ mod tests {
         );
     }
 
+    /// 4.1 (Sultan's decision): a copy from an app kept in memory alone goes
+    /// on a temporary rack or queue alone; a rack written to disk refuses it
+    /// before ⌘C is sent, with the panel's own code.
+    #[test]
+    fn a_memory_app_copies_to_a_temporary_rack_alone() {
+        let r = rig(quick());
+        let c = r.user("RAFF-USER-M");
+        r.e.platform.select("رسالة في الذاكرة", false);
+        r.e.platform
+            .rules(|rules| rules.memory_apps = vec!["com.example.target".into()]);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::MemoryOnly(1)));
+        assert_eq!(r.cmds(), 0, "no ⌘C");
+        assert_eq!(r.p.board.changeCount(), c);
+        assert!(r.e.platform.racks.get(1).is_none());
+        assert_eq!(
+            Why::MemoryOnly(1).code(),
+            crate::capture_policy::MEMORY_ONLY_RACK
+        );
+        assert!(Why::MemoryOnly(1).is_warning());
+        for kind in [
+            crate::storage::RackKind::Temporary,
+            crate::storage::RackKind::TemporaryQueue,
+        ] {
+            r.e.platform.racks.configure(&crate::storage::RackSettings {
+                kinds: vec![kind],
+                ..Default::default()
+            });
+            assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied), "{kind:?}");
+        }
+        r.e.platform
+            .racks
+            .configure(&crate::storage::RackSettings::default());
+        r.e.platform.rules(|rules| *rules = Rules::default());
+    }
+
     #[test]
     fn the_racks_off_or_a_rack_past_the_count_is_refused_first() {
         let r = rig(quick());
@@ -2805,6 +2884,7 @@ mod tests {
             Why::Paused,
             Why::CaptureOff,
             Why::Excluded,
+            Why::MemoryOnly(2),
             Why::Snapshot(SnapError::FilePromise),
             Why::Snapshot(SnapError::OverBytes),
             Why::ClipboardOff,

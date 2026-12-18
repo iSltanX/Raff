@@ -285,7 +285,7 @@ struct Rules {
 
 /// The first app kept in memory alone that held the front anywhere in the
 /// window the copy could have happened, as `window_has_excluded` looks.
-fn memory_app_in_window(
+pub(crate) fn memory_app_in_window(
     log: &[macos::Activation],
     memory_apps: &[String],
     front_now: &str,
