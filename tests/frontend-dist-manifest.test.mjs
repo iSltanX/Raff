@@ -115,7 +115,7 @@ test('every asset the pages reference ships in the bundle', async () => {
   const shipped = new Set([...build.matchAll(/^\s+'([^']+)',$/gmu)].map((m) => m[1]));
   const files = [
     ...readdirSync(source).filter((f) => /\.(css|html)$/u.test(f)),
-    ...readdirSync(path.join(source, 'js')).filter((f) => f !== 'mock.js').map((f) => `js/${f}`),
+    ...readdirSync(path.join(source, 'js'), { recursive: true }).filter((f) => f !== 'mock.js' && f.endsWith('.js')).map((f) => `js/${f}`),
   ];
   for (const file of files) {
     const text = readFileSync(path.join(source, file), 'utf8');
