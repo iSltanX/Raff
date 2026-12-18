@@ -53,6 +53,14 @@ export async function askForDeepMatches(forQuery) {
   }
 }
 
+/** The phrase the preview looks for in the item it shows (3.1): the query
+ *  without «من:» and the day words, which narrow the list and are not in
+ *  any text. Empty when there is nothing to look for. */
+export function previewPhrase(query = S.query) {
+  const parsed = parseQuery(query);
+  return parsed.textRaw.trim();
+}
+
 /** How many results a search found, said once typing has paused. */
 export const COUNT_PAUSE_MS = 400;
 

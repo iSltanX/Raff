@@ -8,7 +8,7 @@
 // It answers the way Rust answers, `raff://changed` included: a page under
 // review in a state the app never reaches is reviewing the wrong page.
 
-import { normalizeArabic } from './logic.js';
+import { highlightRanges, normalizeArabic } from './logic.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -364,6 +364,30 @@ function answer(cmd, args) {
           .filter((entry) => normalizeArabic(entry.text).includes(needle))
           .map((entry) => entry.id)
       );
+    }
+    // «موضع المطابقة» (3.1), as snippet.rs answers it: the places in the
+    // text, else in a pinned name. Sentence and paragraph are the line.
+    case 'find_in_item': {
+      const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
+      if (!entry) return Promise.resolve({ source: null, context: null, hits: [], total: 0 });
+      const phrase = normalizeArabic(String(args.query ?? '').trim());
+      const where = (text) => {
+        const ranges = phrase ? highlightRanges(text, phrase) : [];
+        return ranges.map(([start, end]) => {
+          const from = text.lastIndexOf('\n', start - 1) + 1;
+          const next = text.indexOf('\n', end);
+          const to = next < 0 ? text.length : next;
+          return { start, end, sentence: [from, to], paragraph: [from, to] };
+        });
+      };
+      for (const [source, text] of [['text', entry.text], ['label', entry.isPinned ? entry.label : null]]) {
+        if (!text) continue;
+        const hits = where(text);
+        if (hits.length) {
+          return Promise.resolve({ source, context: source === 'text' ? null : text, hits, total: hits.length });
+        }
+      }
+      return Promise.resolve({ source: null, context: null, hits: [], total: 0 });
     }
     // IMP-05: the browser has no save or open panel; a sample answer.
     case 'export_backup':

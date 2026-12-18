@@ -18,6 +18,8 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // The shelf: only the panel shows it, reads it, pastes from it, changes it.
     ("get_state", &["panel"]),
     ("search_items", &["panel"]),
+    // «موضع المطابقة» (3.1): where a search matched inside one item.
+    ("find_in_item", &["panel"]),
     ("paste_item", &["panel"]),
     ("copy_item", &["panel"]),
     ("toggle_pin", &["panel"]),

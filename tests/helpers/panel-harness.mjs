@@ -174,6 +174,32 @@ export function createFakeTauri(initialState, { failTimes = 0 } = {}) {
       return Promise.resolve(item.fullText ?? item.text);
     }
     if (cmd === 'paste_text') return Promise.resolve(Boolean(state.axTrusted));
+    // «موضع المطابقة» (3.1), as snippet.rs: the places in the whole text
+    // (`fullText` when the row carries it cut), else in a pinned name. The
+    // sentence and the paragraph are the line around the place.
+    if (cmd === 'find_in_item') {
+      const item = [...state.pinned, ...state.history].find((row) => row.id === args?.id);
+      // An item gone has nothing in it to find.
+      if (!item) return Promise.resolve({ source: null, context: null, hits: [], total: 0 });
+      // Loaded here, not at the top: logic.js brings i18n.js, which must
+      // first load once the panel's document exists.
+      return import('../../src/js/logic.js').then(({ highlightRanges, normalizeArabic }) => {
+      const phrase = normalizeArabic(String(args?.query ?? '').trim());
+      const where = (text) =>
+        (phrase ? highlightRanges(text, phrase) : []).map(([start, end]) => {
+          const from = text.lastIndexOf('\n', start - 1) + 1;
+          const next = text.indexOf('\n', end);
+          const to = next < 0 ? text.length : next;
+          return { start, end, sentence: [from, to], paragraph: [from, to] };
+        });
+      for (const [source, text] of [['text', item.fullText ?? item.text], ['label', item.isPinned ? item.label : null]]) {
+        if (!text) continue;
+        const hits = where(text);
+        if (hits.length) return { source, context: source === 'text' ? null : text, hits, total: hits.length };
+      }
+      return { source: null, context: null, hits: [], total: 0 };
+      });
+    }
     if (cmd === 'copy_text') return Promise.resolve(null);
     // The panel's own fallback toast asks separately why a paste didn't
     // happen, so this must mirror `axTrusted` independently of paste_item.

@@ -30,6 +30,7 @@ mod racks;
 mod report;
 mod report_image;
 mod secrets;
+mod snippet;
 mod startup_trace;
 mod storage;
 mod switcher;
@@ -313,6 +314,7 @@ fn main() {
             commands::get_state,
             commands::get_settings,
             commands::search_items,
+            commands::find_in_item,
             commands::paste_item,
             commands::copy_item,
             commands::get_item_text,

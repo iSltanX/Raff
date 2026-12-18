@@ -298,6 +298,34 @@ test('panel: the preview opens with intent, previews only, and closes in order',
     assert.equal(isOpen(), false);
     assert.match(doc.getElementById('toast-message').textContent, /لا متّسع للمعاينة/u, 'asked by a key, it says why not');
   });
+
+  // 3.1: the text in the preview is for selecting — a press there is not
+  // taken away, and it holds a hover preview open — and «أضِف إلى التجميعة»
+  // prints ⌥A and says it; a picture has no text to collect.
+  await t.test('its text is for selecting, and «أضِف إلى التجميعة» says its key', async () => {
+    fake.setState({ ...fake.getState(), previewSide: 'left' });
+    doc.querySelector('#filters .segment[data-filter="all"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+    await flush(4);
+    hover(row('a'));
+    await wait(DWELL + 80);
+    await flush(6);
+    assert.equal(shows(), 'a');
+    const text = preview.querySelector('.preview-text');
+    const down = new win.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    text.dispatchEvent(down);
+    assert.equal(down.defaultPrevented, false, 'a press in the text starts a selection');
+    leavePanel();
+    await wait(DWELL + 80);
+    assert.equal(isOpen(), true, 'selecting holds the preview open');
+    const add = preview.querySelector('[data-action="compose-add"]');
+    assert.equal(add.querySelector('.btn-keys').textContent, '⌥A');
+    assert.equal(add.getAttribute('aria-keyshortcuts'), 'Alt+A');
+    assert.equal(add.parentElement.hidden, false);
+    row('img').dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await flush(6);
+    assert.equal(shows(), 'img');
+    assert.equal(add.parentElement.hidden, true, 'not for a picture');
+  });
 });
 
 test('the preview buttons tell assistive technology their shortcuts', async () => {

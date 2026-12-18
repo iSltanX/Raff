@@ -12,6 +12,8 @@ const SHALLOW = sampleItem('shallow', {
 // What the panel holds: the preview, cut and ellipsised exactly as Rust sends it.
 const DEEP = sampleItem('deep', {
   text: `${'م '.repeat(500)}…`,
+  // The whole text, which only Rust has (3.1: the preview fetches it).
+  fullText: `${'م '.repeat(800)}وفي آخره الخِزانةُ المُقفلة`,
   createdAt: minutesAgo(2),
 });
 
@@ -48,6 +50,24 @@ test('panel: search reaches the text the preview cut off', async (t) => {
     await type('الفهرسة');
 
     assert.deepEqual(rowIds(dom), ['shallow'], 'the local filter still carries the preview');
+  });
+
+  // 3.1, feature 13: what the search found past the cut, the preview opens
+  // on — asked about the phrase alone, as the deep search is.
+  await t.test('the preview of a deep match opens on its place, past the cut', async () => {
+    fake.setSearchResults(['deep']);
+    await type('من:Notes الخزانة');
+    assert.deepEqual(rowIds(dom), ['deep']);
+    dom.window.dispatchEvent(
+      new dom.window.KeyboardEvent('keydown', { key: 'y', code: 'KeyY', metaKey: true, bubbles: true, cancelable: true })
+    );
+    await flush(12);
+    assert.deepEqual(fake.invocationArgs('find_in_item').at(-1), { id: 'deep', query: 'الخزانة' });
+    assert.equal(doc.querySelector('#preview-body mark.is-current')?.textContent, 'الخِزانةُ', 'its tashkeel as copied');
+    assert.equal(doc.getElementById('preview-find-position').textContent, '1 من 1');
+    assert.equal(doc.querySelector('#preview-body .preview-text').textContent, DEEP.fullText);
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush(6);
   });
 
   await t.test('clearing the query asks nothing and shows everything', async () => {

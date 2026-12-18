@@ -289,9 +289,8 @@ fn rows_to_search(store: &Store) -> Vec<(String, String)> {
         // name an unpinned row keeps hidden — and a picture with the text
         // read in it (IMP-09).
         .map(|item| {
+            let (label, ocr_text) = searched_extras(item, ocr);
             let mut text = item.text.clone();
-            let ocr_text = if ocr { &item.ocr_text } else { &None };
-            let label = if item.is_pinned { &item.label } else { &None };
             for extra in [label, ocr_text].into_iter().flatten() {
                 text.push('\n');
                 text.push_str(extra);
@@ -299,6 +298,19 @@ fn rows_to_search(store: &Store) -> Vec<(String, String)> {
             (item.id.clone(), text)
         })
         .collect()
+}
+
+/// What a search reads beside an item's text: a pinned item's name, and the
+/// text read in its picture while reading is on. One rule for `search_items`
+/// and `find_in_item`, so the preview finds what the search found.
+fn searched_extras(item: &crate::storage::ClipItem, ocr: bool) -> (Option<&str>, Option<&str>) {
+    let label = if item.is_pinned {
+        item.label.as_deref()
+    } else {
+        None
+    };
+    let ocr_text = if ocr { item.ocr_text.as_deref() } else { None };
+    (label, ocr_text)
 }
 
 /// The query trimmed and folded the way the panel's own filter does it, then
@@ -328,6 +340,47 @@ fn matching_in(
 #[cfg(test)]
 fn matching_ids(store: &Store, query: &str) -> Vec<String> {
     matching_in(&rows_to_search(store), query, || true).unwrap_or_default()
+}
+
+/// «موضع المطابقة» (3.1, feature 13): where `query` falls in item `id` — in
+/// its whole text, else its name, else its picture's text, as `search_items`
+/// reads them — so the preview opens on the match, past the 1000 characters
+/// the panel holds (`snippet::find`).
+///
+/// The text is copied out under the lock and searched after it. An item gone
+/// meanwhile has nothing in it to find.
+#[tauri::command(async)]
+pub fn find_in_item(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+) -> Result<crate::snippet::Found, String> {
+    crate::access::require(&window, "find_in_item")?;
+    let parts = {
+        let store = crate::lock_store(&state.store);
+        searched_parts(&store, &id)
+    };
+    Ok(parts.map_or_else(crate::snippet::Found::none, |parts| {
+        find_in_parts(&parts, &query)
+    }))
+}
+
+/// An item's text, name and picture text as a search reads them, copied out.
+type SearchedParts = (String, Option<String>, Option<String>);
+
+fn searched_parts(store: &Store, id: &str) -> Option<SearchedParts> {
+    let item = store.find(id)?;
+    let (label, ocr_text) = searched_extras(item, store.settings.ocr_enabled);
+    Some((
+        item.text.clone(),
+        label.map(str::to_owned),
+        ocr_text.map(str::to_owned),
+    ))
+}
+
+fn find_in_parts((text, label, ocr_text): &SearchedParts, query: &str) -> crate::snippet::Found {
+    crate::snippet::find(text, label.as_deref(), ocr_text.as_deref(), query)
 }
 
 #[tauri::command]
@@ -1386,6 +1439,73 @@ mod tests {
         // Off: picture text is not looked at, wherever a copy of it remains.
         store.settings.ocr_enabled = false;
         assert!(ids_matching(&store, "الكهرباء").is_empty());
+    }
+
+    /// 3.1: the preview finds the place where the search found the item —
+    /// the text past the preview, a pinned name, a picture's text while
+    /// reading is on — and nothing the search would not have found.
+    #[test]
+    fn find_in_item_snippet_reads_what_the_search_reads() {
+        let long = format!("{}وفي آخره مَوْعِدُ التَّسْلِيمِ.", "س ".repeat(900));
+        let mut store = store_with_rows(&[long.as_str(), "رابط"]);
+        let text_id = store
+            .history
+            .iter()
+            .find(|item| item.text == long)
+            .unwrap()
+            .id
+            .clone();
+        let found = find_in_parts(&searched_parts(&store, &text_id).unwrap(), "موعد التسليم");
+        assert_eq!(found.source, Some(crate::snippet::Source::Text));
+        assert!(found.hits[0].start > PREVIEW_MAX_CHARS);
+        assert_eq!(ids_matching(&store, "موعد التسليم"), vec![text_id.clone()]);
+
+        let link_id = store
+            .history
+            .iter()
+            .find(|item| item.text == "رابط")
+            .unwrap()
+            .id
+            .clone();
+        store
+            .history
+            .iter_mut()
+            .find(|item| item.id == link_id)
+            .unwrap()
+            .label = Some("العقد".into());
+        // A name is searched only on a pinned item.
+        let found = find_in_parts(&searched_parts(&store, &link_id).unwrap(), "العقد");
+        assert_eq!(found.source, None);
+        store
+            .history
+            .iter_mut()
+            .find(|item| item.id == link_id)
+            .unwrap()
+            .is_pinned = true;
+        let found = find_in_parts(&searched_parts(&store, &link_id).unwrap(), "العقد");
+        assert_eq!(found.source, Some(crate::snippet::Source::Label));
+
+        let ocr_id = text_id;
+        store
+            .history
+            .iter_mut()
+            .find(|item| item.id == ocr_id)
+            .unwrap()
+            .ocr_text = Some("Invoice".into());
+        store.settings.ocr_enabled = false;
+        let parts = searched_parts(&store, &ocr_id).unwrap();
+        assert_eq!(find_in_parts(&parts, "invoice").source, None);
+        store.settings.ocr_enabled = true;
+        let parts = searched_parts(&store, &ocr_id).unwrap();
+        assert_eq!(
+            find_in_parts(&parts, "invoice").source,
+            Some(crate::snippet::Source::Ocr)
+        );
+
+        assert!(
+            searched_parts(&store, "missing").is_none(),
+            "an item gone has nothing to find"
+        );
     }
 
     /// The store-side half of `search_items`: everything except taking the lock.

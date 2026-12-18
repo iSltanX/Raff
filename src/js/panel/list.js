@@ -2,13 +2,14 @@
 // the states a list can be in, and the thumbnails it asks for.
 
 import { diag } from '../diag.js';
-import { t } from '../i18n.js';
+import { plural, t } from '../i18n.js';
 import { ALERT, IMAGE, MOVE_DOWN, MOVE_UP, PIN, PIN_TOGGLE, SEARCH, TRASH, contentTypeIcon, createIcon } from '../icons.js';
 import { dayBucket, filterItems, highlightRanges, parseQuery, timeAgo } from '../logic.js';
 import { api } from '../store.js';
 import { filtersEl, listEl, searchClearEl, searchEl } from './dom.js';
 import { announce, deliverFeedback, enqueueMutation, errorMessage } from './feedback.js';
-import { QUICK_SLOTS, nextArrow, syncShortcutBar } from './keys.js';
+import { isReviewOpen } from './compose.js';
+import { QUICK_SLOTS, isIndependentControl, nextArrow, syncShortcutBar } from './keys.js';
 import { requestPreview } from './preview.js';
 import { deepMatches } from './search.js';
 import { PIN_TOAST_MS, S, hooks } from './state.js';
@@ -354,6 +355,7 @@ export function buildRow(item, index, phrase = '', apps = []) {
   // Pinned is a row STATE (a pin mark beside its source, and the pin button
   // on hover says it with aria-pressed), so it keeps its place in time.
   if (item.isPinned) row.classList.add('is-pinned');
+  markPick(row, item.id);
 
   if (isGrid()) return buildCard(row, item, index);
 
@@ -463,7 +465,7 @@ export function buildRow(item, index, phrase = '', apps = []) {
      There is deliberately NO dblclick handler: a double click fires `click`
      twice, which would paste twice. Copy-without-pasting stays available as
      the secondary action on ⌘C. */
-  row.addEventListener('click', (e) => hooks.chooseClicked(item.id, e.altKey));
+  row.addEventListener('click', (e) => clickRow(e, item.id));
 
   // The action cluster is an overlay (see .row-actions), so a resting row
   // reserves no empty block for it.
@@ -553,7 +555,7 @@ export function buildCard(row, item, index) {
     foot.append(source);
   }
 
-  row.addEventListener('click', (e) => hooks.chooseClicked(item.id, e.altKey));
+  row.addEventListener('click', (e) => clickRow(e, item.id));
   row.append(...[media, name, foot].filter(Boolean));
   if (item.isPinned) {
     const flag = document.createElement('span');
@@ -685,6 +687,7 @@ export function renderList() {
   // day panels «اليوم» «أمس» «أقدم» (report §7.1). ⌘1 stays the newest copy.
   // The مثبّت segment is how you isolate the pinned, in the order you gave.
   const all = [...S.state.pinned, ...S.state.history].sort((a, b) => b.createdAt - a.createdAt);
+  prunePicks(all);
   const deepIds = deepMatches.query === S.query ? deepMatches.ids : null;
   S.visible = filterItems(all, S.query, deepIds).filter(matchesFilter);
   if (S.filter === 'pinned') {
@@ -901,6 +904,8 @@ export function installListPress() {
   // these says the press is over: a key, a menu, the window losing the focus,
   // or the pointer moving with no button down.
   window.addEventListener('keydown', endListPress, true);
+  // The keys that pick several items (3.1), ahead of the panel's own.
+  window.addEventListener('keydown', pickKey, true);
   window.addEventListener('contextmenu', endListPress, true);
   window.addEventListener('blur', endListPress);
   window.addEventListener(
@@ -1103,6 +1108,159 @@ export function setSelection(id) {
   scrollSelectedIntoView();
   // An open preview follows the selection — and from now on, the keyboard.
   if (S.previewWant && id) requestPreview({ id, mode: 'held' });
+}
+
+// ─── Several items, picked to paste together (3.1, feature 01) ───────────
+// ⌘-click picks or unpicks a row, ⇧-click and ⇧↑ ⇧↓ pick a run of them. A
+// picked row carries its number: the order they paste in, which is the
+// order they were copied — oldest first — whatever order the list shows.
+// ↵ (or ⇧↵, «الصق معًا») then opens the review (compose.js). With nothing
+// picked, every key and click is what it always was.
+
+/** `ids` picked; `anchor` where a run starts; `base` what was picked before
+ *  the run began, which the run adds to. */
+export const picks = { ids: new Set(), anchor: null, base: null };
+
+export function isPicked(id) {
+  return picks.ids.has(id);
+}
+
+/** The picked items still on the shelf, in paste order: as copied. */
+export function pickedItems() {
+  if (picks.ids.size === 0) return [];
+  return [...S.state.pinned, ...S.state.history]
+    .filter((item) => picks.ids.has(item.id))
+    .sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/** A picked item gone from the shelf (deleted, trimmed) is unpicked. */
+export function prunePicks(all) {
+  if (picks.ids.size === 0) return;
+  const ids = new Set(all.map((item) => item.id));
+  for (const id of [...picks.ids]) if (!ids.has(id)) picks.ids.delete(id);
+  if (picks.anchor && !ids.has(picks.anchor)) picks.anchor = null;
+}
+
+/** A row's pick mark: its number for the eye, and for a screen reader. */
+export function markPick(row, id, order = null) {
+  row.querySelector(':scope > .pick-badge')?.remove();
+  row.querySelector(':scope > .pick-said')?.remove();
+  const picked = picks.ids.has(id);
+  row.classList.toggle('is-picked', picked);
+  if (!picked) return;
+  const n = (order ?? pickedItems().map((item) => item.id)).indexOf(id) + 1;
+  const badge = document.createElement('span');
+  badge.className = 'pick-badge';
+  badge.setAttribute('aria-hidden', 'true');
+  badge.textContent = String(n);
+  const said = document.createElement('span');
+  said.className = 'sr-only pick-said';
+  said.textContent = t('compose.pick.row', { n: String(n) });
+  row.prepend(badge);
+  row.append(said);
+}
+
+/** Every drawn row's mark, after the picks changed. */
+export function syncPickMarks() {
+  const order = pickedItems().map((item) => item.id);
+  for (const row of listEl.querySelectorAll('.row[data-id]')) markPick(row, row.dataset.id, order);
+}
+
+function sayPicks() {
+  const n = picks.ids.size;
+  announce(n === 0 ? t('compose.pick.none') : plural('compose.pick.count', n));
+}
+
+export function togglePick(id) {
+  if (picks.ids.has(id)) picks.ids.delete(id);
+  else picks.ids.add(id);
+  picks.anchor = id;
+  picks.base = null;
+  syncPickMarks();
+  sayPicks();
+}
+
+/** Picks the run from the anchor to `id`, added to what was picked before. */
+export function pickRunTo(id) {
+  const anchor = picks.anchor && S.visible.some((item) => item.id === picks.anchor) ? picks.anchor : (S.selectedId ?? id);
+  if (picks.anchor !== anchor || picks.base === null) {
+    picks.anchor = anchor;
+    const before = new Set(picks.ids);
+    before.delete(anchor);
+    picks.base = before;
+  }
+  const from = S.visible.findIndex((item) => item.id === anchor);
+  const to = S.visible.findIndex((item) => item.id === id);
+  if (from < 0 || to < 0) return;
+  const run = S.visible.slice(Math.min(from, to), Math.max(from, to) + 1).map((item) => item.id);
+  picks.ids = new Set([...picks.base, ...run]);
+  syncPickMarks();
+  sayPicks();
+}
+
+/** ⇧↑ ⇧↓: the selection moves, and the run follows it. */
+export function extendPicks(delta) {
+  if (S.visible.length === 0) return;
+  if (!S.selectedId) setSelection(S.visible[0].id);
+  if (!picks.anchor || picks.base === null) {
+    picks.anchor = S.selectedId;
+    picks.base = null;
+  }
+  moveSelection(delta);
+  pickRunTo(S.selectedId);
+}
+
+/** Unpicks everything. Resolves to whether anything was picked. */
+export function clearPicks({ say = false } = {}) {
+  const had = picks.ids.size > 0;
+  picks.ids.clear();
+  picks.anchor = null;
+  picks.base = null;
+  if (had) {
+    syncPickMarks();
+    if (say) sayPicks();
+  }
+  return had;
+}
+
+/** A row clicked: ⌘ picks it, ⇧ picks the run to it; a plain click chooses
+ *  it, as it always did — and leaves whatever was picked. */
+export function clickRow(e, id) {
+  if (e.metaKey && !e.ctrlKey) {
+    togglePick(id);
+    setSelection(id);
+    searchEl.focus({ preventScroll: true });
+    return;
+  }
+  if (e.shiftKey && !e.ctrlKey) {
+    pickRunTo(id);
+    setSelection(id);
+    searchEl.focus({ preventScroll: true });
+    return;
+  }
+  clearPicks();
+  hooks.chooseClicked(id, e.altKey);
+}
+
+function pickKey(e) {
+  if (e.isComposing || isReviewOpen() || hooks.actionMenu?.isOpen?.()) return;
+  // The preview's own text keeps its keys (selecting in it, 3.1).
+  if (e.target?.closest?.('#preview')) return;
+  const shiftOnly = e.shiftKey && !e.metaKey && !e.altKey && !e.ctrlKey;
+  if (shiftOnly && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !isIndependentControl(e.target)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const step = isGrid() ? GRID_COLUMNS : 1;
+    extendPicks(e.key === 'ArrowDown' ? step : -step);
+    return;
+  }
+  // Esc lets go of the picks first — after the preview, which it closes
+  // before anything else.
+  if (e.key === 'Escape' && picks.ids.size > 0 && !S.previewWant) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    clearPicks({ say: true });
+  }
 }
 
 export function setFilter(next) {
