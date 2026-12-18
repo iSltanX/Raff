@@ -51,8 +51,8 @@ test('panel: racks of kinds', async (t) => {
   fake.emit('panel://shown');
   await flush(10);
 
-  await t.test('الطابور: عدده على وجهه «طابور ٣»', () => {
-    assert.equal(tag(2).textContent, 'طابور ٣');
+  await t.test('الطابور: عدده على وجهه «طابور 3»', () => {
+    assert.equal(tag(2).textContent, 'طابور 3');
     assert.ok(tag(2).closest('.rack-front'), 'on the folder’s front');
   });
 
@@ -63,12 +63,12 @@ test('panel: racks of kinds', async (t) => {
   });
 
   await t.test('اسم الملفّ لقارئ الشاشة يذكر النوع', () => {
-    assert.match(said(2), /^الرفّ ٢، طابور فيه ٣، /u);
+    assert.match(said(2), /^الرفّ 2، طابور فيه 3، /u);
     assert.match(said(2), /أول الطابور/u);
-    assert.match(said(3), /^الرفّ ٣، مؤقت، /u);
+    assert.match(said(3), /^الرفّ 3، مؤقت، /u);
     assert.match(said(3), /سر مؤقت/u);
-    assert.match(said(1), /^الصق من الرفّ ١/u, 'a normal rack’s name is as it was');
-    assert.match(chip(2).title, /طابور فيه ٣/u);
+    assert.match(said(1), /^الصق من الرفّ 1/u, 'a normal rack’s name is as it was');
+    assert.match(chip(2).title, /طابور فيه 3/u);
     assert.match(chip(3).title, /مؤقت/u);
   });
 
@@ -83,12 +83,12 @@ test('panel: racks of kinds', async (t) => {
   // RA-004: the word, the icon and the key left the name no room («ال…»).
   await t.test('مع الوسم: الرقم وحده على الوجه، ولا أيقونة، والوسم 12', async () => {
     const name = (n) => chip(n).querySelector('.rack-name').textContent;
-    assert.equal(name(2), '٢');
-    assert.equal(name(3), '٣');
-    assert.equal(name(1), 'الرفّ ١', 'a plain rack keeps its whole name');
+    assert.equal(name(2), '2');
+    assert.equal(name(3), '3');
+    assert.equal(name(1), 'الرفّ 1', 'a plain rack keeps its whole name');
     assert.equal(chip(2).classList.contains('has-tag'), true);
     assert.equal(chip(1).classList.contains('has-tag'), false);
-    assert.match(said(2), /^الرفّ ٢، /u, 'the whole name is still said');
+    assert.match(said(2), /^الرفّ 2، /u, 'the whole name is still said');
     const { readFileSync } = await import('node:fs');
     const css = readFileSync(new URL('../src/panel.css', import.meta.url), 'utf8');
     assert.match(css, /\.rack-chip\.has-tag \.rack-kind\s*\{[^}]*display:\s*none;/u);
@@ -105,12 +105,12 @@ test('panel: racks of kinds', async (t) => {
     fake.emit('raff://changed');
     await flush(10);
     assert.equal(rail().classList.contains('is-compact'), true);
-    assert.equal(tag(2).textContent, '٣');
+    assert.equal(tag(2).textContent, '3');
     assert.equal(tag(3).textContent, '');
     assert.equal(tag(3).hidden, true);
     assert.equal(tag(4).textContent, '', 'an empty queue has no count to show');
-    assert.match(said(3), /^الرفّ ٣، مؤقت، /u, 'the name still says it');
-    assert.match(said(4), /^الرفّ ٤، طابور، فارغ/u);
+    assert.match(said(3), /^الرفّ 3، مؤقت، /u, 'the name still says it');
+    assert.match(said(4), /^الرفّ 4، طابور، فارغ/u);
   });
 
   await t.test('`raff/queue-full` بكلماتها مع رقم الرفّ', async () => {
@@ -118,7 +118,7 @@ test('panel: racks of kinds', async (t) => {
     fake.failCommand('put_on_rack', 'raff/queue-full');
     key({ key: '2', code: 'Digit2', ctrlKey: true, altKey: true, shiftKey: true });
     await flush(6);
-    assert.equal(toast(), 'طابور الرفّ ٢ ممتلئ (٢٠ عنصرًا). الصق منه أو أفرغه، ثم أعد المحاولة.');
+    assert.equal(toast(), 'طابور الرفّ 2 ممتلئ (20 عنصرًا). الصق منه أو أفرغه، ثم أعد المحاولة.');
     assert.doesNotMatch(toast(), /raff\//u);
   });
 });

@@ -8,7 +8,6 @@
 // that lives in the update window (js/update-flow.js).
 
 import { api } from './store.js';
-import { arabicDigits } from './logic.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -92,7 +91,7 @@ updateBtn.addEventListener('click', async () => {
   try {
     const result = await api.checkForUpdate();
     if (result?.status === 'available' && result.version) {
-      setStatus(`يتوفّر إصدار جديد: ${arabicDigits(result.version)}`, 'accent');
+      setStatus(`يتوفّر إصدار جديد: ${result.version}`, 'accent');
       api.openUpdates?.().catch(() => {});
     } else if (result?.status === 'upToDate') {
       setStatus(UP_TO_DATE, 'success');

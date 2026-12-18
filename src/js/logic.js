@@ -1,11 +1,12 @@
 // Pure frontend logic — no Tauri imports, unit-tested with `npm test`.
+// Its words come from `src/locales/<lang>/core.json` (i18n.js); every number
+// it writes is in 123 digits, in both languages.
 
+import { formatDate, plural, t } from './i18n.js';
+
+// What «بأرقام هندية» writes: the only place the app turns digits Hindi, and
+// only when the user asks it to.
 const ARABIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-
-/** Converts Western digits in a string/number to Arabic-Indic digits. */
-export function arabicDigits(value) {
-  return String(value).replace(/[0-9]/g, (d) => ARABIC_DIGITS[Number(d)]);
-}
 
 // ─── «لصق محوَّلًا» (phase 10, Sultan's decisions of 2026-12-02) ──────────
 
@@ -15,14 +16,26 @@ export function arabicDigits(value) {
  * (`transformChanges`). Both sides are held to
  * tests/fixtures/arabic-transforms-vectors.json. `example` is shown beside
  * the name: a before and after, a phrase, or nothing. */
+// The label (and a phrase example) are read in the interface language each
+// time they are asked for; the before-and-after examples are Arabic text in
+// both languages, since that is what the transforms turn.
+const transform = (id, key, example) => ({
+  id,
+  get label() {
+    return t(`core.transform.${key}`);
+  },
+  get example() {
+    return example === 'phrase' ? t(`core.transform.${key}.example`) : example;
+  },
+});
 export const TRANSFORMS = [
-  { id: 'tashkeel', label: 'بلا تشكيل', example: ['مُحَمَّد', 'محمد'] },
-  { id: 'tatweel', label: 'بلا تطويل', example: ['الســلام', 'السلام'] },
-  { id: 'latin-digits', label: 'بأرقام لاتينية', example: ['١٢٣', '123'] },
-  { id: 'hindi-digits', label: 'بأرقام هندية', example: ['123', '١٢٣'] },
-  { id: 'bidi-marks', label: 'بلا علامات الاتجاه الخفية', example: null },
-  { id: 'steady', label: 'بترتيب لا ينقلب', example: 'في سطر إنجليزي' },
-  { id: 'layout', label: 'بتصحيح التخطيط', example: ['hgsghl', 'السلام'] },
+  transform('tashkeel', 'tashkeel', ['مُحَمَّد', 'محمد']),
+  transform('tatweel', 'tatweel', ['الســلام', 'السلام']),
+  transform('latin-digits', 'latinDigits', ['١٢٣', '123']),
+  transform('hindi-digits', 'hindiDigits', ['123', '١٢٣']),
+  transform('bidi-marks', 'bidiMarks', null),
+  transform('steady', 'steady', 'phrase'),
+  transform('layout', 'layout', ['hgsghl', 'السلام']),
 ];
 
 const within = (ranges) => (ch) => {
@@ -201,16 +214,11 @@ export function hasTashkeel(text) {
   return transformChanges('tashkeel', text);
 }
 
-const ARABIC_MONTHS = [
-  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
-  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
-];
-
-/** A release's `YYYY-MM-DD` as a reader says it (audit 022 ج3): «٢٠ أكتوبر
- * ٢٠٢٦» in Arabic, the interface language's own long date otherwise. A
- * calendar day, so it is never shifted by a time zone. `null` for anything
- * that is not such a date. */
-export function releaseDate(iso, lang = 'ar') {
+/** A release's `YYYY-MM-DD` as a reader says it (audit 022 ج3): «20 أكتوبر
+ * 2026» in Arabic, “October 20, 2026” in English — the interface language's
+ * long date, in 123 digits. A calendar day, so it is never shifted by a time
+ * zone. `null` for anything that is not such a date. */
+export function releaseDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(String(iso ?? ''));
   if (!m) return null;
   const [year, month, day] = m.slice(1).map(Number);
@@ -218,33 +226,7 @@ export function releaseDate(iso, lang = 'ar') {
   if (at.getUTCFullYear() !== year || at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day) {
     return null;
   }
-  const arabic = `${arabicDigits(day)} ${ARABIC_MONTHS[month - 1]} ${arabicDigits(year)}`;
-  if (/^ar(-|$)/iu.test(String(lang ?? ''))) return arabic;
-  try {
-    return new Intl.DateTimeFormat(lang, {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      timeZone: 'UTC',
-    }).format(at);
-  } catch {
-    // An empty or malformed `lang` makes Intl throw; the date still shows,
-    // in the interface's own language.
-    return arabic;
-  }
-}
-
-/**
- * A count with its noun, as Arabic counts: one and two have their own forms,
- * three to ten take the plural, eleven and up the singular accusative.
- * `forms` = [one, two, three-to-ten, eleven-and-up], e.g.
- * ['مرة', 'مرتين', 'مرات', 'مرة'] → «مرة»، «مرتين»، «٣ مرات»، «١١ مرة».
- */
-export function arabicCount(n, [one, two, few, many]) {
-  if (n === 1) return one;
-  if (n === 2) return two;
-  const mod = n % 100;
-  return `${arabicDigits(n)} ${mod >= 3 && mod <= 10 ? few : many}`;
+  return formatDate(at, { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 
 /** Strips Arabic diacritics (tashkeel) and tatweel, folds Arabic-Indic digits
@@ -421,37 +403,33 @@ export function highlightRanges(text, phrase) {
 }
 
 /**
- * Relative time in Arabic matching the identity samples:
- * "الآن", "قبل ٣ د", "قبل ساعة", "قبل ساعتين", "قبل ٣ س", "أمس", "قبل يومين"…
+ * The panel's compact relative time, in the interface language, matching the
+ * identity samples: "الآن", "قبل 3 د", "قبل ساعة", "قبل ساعتين", "قبل 3 س",
+ * "أمس", "قبل يومين"… (core.time.* in core.json).
  *
  * Under a day the hours say it; from a day on, the days are calendar days,
  * as the panel's «اليوم» «أمس» «أقدم» panels count them (phase 7): «أمس» is
  * the day before today, never two days back that happen to be under 48 hours.
  */
-export function relativeTimeAr(thenMs, nowMs = Date.now()) {
+export function timeAgo(thenMs, nowMs = Date.now()) {
   const diff = Math.max(0, nowMs - thenMs);
   const minutes = Math.floor(diff / 60000);
-  if (minutes < 1) return 'الآن';
-  if (minutes < 60) return `قبل ${arabicDigits(minutes)} د`;
+  if (!(minutes >= 1)) return t('core.time.now');
+  if (minutes < 60) return plural('core.time.minutesAgo', minutes);
   const hours = Math.floor(minutes / 60);
-  if (hours === 1) return 'قبل ساعة';
-  if (hours === 2) return 'قبل ساعتين';
-  if (hours < 24) return `قبل ${arabicDigits(hours)} س`;
+  if (hours < 24) return plural('core.time.hoursAgo', hours);
   const days = calendarDaysBetween(thenMs, nowMs);
-  if (days === 1) return 'أمس';
-  if (days === 2) return 'قبل يومين';
-  if (days < 7) return `قبل ${arabicDigits(days)} أيام`;
+  if (days < 7) return plural('core.time.daysAgo', days);
   const weeks = Math.floor(days / 7);
-  if (weeks === 1) return 'قبل أسبوع';
-  if (weeks === 2) return 'قبل أسبوعين';
-  if (days < 30) return `قبل ${arabicDigits(weeks)} أسابيع`;
-  const d = new Date(thenMs);
-  return arabicDigits(`${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`);
+  if (days < 30) return plural('core.time.weeksAgo', weeks);
+  const at = new Date(thenMs);
+  if (Number.isNaN(at.getTime())) return t('core.time.now');
+  return formatDate(at, { day: 'numeric', month: 'numeric', year: 'numeric' });
 }
 
 /** Meta line: "المصدر • الوقت" (e.g. "ChatGPT • قبل ساعة"). */
 export function metaLine(item, nowMs = Date.now()) {
-  const time = relativeTimeAr(item.createdAt, nowMs);
+  const time = timeAgo(item.createdAt, nowMs);
   return item.sourceApp ? `${item.sourceApp} • ${time}` : time;
 }
 
@@ -621,12 +599,12 @@ export function settingsFromBackup(current, file, { racksInFile = true } = {}) {
  */
 export function racksEmptiedLine(before, patchRacks) {
   if (!patchRacks || before?.enabled === false) return '';
-  if (patchRacks.enabled === false) return 'والرفوف معطّلة في الملف، فعُطّلت هنا وأُفرغت كلها.';
+  if (patchRacks.enabled === false) return t('core.racks.offInFile');
   const count = patchRacks.count;
   if (!Number.isInteger(count) || !(count < before.count)) return '';
   const [first, last] = [count + 1, before.count];
-  let what = `أُفرغت الرفوف من ${arabicDigits(first)} إلى ${arabicDigits(last)}`;
-  if (first === last) what = `أُفرغ الرفّ ${arabicDigits(first)}`;
-  else if (last === first + 1) what = `أُفرغ الرفّان ${arabicDigits(first)} و${arabicDigits(last)}`;
-  return `وعدد الرفوف في الملف ${arabicDigits(count)}، ف${what}.`;
+  let what = t('core.racks.emptied.range', { first, last });
+  if (first === last) what = t('core.racks.emptied.one', { first });
+  else if (last === first + 1) what = t('core.racks.emptied.pair', { first, last });
+  return t('core.racks.emptied.line', { count, what });
 }

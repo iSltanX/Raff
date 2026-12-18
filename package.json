@@ -13,7 +13,8 @@
     "icons": "node scripts/gen-icons.mjs",
     "dmg:background": "node scripts/gen-dmg-background.mjs",
     "notices": "node scripts/gen-third-party-notices.mjs",
-    "test": "node --test --test-force-exit tests/*.test.mjs"
+    "test": "node scripts/i18n-check.mjs && node --test --test-force-exit \"tests/**/*.test.mjs\"",
+    "i18n:check": "node scripts/i18n-check.mjs"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",

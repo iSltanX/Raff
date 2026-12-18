@@ -8,16 +8,15 @@
 // pinned marked in place, so ⌘1 stays the newest copy.
 
 import { api, on } from './store.js';
+import { formatNumber, onLanguageChange, plural, syncLanguage } from './i18n.js';
 import {
-  arabicCount,
-  arabicDigits,
   dayBucket,
   filterItems,
   highlightRanges,
   hotkeyDisplay,
   hotkeyRefusal,
   parseQuery,
-  relativeTimeAr,
+  timeAgo,
   TRANSFORMS,
   transformChanges,
 } from './logic.js';
@@ -377,7 +376,7 @@ function buildContent(row, item, phrase) {
     size.className = 'image-size';
     // The thumbnail already says it to a screen reader («صورة ١٢٠٠×٨٠٠»).
     size.setAttribute('aria-hidden', 'true');
-    appendText(size, arabicDigits(item.text), phrase);
+    appendText(size, item.text, phrase);
     const missing = document.createElement('span');
     missing.className = 'preview-missing';
     missing.textContent = unavailableNote(item.id);
@@ -463,7 +462,7 @@ function buildMeta(item, phrase, apps) {
   }
   const time = document.createElement('span');
   time.className = 'row-time';
-  time.textContent = relativeTimeAr(item.createdAt);
+  time.textContent = timeAgo(item.createdAt);
   meta.append(time);
   return meta;
 }
@@ -608,7 +607,7 @@ function buildThumb(row, item) {
   thumb.className = 'preview-thumb';
   thumb.dataset.state = 'loading';
   thumb.setAttribute('role', 'img');
-  thumb.setAttribute('aria-label', arabicDigits(item.text));
+  thumb.setAttribute('aria-label', item.text);
   const placeholder = document.createElement('span');
   placeholder.className = 'preview-thumb-placeholder';
   placeholder.setAttribute('aria-hidden', 'true');
@@ -670,7 +669,7 @@ function buildCard(row, item, index) {
   foot.className = 'card-foot';
   const time = document.createElement('span');
   time.className = 'row-time';
-  time.textContent = relativeTimeAr(item.createdAt);
+  time.textContent = timeAgo(item.createdAt);
   if (item.isPinned) {
     // The flag is drawn for the eye; this says it to a screen reader.
     const pinned = document.createElement('span');
@@ -754,7 +753,7 @@ function movePinned(id, delta) {
   });
   render();
   // Where it went, in words: the keys move it with the focus in search.
-  announce(`نُقل إلى الموضع ${arabicDigits(to + 1)} من ${arabicDigits(ids.length)}`);
+  announce(`نُقل إلى الموضع ${formatNumber(to + 1)} من ${formatNumber(ids.length)}`);
 
   enqueueMutation(async () => {
     try {
@@ -1008,7 +1007,7 @@ function captureStatus() {
         ? 'سيتجاهل رفّ النسخة التالية'
         : pause.kind === 'timed'
           ? pause.minutesLeft
-            ? `الالتقاط موقوف — يُستأنف بعد ${arabicDigits(pause.minutesLeft)} د`
+            ? `الالتقاط موقوف — يُستأنف بعد ${formatNumber(pause.minutesLeft)} د`
             : 'الالتقاط موقوف مؤقتًا'
           : 'الالتقاط موقوف حتى إعادة التشغيل';
     return {
@@ -1272,7 +1271,7 @@ function racksInUse() {
   return racks?.enabled ? racks.racks.filter((rack) => Number.isInteger(rack?.n)) : [];
 }
 
-const rackName = (n) => `الرفّ ${arabicDigits(n)}`;
+const rackName = (n) => `الرفّ ${formatNumber(n)}`;
 const clipText = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const isolate = (keys) => `⁦${keys}⁩`;
 
@@ -1436,7 +1435,7 @@ function setRackKind(el, item, locked = false) {
  *  carries its count; a temporary rack its word (المرحلة ١٣). */
 function rackKindWords({ kind, queued }, compact) {
   if (kind === 'queue') {
-    const count = Number.isInteger(queued) && queued > 0 ? arabicDigits(queued) : '';
+    const count = Number.isInteger(queued) && queued > 0 ? formatNumber(queued) : '';
     return {
       face: compact ? count : `طابور${count ? ` ${count}` : ''}`,
       said: count ? `طابور فيه ${count}` : 'طابور',
@@ -1482,7 +1481,7 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   chip.classList.toggle('has-tag', Boolean(kindWords?.face));
   setRackKind(chip.querySelector('.rack-kind'), item, locked);
   // Many racks: their numbers only on the front, the rest in the name.
-  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? arabicDigits(n) : rackName(n));
+  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? formatNumber(n) : rackName(n));
   // The key that does what can be done now (ت١١٢): with a row selected, the
   // one that puts it here; else a full rack's paste, an empty rack's copy.
   setText(chip.querySelector('.rack-key'), target || !item ? copyKeys : pasteKeys);
@@ -1620,7 +1619,7 @@ function rackFailure(err, n) {
   } else if (String(err) === 'raff/queue-full') {
     // The queue's limit is Rust's (`MAX_QUEUE`, 20); the rack is named here.
     showToast(
-      `طابور ${rackName(n)} ممتلئ (${arabicDigits(20)} عنصرًا). الصق منه أو أفرغه، ثم أعد المحاولة.`,
+      `طابور ${rackName(n)} ممتلئ (${formatNumber(20)} عنصرًا). الصق منه أو أفرغه، ثم أعد المحاولة.`,
       PIN_TOAST_MS,
       'error'
     );
@@ -2402,7 +2401,7 @@ const ERROR_MESSAGES = {
   'raff/undo-no-room': 'لم يعد في سجلّك متّسع لهذا العنصر، فلم يُستعد.',
   'raff/undo-retention': 'انتهت مدة الاحتفاظ بهذا العنصر، فلم يُستعد.',
   'raff/undo-expired': 'انتهت مهلة التراجع، وحُذف العنصر نهائيًا.',
-  'raff/label-too-long': 'الاسم أطول من ٤٠ حرفًا.',
+  'raff/label-too-long': 'الاسم أطول من 40 حرفًا.',
   'raff/label-not-pinned': 'التسمية للمثبّتات فقط. ثبّته أولًا بـ⁦⌥P⁩.',
   'raff/clipboard-off': 'هذه نسخة تجربة من رفّ، فلا تصل إلى الحافظة.',
   // The racks (phase 9 codes; `raff/rack-empty` names its rack, so it is
@@ -2771,6 +2770,8 @@ async function refresh({ retry = false } = {}) {
       // Keep local, immediately-painted mutations stable while their serialized
       // native commands are still in flight. The authoritative refresh after
       // each command clears these overlays.
+      // The saved language, should this window have started on another.
+      syncLanguage(next.settings);
       state = {
         ...next,
         pinned: (next.pinned ?? []).filter((item) => !optimisticDeletedIds.has(item.id)),
@@ -3078,9 +3079,6 @@ function togglePreviewFromKeys() {
 }
 
 let previewBodyText = null;
-const CHARS = ['حرف واحد', 'حرفان', 'أحرف', 'حرفًا'];
-const TIMES = ['مرة', 'مرتين', 'مرات', 'مرة'];
-const DAYS = ['يوم', 'يومين', 'أيام', 'يومًا'];
 
 function fillPreview(item) {
   const sameItem = previewEl.dataset.id === item.id;
@@ -3097,7 +3095,7 @@ function fillPreview(item) {
   syncBareLabelRow();
   previewKindEl.textContent = item.type === 'code' ? 'شفرة' : contentTypeIcon(item.type).label;
   previewWhenEl.textContent = [
-    relativeTimeAr(item.createdAt),
+    timeAgo(item.createdAt),
     item.sourceApp ? `من \u2068${item.sourceApp}\u2069` : null,
   ]
     .filter(Boolean)
@@ -3107,8 +3105,8 @@ function fillPreview(item) {
   previewSizeEl.hidden = item.type === 'image';
   previewSizeEl.textContent =
     chars > PREVIEW_TEXT_LIMIT
-      ? `أكثر من ${arabicDigits(PREVIEW_TEXT_LIMIT)} حرف`
-      : arabicCount(chars, CHARS);
+      ? `أكثر من ${formatNumber(PREVIEW_TEXT_LIMIT)} حرف`
+      : plural('core.count.chars', chars);
 
   // Re-rendering the list refills the preview; rebuild only what changed.
   if (!sameItem || previewBodyText !== item.text) {
@@ -3119,8 +3117,8 @@ function fillPreview(item) {
 
   const notes = [];
   const counts = [
-    item.copyCount > 0 ? `نُسخ ${arabicCount(item.copyCount, TIMES)}` : null,
-    item.pasteCount > 0 ? `لُصق ${arabicCount(item.pasteCount, TIMES)}` : null,
+    item.copyCount > 0 ? `نُسخ ${plural('core.count.times', item.copyCount)}` : null,
+    item.pasteCount > 0 ? `لُصق ${plural('core.count.times', item.pasteCount)}` : null,
   ].filter(Boolean);
   // Said on their own: the «التعلّم» tab they pointed to is gone (ت١٠٨).
   if (counts.length > 0) notes.push(counts.join(' · '));
@@ -3129,7 +3127,7 @@ function fillPreview(item) {
     notes.push('مثبّت: لا يُحذف بمرور الوقت');
   } else if (retentionDays > 0) {
     const left = Math.ceil((item.createdAt + retentionDays * 86_400_000 - Date.now()) / 86_400_000);
-    notes.push(left < 1 ? 'يُحذف اليوم ما لم يُثبَّت' : `يُحذف بعد ${arabicCount(left, DAYS)} ما لم يُثبَّت`);
+    notes.push(left < 1 ? 'يُحذف اليوم ما لم يُثبَّت' : `يُحذف بعد ${plural('core.count.days', left)} ما لم يُثبَّت`);
   }
   previewNotesEl.replaceChildren(
     ...notes.map((line) => {
@@ -3157,7 +3155,7 @@ function previewContent(item) {
     const frame = document.createElement('div');
     frame.className = 'preview-picture';
     const img = document.createElement('img');
-    img.alt = arabicDigits(item.text);
+    img.alt = item.text;
     img.decoding = 'async';
     const show = (src) => {
       if (src && previewEl.dataset.id === item.id) img.src = src;
@@ -3792,7 +3790,6 @@ window.addEventListener('keydown', (e) => {
 });
 
 /** How many results a search found, said once typing has paused. */
-const RESULTS = ['نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة'];
 const COUNT_PAUSE_MS = 400;
 
 function announceCountSoon() {
@@ -3800,7 +3797,7 @@ function announceCountSoon() {
   countTimer = setTimeout(() => {
     const asked = query;
     if (!asked.trim() || phase !== 'ready') return;
-    announce(visible.length ? arabicCount(visible.length, RESULTS) : 'لا نتائج', {
+    announce(plural('core.count.results', visible.length), {
       stillWanted: () => query === asked,
       count: true,
     });
@@ -3821,6 +3818,19 @@ window.addEventListener('focusin', syncShortcutBar);
 window.addEventListener('focusout', () => queueMicrotask(syncShortcutBar));
 
 // ─── Events from Rust ─────────────────────────────────────────────────────
+
+// The interface language changed (i18n.js already turned the document):
+// redraw what the panel words itself — the rows' times and counts, and the
+// transforms' names. The user's text is redrawn as it was.
+onLanguageChange(() => {
+  TRANSFORMS.forEach((t, index) => {
+    const el = transformItems[index];
+    el.setAttribute('aria-label', t.label);
+    el.querySelector('.transform-label').textContent = t.label;
+    if (t.example && !Array.isArray(t.example)) el.querySelector('.transform-example').textContent = t.example;
+  });
+  render();
+});
 
 on('raff://changed', () => {
   // A re-copied image heals its row; ask for missing thumbnails again.

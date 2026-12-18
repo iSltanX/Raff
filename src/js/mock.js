@@ -71,8 +71,8 @@ export function mockListen(event, handler) {
   return Promise.resolve(() => listeners.get(event)?.delete(handler));
 }
 
-function announce(event = 'raff://changed') {
-  for (const handler of [...(listeners.get(event) ?? [])]) handler({ event, payload: null });
+function announce(event = 'raff://changed', payload = null) {
+  for (const handler of [...(listeners.get(event) ?? [])]) handler({ event, payload });
 }
 
 // What Rust follows with `raff://changed` once it succeeds; a paste or copy
@@ -199,6 +199,8 @@ const SETTINGS = {
   firstRunShown: false,
   appearance: 'light',
   followSystem: true,
+  // The interface language (i18n-contract.md): `?lang=en` previews English.
+  language: params.get('lang') === 'en' ? 'en' : 'ar',
   retentionDays: 0,
   // The defaults `storage.rs` gives (ت١١٢، ت١١٠).
   racks: {
@@ -468,7 +470,15 @@ function answer(cmd, args) {
     case 'update_settings': {
       // The racks are patched field by field, as in Rust (`RackPatch`).
       const { racks, ...rest } = args.settings ?? {};
+      const languageBefore = SETTINGS.language;
+      if ('language' in rest && rest.language !== 'ar' && rest.language !== 'en') {
+        return Promise.reject('raff/invalid-language');
+      }
       Object.assign(SETTINGS, rest);
+      // Rust tells every window once, with the new language (i18n-contract §1).
+      if (SETTINGS.language !== languageBefore) {
+        announce('language-changed', { language: SETTINGS.language });
+      }
       const kindsBefore = [...SETTINGS.racks.kinds];
       if (racks) Object.assign(SETTINGS.racks, racks);
       reconfigureRacks(kindsBefore);

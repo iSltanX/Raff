@@ -7,7 +7,7 @@
 // Rust hands back.
 
 import { api } from './store.js';
-import { arabicDigits } from './logic.js';
+import { formatNumber, plural } from './i18n.js';
 import { ABOUT, ALERT, ATTACH_IMAGE, CHECK, CLOCK, createIcon } from './icons.js';
 
 window.addEventListener('contextmenu', (e) => {
@@ -61,7 +61,7 @@ const ERRORS = {
   'raff/report-not-prepared': 'انتهت جلسة المعاينة. ارجع وأعد المعاينة.',
   'raff/copy-failed': 'تعذّر النسخ إلى الحافظة.',
   'raff/image-unsupported': 'ليست صورة PNG أو JPEG.',
-  'raff/image-too-large': 'الصورة أكبر من ٣ م.ب حتى بعد التصغير.',
+  'raff/image-too-large': 'الصورة أكبر من 3 م.ب حتى بعد التصغير.',
   'raff/image-unreadable': 'تعذّرت قراءة الصورة.',
   'raff/image-pasted-file': 'لصقتَ ملفًّا لا صورة. اختره بـ «اختر صورة…».',
 };
@@ -77,16 +77,15 @@ const REJECTIONS = {
 
 const bytesLabel = (n) =>
   n >= 1024 * 1024
-    ? `${arabicDigits((n / (1024 * 1024)).toFixed(1)).replace('.', '٫')} م.ب`
-    : `${arabicDigits(Math.max(1, Math.round(n / 1024)))} ك.ب`;
+    ? `${formatNumber(n / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} م.ب`
+    : `${formatNumber(Math.max(1, Math.round(n / 1024)))} ك.ب`;
+// «1200×800»: a picture's size, never grouped like a count.
+const pixels = (w, h) => `${formatNumber(w, { useGrouping: false })}×${formatNumber(h, { useGrouping: false })}`;
 const typeLabel = (mime) => (mime === 'image/jpeg' ? 'JPEG' : 'PNG');
 
-/** «بعد …» with the count agreeing: دقيقة واحدة، دقيقتين، ٣ دقائق، ١١ دقيقة. */
+/** «بعد …» with the count agreeing: دقيقة واحدة، دقيقتين، 3 دقائق، 11 دقيقة. */
 function minutesPhrase(n) {
-  if (n <= 1) return 'دقيقة واحدة';
-  if (n === 2) return 'دقيقتين';
-  if (n <= 10) return `${arabicDigits(n)} دقائق`;
-  return `${arabicDigits(n)} دقيقة`;
+  return plural('core.count.minutes', Math.max(1, n));
 }
 
 /** A sentence with one Latin fragment kept in its own direction. */
@@ -190,7 +189,7 @@ el('kinds').addEventListener('keydown', (e) => {
 function syncCompose() {
   const length = [...description.value.trim()].length;
   const over = length > MAX_CHARS;
-  counter.replaceChildren(`${arabicDigits(length)} / ${arabicDigits(MAX_CHARS)}`, counterHint);
+  counter.replaceChildren(`${formatNumber(length)} / ${formatNumber(MAX_CHARS)}`, counterHint);
   counter.classList.toggle('is-over', over);
   descriptionError.hidden = !over;
   description.setAttribute('aria-invalid', String(over));
@@ -217,7 +216,7 @@ function renderAttachment(state, meta = null, error = null) {
   if (state === 'attached') {
     thumb.src = meta.thumb;
     title.textContent = 'صورة مرفقة';
-    detail.textContent = `${typeLabel(meta.mime)} · ${bytesLabel(meta.bytes)} · ${arabicDigits(meta.width)}×${arabicDigits(meta.height)} · بلا بيانات وصفية`;
+    detail.textContent = `${typeLabel(meta.mime)} · ${bytesLabel(meta.bytes)} · ${pixels(meta.width, meta.height)} · بلا بيانات وصفية`;
   } else if (state === 'processing') {
     title.textContent = 'جارٍ تجهيز الصورة…';
     detail.textContent = 'تُعاد كتابتها لإزالة البيانات الوصفية واسم الملف.';
@@ -321,7 +320,7 @@ function renderPreview(p) {
   if (p.image) {
     el('preview-image').src = p.image.thumb;
     el('preview-image-meta').textContent =
-      `${p.image.mime} · ${bytesLabel(p.image.bytes)} · ${arabicDigits(p.image.width)}×${arabicDigits(p.image.height)} — أُعيد ترميزها: بلا EXIF ولا موقع ولا اسم ملف.`;
+      `${p.image.mime} · ${bytesLabel(p.image.bytes)} · ${pixels(p.image.width, p.image.height)} — أُعيد ترميزها: بلا EXIF ولا موقع ولا اسم ملف.`;
   }
   fieldRows(el('preview-envelope'), [
     ['product', 'raff'],

@@ -195,7 +195,7 @@ test('settings: «الرفّ المقفل» في تبويب «الرفوف»', a
     assert.equal(secret.type, 'password');
     assert.equal(secret.getAttribute('autocomplete'), 'off');
     assert.equal(secret.closest('.rack-secret').hidden, false);
-    assert.match(secret.getAttribute('aria-label'), /الرفّ ١/u);
+    assert.match(secret.getAttribute('aria-label'), /الرفّ 1/u);
     assert.equal(byId('rack-2-secret').closest('.rack-secret').hidden, true, 'a normal rack has none');
     assert.equal(byId('rack-1-seal').disabled, true, 'nothing to lock yet');
   });
@@ -208,7 +208,7 @@ test('settings: «الرفّ المقفل» في تبويب «الرفوف»', a
     assert.equal(secret.value, '', 'out of the field at once');
     await flush();
     assert.deepEqual(fake.of('seal_onto_rack').at(-1).args, { n: 1, text: 'RAFF-13B-FIELD' });
-    assert.equal(text('rack-1-status'), 'قُفل على الرفّ ١.');
+    assert.equal(text('rack-1-status'), 'قُفل على الرفّ 1.');
     assert.equal(
       fake.of('update_settings').filter((call) => JSON.stringify(call.args).includes('RAFF-13B')).length,
       0,

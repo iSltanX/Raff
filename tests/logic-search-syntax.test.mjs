@@ -3,7 +3,7 @@
 // هذه الكلمات: العبارة كلها تُطابَق كما كانت.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dayBucket, filterItems, highlightRanges, parseQuery, relativeTimeAr } from '../src/js/logic.js';
+import { dayBucket, filterItems, highlightRanges, parseQuery, timeAgo } from '../src/js/logic.js';
 
 const HOUR = 3_600_000;
 // منتصف النهار بالتوقيت المحلي، فلا يقع «قبل ساعة» في أمس.
@@ -29,18 +29,18 @@ test('dayBucket: calendar days in local time, not 24-hour windows', () => {
   assert.equal(dayBucket(NOW + HOUR, NOW), 'today', 'a clock skewed forward is still today');
 });
 
-test('relativeTimeAr: «أمس» is the panel’s yesterday, not any time under 48 hours', () => {
+test('timeAgo: «أمس» is the panel’s yesterday, not any time under 48 hours', () => {
   // 04:00: thirty hours back is the evening two days ago — it sits under
   // «أقدم», so it must not say «أمس».
   const early = new Date(2026, 11, 2, 4, 0, 0).getTime();
   assert.equal(dayBucket(early - 30 * HOUR, early), 'older');
-  assert.equal(relativeTimeAr(early - 30 * HOUR, early), 'قبل يومين');
+  assert.equal(timeAgo(early - 30 * HOUR, early), 'قبل يومين');
   // 23:00: twenty-five hours back is yesterday evening.
   const late = new Date(2026, 11, 2, 23, 0, 0).getTime();
   assert.equal(dayBucket(late - 25 * HOUR, late), 'yesterday');
-  assert.equal(relativeTimeAr(late - 25 * HOUR, late), 'أمس');
+  assert.equal(timeAgo(late - 25 * HOUR, late), 'أمس');
   // Under a day the hours still say it, whichever panel the row is in.
-  assert.equal(relativeTimeAr(early - 5 * HOUR, early), 'قبل ٥ س');
+  assert.equal(timeAgo(early - 5 * HOUR, early), 'قبل 5 س');
   assert.equal(dayBucket(early - 5 * HOUR, early), 'yesterday');
 });
 

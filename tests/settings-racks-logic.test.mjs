@@ -50,9 +50,9 @@ test('racksEmptiedLine: fewer racks, or racks off, say what was emptied', () => 
   assert.equal(racksEmptiedLine(five, undefined), '', 'nothing of the racks changed');
   assert.equal(racksEmptiedLine(five, { count: 7 }), '', 'more racks empty none');
   assert.equal(racksEmptiedLine(five, { restoreClipboard: false }), '');
-  assert.equal(racksEmptiedLine(five, { count: 4 }), 'وعدد الرفوف في الملف ٤، فأُفرغ الرفّ ٥.');
-  assert.equal(racksEmptiedLine(five, { count: 3 }), 'وعدد الرفوف في الملف ٣، فأُفرغ الرفّان ٤ و٥.');
-  assert.equal(racksEmptiedLine({ enabled: true, count: 9 }, { count: 3 }), 'وعدد الرفوف في الملف ٣، فأُفرغت الرفوف من ٤ إلى ٩.');
+  assert.equal(racksEmptiedLine(five, { count: 4 }), 'وعدد الرفوف في الملف 4، فأُفرغ الرفّ 5.');
+  assert.equal(racksEmptiedLine(five, { count: 3 }), 'وعدد الرفوف في الملف 3، فأُفرغ الرفّان 4 و5.');
+  assert.equal(racksEmptiedLine({ enabled: true, count: 9 }, { count: 3 }), 'وعدد الرفوف في الملف 3، فأُفرغت الرفوف من 4 إلى 9.');
   assert.equal(racksEmptiedLine(five, { enabled: false }), 'والرفوف معطّلة في الملف، فعُطّلت هنا وأُفرغت كلها.');
   assert.equal(racksEmptiedLine({ enabled: false, count: 5 }, { count: 3 }), '', 'racks already off hold nothing');
 });

@@ -4,7 +4,8 @@
 // and the tray menu's consume-once intent.
 
 import { api, on } from './store.js';
-import { arabicDigits, releaseDate } from './logic.js';
+import { formatNumber } from './i18n.js';
+import { releaseDate } from './logic.js';
 import { createUpdateFlow } from './update-flow.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
@@ -77,7 +78,7 @@ function setProgress(percent) {
     barEl.classList.remove('indeterminate');
     barFillEl.style.width = `${normalized}%`;
     barEl.setAttribute('aria-valuenow', String(normalized));
-    barEl.setAttribute('aria-valuetext', `${arabicDigits(normalized)}٪`);
+    barEl.setAttribute('aria-valuetext', formatNumber(normalized / 100, { style: 'percent' }));
   }
 }
 
@@ -140,7 +141,7 @@ function paint(state, data) {
 
     case 'uptodate':
       say(data.currentVersion
-        ? `لا توجد تحديثات — الإصدار الحالي ${arabicDigits(data.currentVersion)}`
+        ? `لا توجد تحديثات — الإصدار الحالي ${data.currentVersion}`
         : 'لا توجد تحديثات');
       okBtn.hidden = false;
       break;
@@ -149,9 +150,9 @@ function paint(state, data) {
       say('إصدار جديد متاح');
       subEl.textContent = 'الحزمة موقّعة، ويرفض رفّ ما لا يطابق توقيعه.';
       availableEl.hidden = false;
-      newVersionEl.textContent = `الإصدار ${arabicDigits(data.version)}`;
+      newVersionEl.textContent = `الإصدار ${data.version}`;
       {
-        const published = releaseDate(data.date, document.documentElement.lang);
+        const published = releaseDate(data.date);
         dateEl.hidden = !published;
         if (published) dateEl.textContent = `تاريخ النشر: ${published}`;
       }

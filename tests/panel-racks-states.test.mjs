@@ -99,8 +99,8 @@ test('panel: the racks’ states', async (t) => {
     await reload({ settings: settings({ count: 5 }) });
     assert.equal(rail().querySelectorAll('.rack-chip').length, 5);
     assert.equal(rail().classList.contains('is-compact'), true);
-    assert.match(chip(4).querySelector('.sr-only').textContent, /محتوى ٤|محتوى 4/u);
-    assert.equal(chip(4).querySelector('.rack-name').textContent, '٤', 'the number alone');
+    assert.match(chip(4).querySelector('.sr-only').textContent, /محتوى 4|محتوى 4/u);
+    assert.equal(chip(4).querySelector('.rack-name').textContent, '4', 'the number alone');
   });
 
   await t.test('racks off: no band, the shortcuts do nothing', async () => {
