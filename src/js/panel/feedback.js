@@ -14,7 +14,6 @@ export let toastExitTimer = null;
 
 export let toastGeneration = 0;
 
-//MOVED let activeDelete = null; // { token, snapshot }
 export const feedbackQueue = [];
 
 export let mutationQueue = Promise.resolve();
@@ -28,7 +27,6 @@ export const TOAST_EXIT_MS = 120;
  * drop words that went stale in between.
  */
 /** The pending «N results» announcement (`announceCountSoon`). */
-//MOVED let countTimer = null;
 
 export function announce(message, { urgent = false, stillWanted = () => true, count = false } = {}) {
   // Anything else said meanwhile outranks a count about to be said.

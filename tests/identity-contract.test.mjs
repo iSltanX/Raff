@@ -11,6 +11,20 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.join(here, '..');
 const read = (file) => readFileSync(path.join(project, file), 'utf8');
+/** The panel's source since 2.1: panel.js and its modules under src/js/panel/
+ *  and src/js/actions/, read in full. */
+const panelSource = () =>
+  [
+    'src/js/panel.js',
+    ...['panel', 'actions'].flatMap((dir) =>
+      readdirSync(new URL(`../src/js/${dir}`, import.meta.url), { recursive: true })
+        .filter((f) => f.endsWith('.js'))
+        .sort()
+        .map((f) => `src/js/${dir}/${f}`)
+    ),
+  ]
+    .map(read)
+    .join('\n');
 
 const CSS = ['tokens.css', 'controls.css', 'panel.css', 'settings.css', 'about.css', 'update.css', 'firstrun.css', 'report.css'];
 const HTML = ['index.html', 'settings.html', 'about.html', 'update.html', 'firstrun.html', 'report.html'];
@@ -104,7 +118,7 @@ test('findings of the independent UI review stay fixed', () => {
   // float over the row's end on its own tone, so nothing shows through them
   // and no time slot is reserved for them.
   assert.match(read('src/panel.css'), /\.row-actions\s*\{[^}]*background:[^;]*var\(--bg-glass\);/u);
-  assert.match(read('src/js/panel.js'), /row\.classList\.add\('has-reorder'\)/u);
+  assert.match(panelSource(), /row\.classList\.add\('has-reorder'\)/u);
   // Reduced motion: an install with no progress must not read as a fixed 30%.
   assert.match(
     read('src/update.css'),
@@ -323,13 +337,13 @@ test('quick-paste slots are always on the row, and held ⌘ marks them', () => {
   const css = read('src/panel.css');
   assert.doesNotMatch(block(css, '.row-index'), /display:\s*none;/u);
   assert.match(css, /\.panel\.show-slots \.row-index\s*\{[^}]*color:\s*var\(--accent-ink\);/u);
-  const js = read('src/js/panel.js');
+  const js = panelSource();
   assert.match(js, /const QUICK_SLOTS = 9;/u);
   assert.match(js, /\/\^Digit\[1-9\]\$\/\.test\(e\.code\)/u);
 });
 
 test('history rows never resolve application artwork', () => {
-  const panel = read('src/js/panel.js');
+  const panel = panelSource();
   assert.match(panel, /createIcon\(presentation\.asset, 'content-type-glyph'\)/u);
   assert.doesNotMatch(panel, /sourceAppIcon|appIcon\(|get_app_icon/u);
   for (const file of readdirSync(path.join(project, 'src-tauri/src'))) {

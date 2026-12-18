@@ -3,24 +3,18 @@
 
 import { diag } from '../diag.js';
 import { t } from '../i18n.js';
-import { ALERT, PIN, SEARCH, createIcon } from '../icons.js';
+import { ALERT, IMAGE, MOVE_DOWN, MOVE_UP, PIN, PIN_TOGGLE, SEARCH, TRASH, contentTypeIcon, createIcon } from '../icons.js';
 import { dayBucket, filterItems, highlightRanges, parseQuery, timeAgo } from '../logic.js';
 import { api } from '../store.js';
 import { filtersEl, listEl, searchClearEl, searchEl } from './dom.js';
 import { announce, deliverFeedback, enqueueMutation, errorMessage } from './feedback.js';
-import { nextArrow, syncShortcutBar } from './keys.js';
+import { QUICK_SLOTS, nextArrow, syncShortcutBar } from './keys.js';
 import { requestPreview } from './preview.js';
 import { deepMatches } from './search.js';
 import { PIN_TOAST_MS, S, hooks } from './state.js';
 
-//MOVED let state = { pinned: [], history: [], settings: null, axTrusted: false };
 /** `get_racks` as last read (phase 9): `{ enabled, racks: [{ n, item }] }`,
  *  or null when it could not be read — then no chips, and the mark. */
-//MOVED let racks = null;
-//MOVED let query = '';
-//MOVED let filter = 'all';
-//MOVED let selectedId = null;
-//MOVED let visible = []; // flat filtered list, newest first
 export const thumbs = new Map(); // item id → data URL, for the items still in the state
 
 // Item id → why it has no picture, until the next refresh: 'missing' (the file
@@ -256,7 +250,7 @@ export function buildContent(row, item, phrase) {
     const missing = document.createElement('span');
     missing.className = 'preview-missing';
     missing.textContent = unavailableNote(item.id);
-    media.append(hooks.buildThumb(row, item), size, missing);
+    media.append(buildThumb(row, item), size, missing);
     return media;
   }
   const title = document.createElement('span');
@@ -341,6 +335,234 @@ export function buildMeta(item, phrase, apps) {
   time.textContent = timeAgo(item.createdAt);
   meta.append(time);
   return meta;
+}
+
+export function buildRow(item, index, phrase = '', apps = []) {
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.id = `raff-option-${index + 1}`;
+  row.dataset.id = item.id;
+  row.dataset.type = item.type;
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(item.id === S.selectedId));
+  if (index < QUICK_SLOTS) row.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
+  // Counted in the whole list, as ⌘1–9 and the announced count are — not
+  // within its day panel, which is a group of the listbox.
+  row.setAttribute('aria-posinset', String(index + 1));
+  row.setAttribute('aria-setsize', String(S.visible.length));
+  if (item.id === S.selectedId) row.classList.add('selected');
+  // Pinned is a row STATE (a pin mark beside its source, and the pin button
+  // on hover says it with aria-pressed), so it keeps its place in time.
+  if (item.isPinned) row.classList.add('is-pinned');
+
+  if (isGrid()) return buildCard(row, item, index);
+
+  // ── the content owns the row; its source and time follow it on its line.
+  const preview = document.createElement('div');
+  preview.className = 'row-preview';
+  if (item.isPinned) {
+    const pinned = document.createElement('span');
+    pinned.className = 'sr-only';
+    pinned.textContent = t('panel.row.pinned');
+    preview.append(pinned);
+  }
+  const line = document.createElement('div');
+  line.className = 'row-line';
+  line.append(buildContent(row, item, phrase), buildMeta(item, phrase, apps));
+
+  // A pinned item's name, above what it holds, in one column with it (IMP-07).
+  if (item.isPinned && item.label) {
+    const column = document.createElement('div');
+    column.className = 'row-text';
+    const name = document.createElement('div');
+    name.className = 'row-label';
+    name.dir = 'auto';
+    appendText(name, item.label, phrase); // user-typed → text nodes only
+    const comma = document.createElement('span');
+    comma.className = 'sr-only';
+    comma.textContent = '، ';
+    column.append(name, comma, line);
+    preview.append(column);
+  } else {
+    preview.append(line);
+  }
+
+  // ── ⌘1–9 always on the row, quiet (report §7.1). Keys are Latin, as
+  // printed on the key, and isolated from the Arabic around them.
+  // Past the ninth the slot stays, empty, so every row's end lines up and the
+  // hover buttons cover the same room on each.
+  const slot = document.createElement('kbd');
+  slot.className = 'row-index';
+  slot.dir = 'ltr';
+  slot.setAttribute('aria-hidden', 'true');
+  slot.textContent = index < QUICK_SLOTS ? `⌘${index + 1}` : '';
+  const parts = [preview, slot];
+
+  // ── the mouse's buttons, over the row's end on hover. The keyboard has the
+  // same actions on ⌥P, ⌘⌫, ⌥↑↓ and in the preview, so they stay out of the
+  // tab order and the listbox, which owns options and nothing else.
+  const actions = document.createElement('div');
+  actions.className = 'row-actions';
+  actions.setAttribute('aria-hidden', 'true');
+  // A press never takes the focus from the search: it would land inside a
+  // part of the page hidden from a screen reader.
+  actions.addEventListener('mousedown', (e) => e.preventDefault());
+
+  const pinBtn = document.createElement('button');
+  pinBtn.type = 'button';
+  pinBtn.tabIndex = -1;
+  pinBtn.className = 'row-action pin-btn' + (item.isPinned ? ' is-pinned' : '');
+  pinBtn.replaceChildren(createIcon(item.isPinned ? PIN_TOGGLE : PIN));
+  pinBtn.title = t(item.isPinned ? 'panel.row.unpin' : 'panel.row.pin');
+  // A toggle: one name, its state in aria-pressed (ت٤٠). The tooltip may say
+  // what a click will do; the accessible name must not flip with the state.
+  pinBtn.setAttribute('aria-label', t('panel.row.pin'));
+  pinBtn.setAttribute('aria-pressed', String(item.isPinned));
+  pinBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hooks.togglePinItem(item.id, { restoreFocus: document.activeElement === pinBtn });
+  });
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.type = 'button';
+  deleteBtn.tabIndex = -1;
+  deleteBtn.className = 'row-action delete-btn';
+  deleteBtn.title = t('panel.row.delete');
+  deleteBtn.setAttribute('aria-label', t('panel.row.delete'));
+  deleteBtn.replaceChildren(createIcon(TRASH));
+  deleteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    hooks.deleteItem(item.id, { restoreFocus: document.activeElement === deleteBtn });
+  });
+  actions.append(pinBtn, deleteBtn);
+
+  // Only where the pinned items stand as a group they arranged. In the default
+  // list they are a panel of their own; arranging happens in «مثبّت».
+  if (item.isPinned && S.filter === 'pinned') {
+    // Four actions float over the row's end here, not two: reserve their room.
+    row.classList.add('has-reorder');
+    const shelf = pinnedShelfIds();
+    const at = shelf.indexOf(item.id);
+    actions.prepend(
+      moveButton(item.id, -1, MOVE_UP, 'move-up', t('panel.row.moveUp'), at <= 0),
+      moveButton(item.id, 1, MOVE_DOWN, 'move-down', t('panel.row.moveDown'), at < 0 || at >= shelf.length - 1)
+    );
+  }
+
+  /* Choosing a row IS the product's primary action, and it is one action:
+     the item goes to the clipboard, gets pasted into whatever app was in
+     front before رفّ opened, and STAYS on the clipboard so ⌘V repeats it.
+     `paste()` in Rust does all three; the clipboard is deliberately never
+     rolled back afterwards.
+
+     Mouse and keyboard must mean the same thing, so this is exactly what
+     Enter does — with ⌥ carrying the same "paste as plain text" modifier.
+     Selection is still updated first so the row a toast or an error refers
+     to is the row that was clicked.
+
+     There is deliberately NO dblclick handler: a double click fires `click`
+     twice, which would paste twice. Copy-without-pasting stays available as
+     the secondary action on ⌘C. */
+  row.addEventListener('click', (e) => hooks.chooseClicked(item.id, e.altKey));
+
+  // The action cluster is an overlay (see .row-actions), so a resting row
+  // reserves no empty block for it.
+  row.append(...parts, actions);
+  return row;
+}
+
+/** An image's thumbnail, loaded when it comes into view. */
+export function buildThumb(row, item) {
+  const thumb = document.createElement('div');
+  thumb.className = 'preview-thumb';
+  thumb.dataset.state = 'loading';
+  thumb.setAttribute('role', 'img');
+  thumb.setAttribute('aria-label', item.text);
+  const placeholder = document.createElement('span');
+  placeholder.className = 'preview-thumb-placeholder';
+  placeholder.setAttribute('aria-hidden', 'true');
+  placeholder.append(createIcon(IMAGE, 'preview-thumb-icon'));
+  const img = document.createElement('img');
+  img.alt = '';
+  img.decoding = 'async';
+  img.addEventListener('load', () => {
+    thumb.dataset.state = 'ready';
+  });
+  // A picture that arrived but does not decode is there, just not showable.
+  img.addEventListener('error', () => markThumbUnavailable(thumb, 'too-large'));
+  if (thumbs.has(item.id)) img.src = thumbs.get(item.id);
+  else if (missingThumbs.has(item.id)) {
+    thumb.dataset.state = 'unavailable';
+    row.classList.add(UNAVAILABLE_CLASS[missingThumbs.get(item.id)]);
+  } else requestThumb(item.id, img, thumb);
+  thumb.append(placeholder, img);
+  return thumb;
+}
+
+export function buildCard(row, item, index) {
+  row.classList.add('is-card');
+  // posinset/setsize are set by buildRow before it hands the card over.
+  const media = document.createElement('div');
+  media.className = 'card-media';
+  const missing = document.createElement('span');
+  missing.className = 'preview-missing';
+  missing.textContent = unavailableNote(item.id);
+  media.append(buildThumb(row, item), missing);
+  if (index < QUICK_SLOTS) {
+    const slot = document.createElement('kbd');
+    slot.className = 'row-index';
+    slot.dir = 'ltr';
+    slot.setAttribute('aria-hidden', 'true');
+    slot.textContent = `⌘${index + 1}`;
+    media.append(slot);
+  }
+
+  // A pinned picture's name (Sultan, 2026-10-22), above the time and kind,
+  // which stay.
+  let name = null;
+  if (item.isPinned && item.label) {
+    name = document.createElement('div');
+    name.className = 'card-label';
+    name.dir = 'auto';
+    name.textContent = item.label; // user-typed → textContent
+  }
+
+  const foot = document.createElement('div');
+  foot.className = 'card-foot';
+  const time = document.createElement('span');
+  time.className = 'row-time';
+  time.textContent = timeAgo(item.createdAt);
+  if (item.isPinned) {
+    // The flag is drawn for the eye; this says it to a screen reader.
+    const pinned = document.createElement('span');
+    pinned.className = 'sr-only';
+    pinned.textContent = t('panel.row.pinned');
+    time.prepend(pinned);
+  }
+  // The card keeps its kind glyph for the eye; its option says the source.
+  const kind = document.createElement('span');
+  kind.className = 'row-kind';
+  kind.setAttribute('aria-hidden', 'true');
+  const presentation = contentTypeIcon(item.type);
+  kind.append(createIcon(presentation.asset, 'content-type-glyph'));
+  foot.append(kind, time);
+  if (item.sourceApp) {
+    const source = document.createElement('span');
+    source.className = 'sr-only';
+    source.textContent = t('panel.row.from', { app: item.sourceApp });
+    foot.append(source);
+  }
+
+  row.addEventListener('click', (e) => hooks.chooseClicked(item.id, e.altKey));
+  row.append(...[media, name, foot].filter(Boolean));
+  if (item.isPinned) {
+    const flag = document.createElement('span');
+    flag.className = 'row-pin-flag';
+    flag.setAttribute('aria-hidden', 'true');
+    flag.append(createIcon(PIN));
+    row.append(flag);
+  }
+  return row;
 }
 
 /** The Images filter draws pictures as cards in a grid of three (Figma Item
@@ -550,7 +772,7 @@ export function renderList() {
   let panel = null;
   let panelKey = null;
   S.visible.forEach((item, index) => {
-    const row = hooks.buildRow(item, index, phrase, apps);
+    const row = buildRow(item, index, phrase, apps);
     if (!panels) {
       fragment.append(row);
       return;

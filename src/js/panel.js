@@ -13,12 +13,12 @@ import { createActionMenu } from './actions/menu.js';
 import { actionContext, registry } from './actions/registry.js';
 import { diag, installGlobalTraps } from './diag.js';
 import { onLanguageChange, syncLanguage, t } from './i18n.js';
-import { ALERT, CAPTURE_OFF, CLEAR, CLOSE, IMAGE, KEYBOARD, MOVE_DOWN, MOVE_UP, PAUSE, PIN, PIN_TOGGLE, SEARCH, SETTINGS, TRASH, contentTypeIcon, createIcon } from './icons.js';
-import { hotkeyDisplay, hotkeyRefusal, timeAgo } from './logic.js';
+import { ALERT, CAPTURE_OFF, CLEAR, CLOSE, KEYBOARD, PAUSE, SEARCH, SETTINGS, createIcon } from './icons.js';
+import { hotkeyDisplay, hotkeyRefusal } from './logic.js';
 import { captureStripEl, closeBtn, listEl, panelEl, panelHeaderEl, previewActionsEl, previewBodyEl, previewEl, previewTransformEl, searchClearEl, searchEl, settingsBtn, toastUndoEl, transformPop } from './panel/dom.js';
 import { announce, deliverFeedback, dismissFeedback, enqueueMutation, errorMessage, presentToast, scheduleFeedbackDrain, showToast } from './panel/feedback.js';
 import { installContextMenu, installKeys, installLegendFit, installLegendFocus, setQuickSlotsVisible } from './panel/keys.js';
-import { UNAVAILABLE_CLASS, appendText, buildContent, buildMeta, endListPress, installFilters, installListPress, isGrid, markThumbUnavailable, missingThumbs, moveButton, pinnedShelfIds, render, requestThumb, setFilter, setSelection, thumbs, unavailableNote } from './panel/list.js';
+import { endListPress, installFilters, installListPress, missingThumbs, render, setFilter, setSelection, thumbs } from './panel/list.js';
 import { installOverlayDismissal } from './panel/overlay.js';
 import { changingTransforms, fullImages, hoverIntent, installHover, installPreview, installPreviewActions, installPreviewPress, labelFromKeys, requestPreview, resetPreview } from './panel/preview.js';
 import { cancelRowDrag, installRackRail, installRackShortcutEvent, installRowDrag } from './panel/racks.js';
@@ -26,21 +26,20 @@ import { installSearch } from './panel/search.js';
 import { ACCESS_TOAST_MS, DELETE_TOAST_MS, PIN_TOAST_MS, S, hooks } from './panel/state.js';
 import { fillStaticWords } from './panel/static-words.js';
 import { api, on } from './store.js';
+
 diag('module:start');
 
 // What the modules call back into (`hooks` in panel/state.js): the entry's
 // own operations, bound before anything can run them.
 Object.assign(hooks, {
-  buildRow,
-  buildThumb,
   captureStatus,
+  chooseClicked,
   copyItem,
   deleteItem,
   hardReload,
   hidePanel,
   openActionMenu,
   paste,
-  quickSlotKey,
   recover,
   refresh,
   renderCaptureStrip,
@@ -56,8 +55,6 @@ settingsBtn.replaceChildren(createIcon(SETTINGS));
 closeBtn.replaceChildren(createIcon(CLOSE));
 searchClearEl.replaceChildren(createIcon(CLEAR));
 
-/** Quick paste: ⌘1–⌘9 choose the first nine visible rows. */
-const QUICK_SLOTS = 9;
 const optimisticDeletedIds = new Set();
 const optimisticPins = new Map(); // item id → { generation, value }
 const optimisticRestores = new Map(); // item id → deleted-row snapshot during Undo IPC
@@ -69,265 +66,10 @@ const unpinRemovalWords = (reason) =>
   t(`panel.unpin.removed.${UNPIN_REMOVAL_REASONS.has(reason) ? reason : 'olderThanHistory'}`);
 let offeredAccessibility = false;
 
-// The list area has three distinct states and they must never be confused:
-//   'loading' — the first fetch has not answered yet
-//   'ready'   — data is in hand (which may legitimately be zero items)
-//   'error'   — data could not be fetched, or rendering threw
-// Only 'ready' + zero items is the natural «الرفّ فارغ» empty shelf.
-//MOVED let phase = 'loading';
-
-// The webview is never destroyed — Rust orders the NSPanel in and out, and a
-// concealed panel is still laid out on screen at alpha 0. So «hidden» means
-// nobody can see it, not that its JavaScript stopped: every capture used to
-// rebuild a thousand rows for an audience of no one.
-//MOVED let isShown = false;
-
-/** ⌘1–9: the row in that slot is chosen — ⌥ for plain text — once however
- *  long the key is held (DS-008); the repeats are still prevented, so they
- *  reach nothing else. True when `e` was one (the keyboard's, `keys.js`). */
-function quickSlotKey(e) {
-  if (!(e.metaKey && !e.ctrlKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code))) return false;
-  const item = S.visible[Number(e.code.slice(5)) - 1];
-  e.preventDefault();
-  if (item && !e.repeat) {
-    setSelection(item.id);
-    paste(item.id, e.altKey);
-  }
-  return true;
-}
-
 /** Hides the panel and records it, so incoming events stop costing a rebuild. */
 function hidePanel() {
   S.isShown = false;
   return api.hidePanel();
-}
-
-function buildRow(item, index, phrase = '', apps = []) {
-  const row = document.createElement('div');
-  row.className = 'row';
-  row.id = `raff-option-${index + 1}`;
-  row.dataset.id = item.id;
-  row.dataset.type = item.type;
-  row.setAttribute('role', 'option');
-  row.setAttribute('aria-selected', String(item.id === S.selectedId));
-  if (index < QUICK_SLOTS) row.setAttribute('aria-keyshortcuts', `Meta+${index + 1}`);
-  // Counted in the whole list, as ⌘1–9 and the announced count are — not
-  // within its day panel, which is a group of the listbox.
-  row.setAttribute('aria-posinset', String(index + 1));
-  row.setAttribute('aria-setsize', String(S.visible.length));
-  if (item.id === S.selectedId) row.classList.add('selected');
-  // Pinned is a row STATE (a pin mark beside its source, and the pin button
-  // on hover says it with aria-pressed), so it keeps its place in time.
-  if (item.isPinned) row.classList.add('is-pinned');
-
-  if (isGrid()) return buildCard(row, item, index);
-
-  // ── the content owns the row; its source and time follow it on its line.
-  const preview = document.createElement('div');
-  preview.className = 'row-preview';
-  if (item.isPinned) {
-    const pinned = document.createElement('span');
-    pinned.className = 'sr-only';
-    pinned.textContent = t('panel.row.pinned');
-    preview.append(pinned);
-  }
-  const line = document.createElement('div');
-  line.className = 'row-line';
-  line.append(buildContent(row, item, phrase), buildMeta(item, phrase, apps));
-
-  // A pinned item's name, above what it holds, in one column with it (IMP-07).
-  if (item.isPinned && item.label) {
-    const column = document.createElement('div');
-    column.className = 'row-text';
-    const name = document.createElement('div');
-    name.className = 'row-label';
-    name.dir = 'auto';
-    appendText(name, item.label, phrase); // user-typed → text nodes only
-    const comma = document.createElement('span');
-    comma.className = 'sr-only';
-    comma.textContent = '، ';
-    column.append(name, comma, line);
-    preview.append(column);
-  } else {
-    preview.append(line);
-  }
-
-  // ── ⌘1–9 always on the row, quiet (report §7.1). Keys are Latin, as
-  // printed on the key, and isolated from the Arabic around them.
-  // Past the ninth the slot stays, empty, so every row's end lines up and the
-  // hover buttons cover the same room on each.
-  const slot = document.createElement('kbd');
-  slot.className = 'row-index';
-  slot.dir = 'ltr';
-  slot.setAttribute('aria-hidden', 'true');
-  slot.textContent = index < QUICK_SLOTS ? `⌘${index + 1}` : '';
-  const parts = [preview, slot];
-
-  // ── the mouse's buttons, over the row's end on hover. The keyboard has the
-  // same actions on ⌥P, ⌘⌫, ⌥↑↓ and in the preview, so they stay out of the
-  // tab order and the listbox, which owns options and nothing else.
-  const actions = document.createElement('div');
-  actions.className = 'row-actions';
-  actions.setAttribute('aria-hidden', 'true');
-  // A press never takes the focus from the search: it would land inside a
-  // part of the page hidden from a screen reader.
-  actions.addEventListener('mousedown', (e) => e.preventDefault());
-
-  const pinBtn = document.createElement('button');
-  pinBtn.type = 'button';
-  pinBtn.tabIndex = -1;
-  pinBtn.className = 'row-action pin-btn' + (item.isPinned ? ' is-pinned' : '');
-  pinBtn.replaceChildren(createIcon(item.isPinned ? PIN_TOGGLE : PIN));
-  pinBtn.title = t(item.isPinned ? 'panel.row.unpin' : 'panel.row.pin');
-  // A toggle: one name, its state in aria-pressed (ت٤٠). The tooltip may say
-  // what a click will do; the accessible name must not flip with the state.
-  pinBtn.setAttribute('aria-label', t('panel.row.pin'));
-  pinBtn.setAttribute('aria-pressed', String(item.isPinned));
-  pinBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    togglePinItem(item.id, { restoreFocus: document.activeElement === pinBtn });
-  });
-
-  const deleteBtn = document.createElement('button');
-  deleteBtn.type = 'button';
-  deleteBtn.tabIndex = -1;
-  deleteBtn.className = 'row-action delete-btn';
-  deleteBtn.title = t('panel.row.delete');
-  deleteBtn.setAttribute('aria-label', t('panel.row.delete'));
-  deleteBtn.replaceChildren(createIcon(TRASH));
-  deleteBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    deleteItem(item.id, { restoreFocus: document.activeElement === deleteBtn });
-  });
-  actions.append(pinBtn, deleteBtn);
-
-  // Only where the pinned items stand as a group they arranged. In the default
-  // list they are a panel of their own; arranging happens in «مثبّت».
-  if (item.isPinned && S.filter === 'pinned') {
-    // Four actions float over the row's end here, not two: reserve their room.
-    row.classList.add('has-reorder');
-    const shelf = pinnedShelfIds();
-    const at = shelf.indexOf(item.id);
-    actions.prepend(
-      moveButton(item.id, -1, MOVE_UP, 'move-up', t('panel.row.moveUp'), at <= 0),
-      moveButton(item.id, 1, MOVE_DOWN, 'move-down', t('panel.row.moveDown'), at < 0 || at >= shelf.length - 1)
-    );
-  }
-
-  /* Choosing a row IS the product's primary action, and it is one action:
-     the item goes to the clipboard, gets pasted into whatever app was in
-     front before رفّ opened, and STAYS on the clipboard so ⌘V repeats it.
-     `paste()` in Rust does all three; the clipboard is deliberately never
-     rolled back afterwards.
-
-     Mouse and keyboard must mean the same thing, so this is exactly what
-     Enter does — with ⌥ carrying the same "paste as plain text" modifier.
-     Selection is still updated first so the row a toast or an error refers
-     to is the row that was clicked.
-
-     There is deliberately NO dblclick handler: a double click fires `click`
-     twice, which would paste twice. Copy-without-pasting stays available as
-     the secondary action on ⌘C. */
-  row.addEventListener('click', (e) => chooseClicked(item.id, e.altKey));
-
-  // The action cluster is an overlay (see .row-actions), so a resting row
-  // reserves no empty block for it.
-  row.append(...parts, actions);
-  return row;
-}
-
-/** An image's thumbnail, loaded when it comes into view. */
-function buildThumb(row, item) {
-  const thumb = document.createElement('div');
-  thumb.className = 'preview-thumb';
-  thumb.dataset.state = 'loading';
-  thumb.setAttribute('role', 'img');
-  thumb.setAttribute('aria-label', item.text);
-  const placeholder = document.createElement('span');
-  placeholder.className = 'preview-thumb-placeholder';
-  placeholder.setAttribute('aria-hidden', 'true');
-  placeholder.append(createIcon(IMAGE, 'preview-thumb-icon'));
-  const img = document.createElement('img');
-  img.alt = '';
-  img.decoding = 'async';
-  img.addEventListener('load', () => {
-    thumb.dataset.state = 'ready';
-  });
-  // A picture that arrived but does not decode is there, just not showable.
-  img.addEventListener('error', () => markThumbUnavailable(thumb, 'too-large'));
-  if (thumbs.has(item.id)) img.src = thumbs.get(item.id);
-  else if (missingThumbs.has(item.id)) {
-    thumb.dataset.state = 'unavailable';
-    row.classList.add(UNAVAILABLE_CLASS[missingThumbs.get(item.id)]);
-  } else requestThumb(item.id, img, thumb);
-  thumb.append(placeholder, img);
-  return thumb;
-}
-
-function buildCard(row, item, index) {
-  row.classList.add('is-card');
-  // posinset/setsize are set by buildRow before it hands the card over.
-  const media = document.createElement('div');
-  media.className = 'card-media';
-  const missing = document.createElement('span');
-  missing.className = 'preview-missing';
-  missing.textContent = unavailableNote(item.id);
-  media.append(buildThumb(row, item), missing);
-  if (index < QUICK_SLOTS) {
-    const slot = document.createElement('kbd');
-    slot.className = 'row-index';
-    slot.dir = 'ltr';
-    slot.setAttribute('aria-hidden', 'true');
-    slot.textContent = `⌘${index + 1}`;
-    media.append(slot);
-  }
-
-  // A pinned picture's name (Sultan, 2026-10-22), above the time and kind,
-  // which stay.
-  let name = null;
-  if (item.isPinned && item.label) {
-    name = document.createElement('div');
-    name.className = 'card-label';
-    name.dir = 'auto';
-    name.textContent = item.label; // user-typed → textContent
-  }
-
-  const foot = document.createElement('div');
-  foot.className = 'card-foot';
-  const time = document.createElement('span');
-  time.className = 'row-time';
-  time.textContent = timeAgo(item.createdAt);
-  if (item.isPinned) {
-    // The flag is drawn for the eye; this says it to a screen reader.
-    const pinned = document.createElement('span');
-    pinned.className = 'sr-only';
-    pinned.textContent = t('panel.row.pinned');
-    time.prepend(pinned);
-  }
-  // The card keeps its kind glyph for the eye; its option says the source.
-  const kind = document.createElement('span');
-  kind.className = 'row-kind';
-  kind.setAttribute('aria-hidden', 'true');
-  const presentation = contentTypeIcon(item.type);
-  kind.append(createIcon(presentation.asset, 'content-type-glyph'));
-  foot.append(kind, time);
-  if (item.sourceApp) {
-    const source = document.createElement('span');
-    source.className = 'sr-only';
-    source.textContent = t('panel.row.from', { app: item.sourceApp });
-    foot.append(source);
-  }
-
-  row.addEventListener('click', (e) => chooseClicked(item.id, e.altKey));
-  row.append(...[media, name, foot].filter(Boolean));
-  if (item.isPinned) {
-    const flag = document.createElement('span');
-    flag.className = 'row-pin-flag';
-    flag.setAttribute('aria-hidden', 'true');
-    flag.append(createIcon(PIN));
-    row.append(flag);
-  }
-  return row;
 }
 
 // ─── Capture status (Figma Panel Status Strip 283:402) ────────────────────
@@ -436,7 +178,6 @@ function enableCapture() {
     .catch((err) => showToast(errorMessage(err), PIN_TOAST_MS, 'error'));
 }
 
-//MOVED let shownStripText = null;
 
 function renderCaptureStrip() {
   if (!captureStripEl) return;
@@ -769,7 +510,6 @@ function chooseClicked(id, plain) {
  * another row or ⌘1–9 meanwhile would write the clipboard again — another
  * item, perhaps, under the first ⌘V — and find the app to paste into already
  * taken. The next paste goes once this one is answered, whatever the answer. */
-//MOVED let pasting = false;
 
 function paste(id, plain, transform = null) {
   if (!id || S.pasting) return;
@@ -843,11 +583,6 @@ function copyItem(id) {
     .catch((err) => showToast(errorMessage(err), PIN_TOAST_MS, 'error'));
 }
 
-// Bumped on every refresh() call so a slower in-flight request can never
-// clobber a fresher one, and a failed request just leaves this refresh a
-// no-op instead of corrupting `state` — the next trigger (panel://shown,
-// raff://changed, window focus) retries cleanly.
-//MOVED let refreshToken = 0;
 
 /** Two retries, then stop. Bounded on purpose — never a reload loop. */
 const RETRY_DELAYS_MS = [250, 750];

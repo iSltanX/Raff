@@ -10,6 +10,9 @@ import { cancelRowDrag, compactPutHint, handleRackKey, rackKeyFor, renderRackRai
 import { caretAtEnd } from './search.js';
 import { S, hooks } from './state.js';
 
+/** Quick paste: ⌘1–⌘9 choose the first nine visible rows. */
+export const QUICK_SLOTS = 9;
+
 export function shortcutHint(keys, label) {
   const hint = document.createElement('span');
   hint.className = 'shortcut-hint';
@@ -176,7 +179,15 @@ export function installKeys() {
     }
     // The keys below that act on an item act once however long they are held
     // (DS-008): the repeats are still prevented, so they reach nothing else.
-    if (hooks.quickSlotKey(e)) return;
+    if (e.metaKey && !e.ctrlKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+      const item = S.visible[Number(e.code.slice(5)) - 1];
+      e.preventDefault();
+      if (item && !e.repeat) {
+        setSelection(item.id);
+        hooks.paste(item.id, e.altKey);
+      }
+      return;
+    }
     if (e.metaKey && (e.code === 'Comma' || e.key === ',')) {
       e.preventDefault();
       api.openSettings();

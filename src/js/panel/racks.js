@@ -536,7 +536,6 @@ export function putRowOnRack(n, id) {
 export const ROW_DRAG_START = 6;
 
 /** `{ id, x, y, ghost, over }` from a row's press; `ghost` once it moves. */
-//MOVED let rowDrag = null;
 export let swallowClick = false;
 
 /** Set when a drag is called off with the button perhaps still down. */

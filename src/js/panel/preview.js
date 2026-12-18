@@ -34,7 +34,6 @@ export function installPreview() {
 
 /** What the preview should show — `{ id, mode }`, `mode` 'hover' (it closes
  *  when the pointer leaves) or 'held' (keys or a right-click: it stays). */
-//MOVED let previewWant = null;
 /** The side the window is widened to while the preview is on screen. */
 export let previewSide = null;
 
@@ -412,7 +411,6 @@ export let hoverArmed = true;
 export let armedFrom = null;
 
 /** The row a click chose, while the pointer has not left it (`chooseClicked`). */
-//MOVED let chosenUnderPointer = null;
 
 export function disarmHover() {
   hoverArmed = false;
