@@ -1,0 +1,43 @@
+/* «وضع العرض» (5.1): the second layer. What draws content writes placeholder
+   words while presenting; a container that still holds real content carries
+   `data-sensitive`, hidden here the moment the switch turns. `visibility`
+   takes it from the screen reader too. */
+:root[data-presenting] [data-sensitive] {
+  visibility: hidden !important;
+}
+
+/* The placeholder words, quieter than content. */
+.is-masked {
+  color: var(--ink-2);
+}
+
+/* The panel says why everything reads «محجوب». */
+.presentation-strip {
+  margin: 0 var(--space-8) var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  font-size: var(--text-small);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.presentation-strip[hidden] {
+  display: none;
+}
+
+/* The preview of a hidden item: its kind, and the way to see it. */
+.presentation-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-12);
+  min-height: 120px;
+  color: var(--ink-2);
+}
+
+.card-media .is-masked,
+.preview-media .is-masked {
+  font-size: var(--text-caption);
+}

@@ -9,6 +9,7 @@
 
 import { registerAction } from '../actions/registry.js';
 import { formatNumber, t } from '../i18n.js';
+import { masked, maskedWords, sensitive } from '../presentation/state.js';
 import { api } from '../store.js';
 import { panelEl, searchEl } from './dom.js';
 import { errorMessage, showToast } from './feedback.js';
@@ -100,6 +101,8 @@ function el(doc, tag, className, props = {}) {
 function build(doc) {
   const sheet = el(doc, 'section', 'split-sheet queue-sheet', { id: 'split-sheet' });
   sheet.setAttribute('role', 'dialog');
+  // It writes «محجوب» in place of its values while presenting (5.1).
+  sheet.setAttribute('data-presentation-safe', '');
   sheet.setAttribute('aria-modal', 'true');
   sheet.setAttribute('aria-labelledby', 'split-title');
 
@@ -205,6 +208,11 @@ export function splitPlan({ text, separator, custom, skipEmpty, rack }, racks = 
   return { values, batch, queues, chosen, fits };
 }
 
+/** Draws the open dialog again (presentation mode turned, 5.1). */
+export function redrawSplit() {
+  if (dialog) draw();
+}
+
 function draw() {
   if (!dialog) return;
   const { sheet } = dialog;
@@ -240,9 +248,12 @@ function draw() {
       num.setAttribute('aria-hidden', 'true');
       num.textContent = formatNumber((dialog.skipEmpty ? countBefore(plan.values, index) : index) + 1);
       const text = el(doc, 'span', 'queue-text', { dir: 'auto' });
-      text.classList.toggle('is-blank', value === '');
+      const hide = masked(dialog.item.id);
+      text.classList.toggle('is-blank', !hide && value === '');
+      text.classList.toggle('is-masked', hide);
       // The value as it will be pasted: textContent, never markup.
-      text.textContent = value === '' ? t('racks.split.emptyValue') : value;
+      text.textContent = hide ? maskedWords(dialog.item.type) : value === '' ? t('racks.split.emptyValue') : value;
+      if (!hide) sensitive(text, dialog.item.id);
       li.append(num, text);
       return li;
     })

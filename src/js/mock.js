@@ -660,6 +660,9 @@ function answer(cmd, args) {
       });
     // «الأكثر استخدامًا» (4.2): `?used=demo` starts with the section on. The
     // ranking is Rust's (usage.rs); here the most pasted come first.
+    // «وضع العرض» (5.1): `?presenting=1` shows the preview as it is shared.
+    case 'presentation_state':
+      return Promise.resolve(new URLSearchParams(globalThis.location?.search ?? '').get('presenting') === '1');
     case 'get_usage':
       return Promise.resolve({
         enabled: mockUsageOn,

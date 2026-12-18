@@ -21,6 +21,7 @@
 
 import { onLanguageChange, plural, t } from '../i18n.js';
 import { registry } from '../actions/registry.js';
+import { masked, maskedWords, sensitive } from '../presentation/state.js';
 import { api, on } from '../store.js';
 import { panelEl, searchEl } from './dom.js';
 import { announce, errorMessage, showToast } from './feedback.js';
@@ -304,7 +305,8 @@ export function entryGlimpse(text, most = 60) {
 }
 
 function entrySourceWords(entry) {
-  const app = entry.sourceApp ? `\u2068${entry.sourceApp}\u2069` : null;
+  // The app is not content, but only the kind and the count stay (5.1).
+  const app = entry.sourceApp && !masked() ? `\u2068${entry.sourceApp}\u2069` : null;
   if (entry.kind === 'collected') return app ? t('compose.source.collectedFrom', { app }) : t('compose.source.collected');
   if (entry.kind === 'fragment') return app ? t('compose.source.fragmentFrom', { app }) : t('compose.source.fragment');
   return app ? t('compose.source.itemFrom', { app }) : t('compose.source.item');
@@ -406,7 +408,9 @@ function renderBar() {
       const text = document.createElement('span');
       text.className = 'compose-chip-text';
       text.dir = 'auto';
-      text.textContent = entryGlimpse(entry.text, 28); // the user's text: textContent
+      // The user's text: textContent; its kind alone while presenting (5.1).
+      text.textContent = masked() ? maskedWords(entry.type) : entryGlimpse(entry.text, 28);
+      if (!masked()) sensitive(text);
       const source = document.createElement('span');
       source.className = 'sr-only';
       source.textContent = t('compose.bar.from', { source: entrySourceWords(entry) });
@@ -424,6 +428,12 @@ function renderBar() {
   );
   // The toasts stand above it: its height, once laid out.
   if (!barEl.hidden) panelEl.style.setProperty('--compose-shelf-height', `${barEl.offsetHeight}px`);
+}
+
+/** The bar and an open review again (presentation mode turned, 5.1). */
+export function redrawCompose() {
+  renderBar();
+  if (review) syncReview();
 }
 
 export function clearComposition() {
@@ -557,6 +567,8 @@ function el(tag, className, attrs = {}) {
 function buildReview() {
   reviewEl = el('div', 'compose-review', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'compose-review-title' });
   reviewEl.id = 'compose-review';
+  // It writes «محجوب» in place of its pieces while presenting (5.1).
+  reviewEl.setAttribute('data-presentation-safe', '');
   reviewEl.hidden = true;
   const card = el('div', 'compose-review-card');
   const title = el('h2', 'compose-review-title', { id: 'compose-review-title' });
@@ -700,7 +712,8 @@ function syncReview() {
       number.textContent = String(index + 1);
       const body = el('div', 'compose-review-entry-body');
       const text = el('span', 'compose-review-entry-text', { dir: 'auto' });
-      text.textContent = entryGlimpse(entry.text);
+      text.textContent = masked() ? maskedWords(entry.type) : entryGlimpse(entry.text);
+      if (!masked()) sensitive(text);
       const source = el('span', 'compose-review-entry-source');
       source.textContent = entrySourceWords(entry);
       body.append(text, source);
@@ -721,7 +734,11 @@ function syncReview() {
   const separator = reviewEl.querySelector('#compose-separator');
   if (separator.value !== chosenSeparator) separator.value = chosenSeparator;
   syncQueueChoice();
-  reviewEl.querySelector('#compose-review-out').textContent = reviewResult();
+  const out = reviewEl.querySelector('#compose-review-out');
+  // Shown only: what is pasted and copied is the text itself.
+  out.textContent = masked() ? t('presentation.masked.result') : reviewResult();
+  if (masked()) out.removeAttribute('data-sensitive');
+  else sensitive(out);
 }
 
 /**

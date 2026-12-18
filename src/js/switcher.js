@@ -5,6 +5,14 @@
 
 import { api, on } from './store.js';
 import { direction, formatNumber, onLanguageChange, t } from './i18n.js';
+import {
+  followPresentation,
+  maskedWords,
+  onPresentationChange,
+  presenting,
+  sensitive,
+  setPresenting,
+} from './presentation/state.js';
 
 const PER_ROW = 5;
 
@@ -86,7 +94,11 @@ function card(doc, rack, chosen) {
   key.textContent = String(rack.n);
   const name = doc.createElement('span');
   name.className = 'sw-name';
-  name.textContent = t('windows.switcher.rack', { n: rackLabel(rack) });
+  // While presenting (5.1) a rack is its number: its name and symbol are the
+  // user's own words.
+  const hide = presenting();
+  name.textContent = t('windows.switcher.rack', { n: rackLabel(hide ? { n: rack.n } : rack) });
+  if (!hide) sensitive(name);
   head.append(key, name);
   const kind = kindLabel(rack);
   if (kind) {
@@ -101,13 +113,22 @@ function card(doc, rack, chosen) {
   text.dir = 'auto';
   // A locked rack's text is «••••» from Rust; VoiceOver hears the card's
   // name from Rust too («رفّ مقفل»), never the dots.
-  text.textContent = !item ? t('windows.switcher.empty') : item.hasImage ? t('windows.switcher.image') : String(item.text ?? '');
+  // While presenting, the kind stands for what is held; a locked rack's dots
+  // hold nothing already.
+  const words = () => {
+    if (!item) return t('windows.switcher.empty');
+    if (hide && rack.kind !== 'locked') return maskedWords(item.hasImage ? 'image' : item.type);
+    return item.hasImage ? t('windows.switcher.image') : String(item.text ?? '');
+  };
+  text.textContent = words();
+  if (item && !hide) sensitive(text);
   if (rack.kind === 'locked') text.setAttribute('aria-hidden', 'true');
 
   const source = doc.createElement('span');
   source.className = 'sw-source';
   source.dir = 'auto';
-  source.textContent = item ? String(item.sourceApp ?? '') : '';
+  source.textContent = item && !hide ? String(item.sourceApp ?? '') : '';
+  if (item && !hide) sensitive(source);
 
   el.append(head, text, source);
   return el;
@@ -207,6 +228,7 @@ if (root) {
     if (drawn) render(root, drawn);
   };
   onLanguageChange(translate);
+  onPresentationChange(() => drawn && render(root, drawn));
   translate();
   root.querySelector('#sw-cards').addEventListener('click', (event) => {
     const el = event.target.closest?.('.sw-card');
@@ -218,6 +240,7 @@ if (root) {
     );
   });
   if (!preview) {
+    void followPresentation({ listen: on, query: api.presentationState });
     on('raff://switcher', (event) => {
       draw(event.payload);
       if (!root.hidden) root.querySelector('#sw-cards').focus();
@@ -225,6 +248,8 @@ if (root) {
   } else {
     // A browser preview: `?mode=held|sticky&chosen=2&count=5` draws one.
     const q = new URLSearchParams(location.search);
+    // `?presenting=1`: the preview as the screen is shared (5.1).
+    setPresenting(q.get('presenting') === '1');
     const count = Math.min(Math.max(Number(q.get('count') ?? 5), 1), demo().length);
     const chosen = q.has('chosen') ? Number(q.get('chosen')) : null;
     const show = () => draw({ open: true, mode: q.get('mode') ?? 'held', chosen, racks: demo().slice(0, count) });

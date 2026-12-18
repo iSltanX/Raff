@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="controls.css" />
   <link rel="stylesheet" href="panel.css" />
+  <link rel="stylesheet" href="css/presentation.css" />
 </head>
 <body>
   <main class="panel" id="panel">
@@ -73,13 +74,16 @@
       <button type="button" class="capture-strip-action" id="capture-strip-action"></button>
     </div>
 
+    <!-- «وضع العرض» (5.1): shown while the menu bar's switch is on. -->
+    <div class="presentation-strip" id="presentation-strip" data-i18n="presentation.strip" hidden></div>
+
     <div class="items-list" id="list" role="region" data-i18n-attrs="aria-label=panel.list.statusLabel" aria-busy="true"></div>
 
     <!-- «لصق محوَّلًا» (phase 10; Sultan, 2026-12-02): ⌃⏎, or «لصق محوَّلًا…»
          in the preview, opens it by the selected row. Seven transforms in a
          fixed order, 1–7; one that would not change the item stays in its
          place, dimmed. panel.js draws the items from logic.js `TRANSFORMS`. -->
-    <div class="transform-pop" id="transform-pop" hidden>
+    <div class="transform-pop" id="transform-pop" data-presentation-safe hidden>
       <div class="transform-head">
         <span class="transform-title" id="transform-title"></span>
         <span class="transform-note" id="transform-note"></span>

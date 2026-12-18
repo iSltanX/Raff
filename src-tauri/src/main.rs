@@ -23,6 +23,7 @@ mod ocr;
 mod panel;
 mod paste;
 mod pb_snapshot;
+mod presentation;
 mod rack_disk;
 mod rack_locked;
 mod rack_queue;
@@ -331,6 +332,7 @@ fn main() {
             templates::save_template,
             templates::remove_template,
             templates::template_sources,
+            presentation::presentation_state,
             usage::get_usage,
             usage::set_usage_section,
             usage::dismiss_suggestion,

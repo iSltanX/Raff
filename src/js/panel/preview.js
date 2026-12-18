@@ -7,6 +7,8 @@ import { createHoverIntent } from '../hover-intent.js';
 import { onLanguageChange, plural, t } from '../i18n.js';
 import { COPY, PIN, TRASH, createIcon } from '../icons.js';
 import { TRANSFORMS, timeAgo, transformChanges } from '../logic.js';
+import { toggleReveal } from '../presentation/index.js';
+import { conceal, masked, maskedWords, revealedId, sensitive } from '../presentation/state.js';
 import { api } from '../store.js';
 import { labelForm, labelInput, panelEl, previewBareLabelRow, previewBodyEl, previewEl, previewKindEl, previewLabelBtn, previewLabelText, previewNotesEl, previewPinLabelEl, previewSizeEl, previewTransformEl, previewWhenEl, searchEl } from './dom.js';
 import { announce, deliverFeedback, enqueueMutation, errorMessage, showToast } from './feedback.js';
@@ -101,6 +103,7 @@ export async function closePreviewWindow() {
   if (!previewSide) return;
   dropLabelField();
   forgetPreviewText();
+  forgetPreviewContent();
   previewSide = null;
   previewEl.hidden = true;
   delete previewEl.dataset.id;
@@ -124,6 +127,10 @@ export async function labelFromKeys(id) {
     showToast(errorMessage('raff/label-not-pinned'), PIN_TOAST_MS, 'error');
     return;
   }
+  if (masked(id)) {
+    showToast(t('presentation.revealFirst'), PIN_TOAST_MS, 'error');
+    return;
+  }
   if (S.previewWant?.id !== id || previewEl.hidden) await requestPreview({ id, mode: 'held' });
   if (previewEl.dataset.id !== id || previewEl.hidden) return;
   // Already open (the keyboard went back to search): back to it, as typed.
@@ -135,6 +142,9 @@ export async function labelFromKeys(id) {
 export function resetPreview() {
   dropLabelField();
   forgetPreviewText();
+  forgetPreviewContent();
+  // The panel closed or opened anew: nothing stays revealed (5.1).
+  conceal();
   // Picks are for the panel in front of the user; it went (3.1).
   clearPicks();
   hoverIntent.cancel();
@@ -158,6 +168,14 @@ export function togglePreviewFromKeys() {
 
 export let previewBodyText = null;
 
+/** A closed preview keeps nothing of the item it showed. */
+function forgetPreviewContent() {
+  previewBodyEl.replaceChildren();
+  previewNotesEl.replaceChildren();
+  previewWhenEl.textContent = ''; // it names the source app
+  previewBodyText = null;
+}
+
 export function fillPreview(item) {
   const sameItem = previewEl.dataset.id === item.id;
   previewEl.dataset.id = item.id;
@@ -168,13 +186,19 @@ export function fillPreview(item) {
   // the keyboard it had goes back to search.
   // So does the same item no longer pinned (unpinned with the field open).
   if (!sameItem || !item.isPinned) dropLabelField();
-  previewLabelBtn.hidden = !item.isPinned || !labelForm.hidden;
+  // A hidden item's name is not shown, nor put in a field (5.1).
+  const hide = masked(item.id);
+  if (hide) {
+    dropLabelField();
+    labelInput.value = '';
+  }
+  previewLabelBtn.hidden = !item.isPinned || !labelForm.hidden || hide;
   previewLabelText.textContent = t(item.label ? 'panel.preview.rename' : 'panel.preview.name');
   syncBareLabelRow();
   previewKindEl.textContent = kindWords(item.type);
   previewWhenEl.textContent = [
     timeAgo(item.createdAt),
-    item.sourceApp ? t('panel.preview.from', { app: `\u2068${item.sourceApp}\u2069` }) : null,
+    item.sourceApp && !hide ? t('panel.preview.from', { app: `\u2068${item.sourceApp}\u2069` }) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -187,9 +211,11 @@ export function fillPreview(item) {
       : plural('core.count.chars', chars);
 
   // Re-rendering the list refills the preview; rebuild only what changed.
-  if (!sameItem || previewBodyText !== item.text) {
-    previewBodyText = item.text;
-    previewBodyEl.replaceChildren(previewContent(item));
+  const body = hide ? '\u0000hidden' : item.text;
+  if (!sameItem || previewBodyText !== body) {
+    previewBodyText = body;
+    previewBodyEl.replaceChildren(hide ? maskedContent(item) : previewContent(item));
+    expandToken++;
     expandedKey = null;
     shownText = null;
     syncFindBar();
@@ -199,7 +225,7 @@ export function fillPreview(item) {
   // A picture is no text to collect.
   if (composeAddEl) composeAddEl.parentElement.hidden = item.type === 'image';
   // The whole text, and where the search matched in it (3.1).
-  void expandPreview(item);
+  if (!hide) void expandPreview(item);
 
   const notes = [];
   const counts = [
@@ -238,10 +264,34 @@ export function rememberFullImage(id, url) {
   while (fullImages.size > FULL_IMAGE_CACHE) fullImages.delete(fullImages.keys().next().value);
 }
 
+/** What a hidden item's preview shows (5.1): its kind, and the way to it. */
+function maskedContent(item) {
+  const frame = document.createElement('div');
+  frame.className = 'presentation-placeholder';
+  const words = document.createElement('p');
+  words.className = 'is-masked';
+  words.textContent = maskedWords(item.type);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn';
+  button.dataset.action = 'reveal';
+  button.tabIndex = -1;
+  button.setAttribute('aria-keyshortcuts', 'Alt+R');
+  const label = document.createElement('span');
+  label.textContent = t('presentation.reveal');
+  const keys = document.createElement('bdi');
+  keys.className = 'btn-keys';
+  keys.textContent = '⌥R';
+  button.append(label, keys);
+  frame.append(words, button);
+  return frame;
+}
+
 export function previewContent(item) {
   if (item.type === 'image') {
     const frame = document.createElement('div');
     frame.className = 'preview-picture';
+    sensitive(frame, item.id);
     const img = document.createElement('img');
     img.alt = item.text;
     img.decoding = 'async';
@@ -289,6 +339,7 @@ export function previewContent(item) {
   if (item.type === 'link') text.classList.add('is-link');
   else if (item.type === 'code') text.classList.add('is-code');
   text.dir = 'auto';
+  sensitive(text, item.id);
   text.textContent = item.text; // clip content → textContent
   // Selectable, by the mouse or — once Tab brings the keyboard here — by
   // ⇧ and the arrows (3.1, feature 14).
@@ -338,7 +389,7 @@ export function changingTransforms(id) {
 
 export function openLabelField(id) {
   const item = [...S.state.pinned, ...S.state.history].find((entry) => entry.id === id);
-  if (!item?.isPinned) return;
+  if (!item?.isPinned || masked(id)) return;
   // A name being typed holds the preview: the pointer wandering off a hover
   // preview no longer closes it, nor does resting on another row.
   if (S.previewWant) S.previewWant.mode = 'held';
@@ -354,7 +405,7 @@ export function closeLabelField({ refocus = true } = {}) {
   if (labelForm.hidden) return;
   labelForm.hidden = true;
   const shown = S.visible.find((entry) => entry.id === previewEl.dataset.id);
-  previewLabelBtn.hidden = !shown?.isPinned;
+  previewLabelBtn.hidden = !shown?.isPinned || masked(shown.id);
   syncBareLabelRow();
   if (refocus) searchEl.focus({ preventScroll: true });
 }
@@ -407,6 +458,10 @@ export function installPreviewActions() {
         return;
       case 'compose-add':
         void addToComposition();
+        return;
+      case 'reveal':
+        setSelection(id);
+        toggleReveal(id);
         return;
       case 'transform':
         if (hooks.actionMenu.mode() === 'transform') hooks.actionMenu.close();
@@ -537,6 +592,7 @@ function previewTextEl() {
 /** Fetches what the preview needs past the row — the whole text, the
  *  places — once per item and phrase; the latest request wins. */
 export async function expandPreview(item) {
+  if (masked(item.id)) return;
   const phrase = previewPhrase();
   const key = `${item.id}\u0000${phrase}`;
   if (key === expandedKey) return;
@@ -563,7 +619,7 @@ export async function expandPreview(item) {
       diag('preview:find-failed', err);
     }
   }
-  if (token !== expandToken || previewEl.dataset.id !== item.id) return;
+  if (token !== expandToken || previewEl.dataset.id !== item.id || masked(item.id)) return;
   expandedKey = key;
   showPreviewText(item, text, found, { cut });
 }
@@ -728,6 +784,7 @@ export function syncFindBar() {
     const context = document.createElement('span');
     context.className = 'preview-find-context';
     context.dir = 'auto';
+    sensitive(context, shownText.id);
     const [from, to] = hit.paragraph;
     fillMarked(context, found.context.slice(from, to), [{ start: hit.start - from, end: hit.end - from }], 0);
     source.replaceChildren(words, context);
@@ -777,7 +834,7 @@ export function selectInPreview(start, end = start) {
  * tashkeel and direction come as they are.
  */
 export function previewSelection() {
-  if (previewEl.hidden) return null;
+  if (previewEl.hidden || masked(previewEl.dataset.id)) return null;
   const textEl = previewTextEl();
   const selection = window.getSelection?.();
   if (!textEl || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;

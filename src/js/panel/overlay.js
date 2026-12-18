@@ -3,9 +3,23 @@
 // through `openOverlay`, so one place knows what is open — to close it on a
 // press elsewhere, to give the keyboard back where it was, and to hide them
 // all at once (presentation mode, 5.1: `setOverlaysHidden`).
+//
+// While presenting (5.1) only an element that says it draws no content while
+// presenting — `data-presentation-safe` — stays: the rest (a tool's result, a
+// transform, a template, whatever comes later) is never shown, and closes.
+
+import { onPresentationChange, presenting } from '../presentation/state.js';
 
 const open = new Set();
 let hidden = false;
+let blockedHandler = null;
+
+const safe = (el) => el.hasAttribute('data-presentation-safe');
+
+/** Called when something is not shown because the screen is being shared. */
+export function setOverlayBlockedHandler(handler) {
+  blockedHandler = handler;
+}
 
 /** Whether `el` can take the keyboard back. */
 function focusable(el) {
@@ -40,7 +54,16 @@ export function openOverlay(el, { returnFocus = null, fallbackFocus = null, keep
     },
   };
   open.add(handle);
-  el.hidden = hidden;
+  const blocked = presenting() && !safe(el);
+  el.hidden = hidden || blocked;
+  if (blocked) {
+    // After its caller has finished setting it up, so its own close runs
+    // whole: its listeners go, and what it drew leaves the page.
+    queueMicrotask(() => {
+      handle.close();
+      blockedHandler?.();
+    });
+  }
   return handle;
 }
 
@@ -53,6 +76,12 @@ export function openOverlays() {
 export function closeOverlays({ refocus = false } = {}) {
   for (const handle of [...open].reverse()) handle.close({ refocus });
 }
+
+/** The mode turned on with something open over the panel. */
+onPresentationChange(() => {
+  if (!presenting()) return;
+  for (const handle of [...open].reverse()) if (!safe(handle.el)) handle.close();
+});
 
 /** Presentation mode (5.1) keeps every overlay off screen while it lasts. */
 export function setOverlaysHidden(value) {

@@ -2,6 +2,8 @@
 // panel's keys, the contextual legend, and the context menu.
 
 import { t } from '../i18n.js';
+import { toggleReveal } from '../presentation/index.js';
+import { presenting, revealedId } from '../presentation/state.js';
 import { api } from '../store.js';
 import { footerHintEl, panelEl, searchEl } from './dom.js';
 import { GRID_COLUMNS, canReorderByKeys, isGrid, movePinned, moveSelection, render, setSelection } from './list.js';
@@ -59,6 +61,11 @@ export function syncShortcutBar() {
       ['⌘F', t('panel.keys.search')],
       ['⌘,', t('panel.keys.settings')],
     ];
+  }
+
+  // While presenting (5.1), the way to the selected item's content comes first.
+  if (selected && presenting() && !independentFocus) {
+    actions.unshift(['⌥R', t(revealedId() === selected.id ? 'presentation.hide.short' : 'presentation.reveal.short'), -1]);
   }
 
   // Number-only chips have no room for the shortcut that puts a row on them:
@@ -241,6 +248,20 @@ export function installKeys() {
     ) {
       e.preventDefault();
       if (!e.repeat) labelFromKeys(S.selectedId); // held down: one press
+      return;
+    }
+    // ⌥R: the selected item's content while presenting (5.1), and back.
+    if (
+      S.selectedId &&
+      presenting() &&
+      e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      e.code === 'KeyR'
+    ) {
+      e.preventDefault();
+      if (!e.repeat) toggleReveal(S.selectedId);
       return;
     }
     if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.key === 'Backspace') {
