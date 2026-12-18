@@ -105,6 +105,12 @@
   --accent-on-inverse: #90d8db;
   --brand-ink: #111919;
   --brand-accent: #158186;
+  /* The app icon's teal/50 plate is 1.05:1 on the window: a 1px line of
+     neutral 200 (#ced5d5, 1.47:1) round the plate parts the two, flat. It is
+     the plate's own outline (brand-geometry.mjs squirclePath), drawn behind
+     the icon, so only its outer half shows. Dark needs none: the light plate
+     stands out by itself. */
+  --icon-edge: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'><path d='M627.36 100c103.834 0 155.751 0 195.41 20.207a185.4 185.4 0 0 1 81.023 81.023c20.207 39.659 20.207 91.576 20.207 195.41L924 627.36c0 103.834 0 155.751 -20.207 195.41a185.4 185.4 0 0 1 -81.023 81.023c-39.659 20.207 -91.576 20.207 -195.41 20.207L396.64 924c-103.834 0 -155.751 0 -195.41 -20.207a185.4 185.4 0 0 1 -81.023 -81.023c-20.207 -39.659 -20.207 -91.576 -20.207 -195.41L100 396.64c0 -103.834 0 -155.751 20.207 -195.41a185.4 185.4 0 0 1 81.023 -81.023c39.659 -20.207 91.576 -20.207 195.41 -20.207Z' fill='none' stroke='%23ced5d5' stroke-width='2' vector-effect='non-scaling-stroke'/></svg>");
   /* The installer window (src-tauri/dmg/background.html), light in every
      appearance, so these have no dark counterpart. Its ground is neutral 200,
      so the icon's teal/50 plate stands out by its own colour (1.39:1), not by
@@ -183,6 +189,7 @@
   --accent-on-inverse: #90d8db;
   --brand-ink: #f8fafa;
   --brand-accent: #62bfc4;
+  --icon-edge: none;
   --focus: #62bfc4;
   /* oklch(0.45 0.09 100): ink on it 7.0:1. */
   --highlight: #615608;
@@ -401,6 +408,11 @@ bdi,
   background: var(--brand-accent);
   -webkit-mask-image: url('assets/brand/mark-card.svg');
   mask-image: url('assets/brand/mark-card.svg');
+}
+
+/* The app icon wherever a page shows it, with its edge (--icon-edge) behind. */
+img[src='assets/app-icon.png'] {
+  background: var(--icon-edge) center / 100% 100% no-repeat;
 }
 
 /* The word in the interface language, drawn inline in the page: Arabic in ink

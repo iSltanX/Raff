@@ -96,3 +96,13 @@ test('the word beside the icon is 14 px, about 40% under its earlier 24', () => 
   const rule = tokens.match(/\.wordmark\.with-icon \{([^}]*)\}/u)[1];
   assert.match(rule, /height: 14px;/u);
 });
+
+test('in light, the app icon has a 1px edge that is its plate\'s own outline; in dark, none', async () => {
+  const { squirclePath } = await import('../../scripts/brand-geometry.mjs');
+  const light = tokens.match(/:root \{[\s\S]*?--icon-edge: url\("data:image\/svg\+xml,([^"]+)"\);/u)?.[1];
+  assert.ok(light, 'a light edge');
+  assert.ok(light.includes(`d='${squirclePath(100, 100, 824, 185.4)}'`), 'drawn on the plate\'s own path');
+  assert.match(light, /stroke='%23ced5d5'/u, 'neutral 200');
+  assert.match(tokens, /:root\[data-appearance='dark'\] \{[^}]*--icon-edge: none;/u);
+  assert.match(tokens, /img\[src='assets\/app-icon\.png'\] \{\s*background: var\(--icon-edge\)/u);
+});
