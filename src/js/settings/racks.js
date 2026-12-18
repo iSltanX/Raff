@@ -852,6 +852,15 @@ let applyingVoiceOverKeys = false;
 
 /** Wires «الرفوف» in a new window: nothing kept from one before it. */
 export function mount() {
+  // 3.2: the card's name, symbol and repeat rows are styled with the racks'
+  // own sheet.
+  if (!document.getElementById('racks-css')) {
+    const link = document.createElement('link');
+    link.id = 'racks-css';
+    link.rel = 'stylesheet';
+    link.href = 'css/racks.css';
+    document.head.append(link);
+  }
   rackList = el('rack-list');
   racksCount = el('racks-count');
   rackCards.clear();

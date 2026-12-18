@@ -82,6 +82,6 @@
   "racks.settings.loop": "Repeat queue",
   "racks.settings.loopSub": "After the last value it goes back to the first; no value leaves it.",
   "racks.settings.loopNamed": "Repeat the queue on {rack}",
-  "racks.switcher.temporaryQueue": "Temporary queue",
-  "racks.switcher.temporaryQueueCount": "Temporary queue {n}"
+  "racks.switcher.temporaryQueue": "Temp queue",
+  "racks.switcher.temporaryQueueCount": "Temp queue {n}"
 }

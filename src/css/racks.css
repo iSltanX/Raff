@@ -284,3 +284,31 @@
     transition: none;
   }
 }
+
+/* ─── Settings: a rack card's own rows (3.2) ───────────────────────────── */
+
+.rack-loop-row {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding-block: var(--space-4);
+}
+
+.rack-loop-row[hidden] {
+  display: none;
+}
+
+.rack-loop-row > .row-label {
+  margin-inline-end: auto;
+}
+
+.rack-name-input {
+  width: 12em;
+}
+
+.rack-symbol-input {
+  width: 4em;
+  text-align: center;
+}

@@ -173,7 +173,16 @@ function demo() {
     { n: 5, kind: 'normal', queued: 1, expiresAt: null, item: item('image', '800×600', 'Preview', true) },
     // `?count=6`: a locked rack (المرحلة ١٣ب), as Rust sends it.
     { n: 6, kind: 'locked', queued: 1, expiresAt: null, sealState: 'ok', item: item('text', '••••', '') },
-  ];
+  ].map((rack, i) => {
+    // 3.2: `?names=a,b` names the preview's racks; `?racks=queues` makes
+    // rack 2 a repeating queue and rack 4 a temporary queue.
+    const q = new URLSearchParams(globalThis.location?.search ?? '');
+    const name = q.get('names')?.split(',')[i] || null;
+    const queues = q.get('racks') === 'queues';
+    const kind = queues && rack.n === 4 ? { kind: 'temporaryQueue', queued: 3 } : {};
+    const loop = queues && rack.n === 2 ? { looping: true, position: 2 } : {};
+    return { ...rack, ...kind, ...loop, ...(name ? { name } : {}) };
+  });
 }
 
 const root = typeof document === 'undefined' ? null : document.getElementById('switcher');

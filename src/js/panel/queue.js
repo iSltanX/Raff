@@ -303,6 +303,10 @@ export async function refreshQueue() {
   }
 }
 
+/** Edits after which the keyboard goes to the value the next paste sends:
+ *  the one that came back, or the start. */
+const FOCUS_NEXT = new Set(['restoreLast', 'rewind', 'reverse', 'firstToEnd']);
+
 /** One edit, through Rust; the sheet draws the queue it answers. */
 function edit(change, said) {
   const current = sheet;
@@ -312,6 +316,9 @@ function edit(change, said) {
     .then((view) => {
       if (sheet !== current) return view;
       current.view = view;
+      if (FOCUS_NEXT.has(change.op)) {
+        current.focusId = view.items[view.looping ? (view.position ?? 1) - 1 : 0]?.id ?? null;
+      }
       draw();
       focusList();
       say(said(view));

@@ -311,6 +311,27 @@ const SETTINGS = {
   },
 };
 
+// 3.2 design review: `?racks=queues` names the racks (`&names=a,b,c`,
+// `&symbols=…`) and fills a repeating queue (rack 2) and a temporary one
+// (rack 3), with `&values=…` as the queues' values.
+if (params.get('racks') === 'queues') {
+  const list = (key, fallback) => (params.get(key) ?? fallback).split(',');
+  const values = list('values', 'Sultan,Rafha,12345,sultan@example.com');
+  Object.assign(SETTINGS.racks, {
+    kinds: ['normal', 'queue', 'temporaryQueue', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'],
+    names: list('names', 'Signature,Form,Visit'),
+    symbols: list('symbols', ',,'),
+    loops: [false, true],
+  });
+  const value = (text) => ({ type: 'text', text, sourceApp: 'Numbers', placedAt: now - 2 * MIN, hasImage: false });
+  MOCK_RACKS.set(1, [value(values[0])]);
+  MOCK_RACKS.set(2, values.map(value));
+  MOCK_RACKS.set(3, values.slice(0, 3).map(value));
+  MOCK_CURSOR.set(2, 1);
+  MOCK_LAST_OUT.set(3, value(values[3] ?? values[0]));
+  MOCK_EXPIRES.set(3, now + 10 * MIN);
+}
+
 // Design review (المرحلة ١٣ب): `?locked=none` is a Mac with no Secure Enclave;
 // `?away=N` says rack N was locked on another Mac.
 const MOCK_LOCKED_AVAILABLE = params.get('locked') !== 'none';
