@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <title>إعدادات رفّ</title>
+  <title data-i18n="settings.window.title">Raff Settings</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="controls.css" />
@@ -16,17 +16,14 @@
           type="button"
           class="dot dot-close"
           id="window-close"
-          title="إغلاق"
-          aria-label="إغلاق الإعدادات"
+          data-i18n-attr="title:settings.window.close;aria-label:settings.window.closeLabel"
           tabindex="-1"
         ></button>
         <span class="dot dot-min" aria-hidden="true"></span>
         <span class="dot dot-zoom" aria-hidden="true"></span>
       </div>
 
-      <h1 class="title-bar-title" data-tauri-drag-region>
-        إعدادات رفّ
-      </h1>
+      <h1 class="title-bar-title" data-tauri-drag-region data-i18n="settings.window.title"></h1>
       <span class="title-bar-spacer" aria-hidden="true"></span>
     </header>
 
@@ -34,7 +31,7 @@
       class="settings-tabs"
       id="settings-tabs"
       role="tablist"
-      aria-label="أقسام إعدادات رفّ"
+      data-i18n-attr="aria-label:settings.tabs.label"
       aria-orientation="horizontal"
       inert
     >
@@ -46,7 +43,8 @@
         aria-selected="true"
         aria-controls="settings-panel-general"
         tabindex="0"
-      >عام</button>
+        data-i18n="settings.tabs.general"
+      ></button>
       <button
         type="button"
         class="settings-tab"
@@ -55,7 +53,8 @@
         aria-selected="false"
         aria-controls="settings-panel-capture"
         tabindex="-1"
-      >الالتقاط</button>
+        data-i18n="settings.tabs.capture"
+      ></button>
       <button
         type="button"
         class="settings-tab"
@@ -64,7 +63,8 @@
         aria-selected="false"
         aria-controls="settings-panel-privacy"
         tabindex="-1"
-      >الخصوصية</button>
+        data-i18n="settings.tabs.privacy"
+      ></button>
       <!-- «الرفوف» in «التعلّم»'s place: still five tabs (ت١٠٨). -->
       <button
         type="button"
@@ -74,7 +74,8 @@
         aria-selected="false"
         aria-controls="settings-panel-racks"
         tabindex="-1"
-      >الرفوف</button>
+        data-i18n="settings.tabs.racks"
+      ></button>
       <button
         type="button"
         class="settings-tab"
@@ -83,7 +84,8 @@
         aria-selected="false"
         aria-controls="settings-panel-about"
         tabindex="-1"
-      >حول</button>
+        data-i18n="settings.tabs.about"
+      ></button>
     </nav>
 
     <div class="settings-body" id="settings-body" inert>
@@ -95,14 +97,14 @@
         tabindex="0"
       >
         <div class="page-heading sr-only">
-          <h2>عام</h2>
-          <p>بدء التشغيل، والاختصار، ومظهر رفّ.</p>
+          <h2 data-i18n="settings.tabs.general">General</h2>
+          <p data-i18n="settings.general.summary"></p>
         </div>
         <!-- Figma 268:9. The shortcut is how رفّ opens, not a privacy matter
              (Gate 1, 2026-10-01). -->
         <div class="settings-groups">
           <div class="settings-group">
-            <h3 class="group-title">بدء التشغيل</h3>
+            <h3 class="group-title" data-i18n="settings.general.startup"></h3>
             <div class="settings-rows">
               <div class="row">
                 <button
@@ -114,13 +116,13 @@
                   aria-labelledby="launch-label"
                 ><span class="switch-knob"></span></button>
                 <div class="row-label">
-                  <span class="label-title" id="launch-label" dir="auto">افتح رفّ عند تسجيل الدخول</span>
+                  <span class="label-title" id="launch-label" dir="auto" data-i18n="settings.general.launch"></span>
                 </div>
               </div>
             </div>
           </div>
           <div class="settings-group">
-            <h3 class="group-title">الاختصار</h3>
+            <h3 class="group-title" data-i18n="settings.general.shortcut"></h3>
             <div class="settings-rows">
               <div class="row">
                 <button
@@ -131,7 +133,7 @@
                   aria-describedby="hotkey-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="hotkey-label" dir="auto">اختصار فتح رفّ</span>
+                  <span class="label-title" id="hotkey-label" dir="auto" data-i18n="settings.hotkey.label"></span>
                   <!-- A refusal has to be heard, not only painted. -->
                   <span
                     class="label-sub is-status"
@@ -148,24 +150,36 @@
             <div class="callout hotkey-warning" id="hotkey-warning" data-tone="warning" role="status" hidden>
               <span class="callout-icon" id="hotkey-warning-icon" aria-hidden="true"></span>
               <div class="callout-body">
-                <span class="callout-title">اختصارك المحفوظ لم يعد مقبولًا</span>
+                <span class="callout-title" data-i18n="settings.hotkey.stale.title"></span>
                 <p class="callout-text" id="hotkey-warning-text" dir="auto"></p>
-                <button type="button" class="push-btn" id="hotkey-warning-action">تغيير الاختصار</button>
+                <button type="button" class="push-btn" id="hotkey-warning-action" data-i18n="settings.hotkey.stale.change"></button>
               </div>
             </div>
           </div>
           <div class="settings-group">
-            <h3 class="group-title">المظهر</h3>
+            <h3 class="group-title" data-i18n="settings.general.appearance"></h3>
             <div class="settings-rows">
               <div class="row">
                 <div class="segments" id="appearance-segments" role="radiogroup" aria-labelledby="appearance-label">
-                  <button type="button" class="seg-tab" data-appearance="auto" role="radio" aria-checked="true" tabindex="0">تلقائي</button>
-                  <button type="button" class="seg-tab" data-appearance="dark" role="radio" aria-checked="false" tabindex="-1">داكن</button>
-                  <button type="button" class="seg-tab" data-appearance="light" role="radio" aria-checked="false" tabindex="-1">فاتح</button>
+                  <button type="button" class="seg-tab" data-appearance="auto" role="radio" aria-checked="true" tabindex="0" data-i18n="settings.general.appearance.auto"></button>
+                  <button type="button" class="seg-tab" data-appearance="dark" role="radio" aria-checked="false" tabindex="-1" data-i18n="settings.general.appearance.dark"></button>
+                  <button type="button" class="seg-tab" data-appearance="light" role="radio" aria-checked="false" tabindex="-1" data-i18n="settings.general.appearance.light"></button>
                 </div>
                 <div class="row-label">
-                  <span class="label-title" id="appearance-label" dir="auto">مظهر رفّ</span>
-                  <span class="label-sub" dir="auto">«تلقائي» يتبع مظهر <bdi>macOS</bdi> لحظة بلحظة.</span>
+                  <span class="label-title" id="appearance-label" dir="auto" data-i18n="settings.general.appearance.label"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.general.appearance.sub"></span>
+                </div>
+              </div>
+              <!-- «اللغة / Language» (i18n-contract §1): each language named in
+                   its own, the same in both catalogs. -->
+              <div class="row">
+                <div class="segments" id="language-segments" role="radiogroup" aria-labelledby="language-label">
+                  <button type="button" class="seg-tab" data-language="ar" lang="ar" dir="rtl" role="radio" aria-checked="true" tabindex="0" data-i18n="settings.language.ar"></button>
+                  <button type="button" class="seg-tab" data-language="en" lang="en" dir="ltr" role="radio" aria-checked="false" tabindex="-1" data-i18n="settings.language.en"></button>
+                </div>
+                <div class="row-label">
+                  <span class="label-title" id="language-label" dir="auto" data-i18n="settings.general.language"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.general.languageSub"></span>
                 </div>
               </div>
             </div>
@@ -181,8 +195,8 @@
         hidden
       >
         <div class="page-heading sr-only">
-          <h2>الالتقاط</h2>
-          <p>هل يحفظ رفّ ما تنسخه، وكم يحفظ، وإلى متى، وما يعدّه من استعمالك.</p>
+          <h2 data-i18n="settings.tabs.capture">Capture</h2>
+          <p data-i18n="settings.capture.summary"></p>
         </div>
         <!-- Figma 268:182. The switch says what was asked for; the status row
              under it says what is actually happening — off, paused or
@@ -200,8 +214,8 @@
                   aria-labelledby="capture-label"
                 ><span class="switch-knob"></span></button>
                 <div class="row-label">
-                  <span class="label-title" id="capture-label" dir="auto">التقاط ما أنسخه</span>
-                  <span class="label-sub" dir="auto">عند الإيقاف لا يحفظ رفّ أي نسخة جديدة.</span>
+                  <span class="label-title" id="capture-label" dir="auto" data-i18n="settings.capture.toggle"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.capture.toggleSub"></span>
                 </div>
               </div>
               <div
@@ -225,25 +239,25 @@
             <div class="callout" id="paste-permission" data-tone="warning" role="status" hidden>
               <span class="callout-icon" id="paste-permission-icon" aria-hidden="true"></span>
               <div class="callout-body">
-                <span class="callout-title">يحتاج رفّ إذن اللصق</span>
-                <p class="callout-text" id="paste-permission-text" dir="auto">لا يسمح <bdi>macOS</bdi> لرفّ بقراءة ما تنسخه، فلا يحفظ شيئًا. اختر «سماح» لرفّ في إعدادات النظام ← الخصوصية والأمن ← اللصق من تطبيقات أخرى، وإن عرض <bdi>macOS</bdi> «الإنهاء وإعادة الفتح» فاختره.</p>
+                <span class="callout-title" data-i18n="settings.capture.pastePermission.title"></span>
+                <p class="callout-text" id="paste-permission-text" dir="auto" data-i18n="settings.capture.pastePermission.text"></p>
               </div>
             </div>
           </div>
           <div class="settings-group">
-            <h3 class="group-title">السجل</h3>
+            <h3 class="group-title" data-i18n="settings.capture.history"></h3>
             <div class="settings-rows">
               <div class="row">
                 <div class="select-wrap">
                   <select class="select" id="history-limit" aria-labelledby="history-limit-label">
-                    <option value="200">200 عنصر</option>
-                    <option value="500">500 عنصر</option>
-                    <option value="1000">1000 عنصر</option>
+                    <option value="200"></option>
+                    <option value="500"></option>
+                    <option value="1000"></option>
                   </select>
                 </div>
                 <div class="row-label">
-                  <span class="label-title" id="history-limit-label" dir="auto">عدد العناصر المحفوظة</span>
-                  <span class="label-sub" dir="auto">عند امتلاء السجل بنسخ أو بإلغاء تثبيت، يُحذف أقدم عنصر غير مثبّت.</span>
+                  <span class="label-title" id="history-limit-label" dir="auto" data-i18n="settings.capture.historyLimit"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.capture.historyLimitSub"></span>
                 </div>
               </div>
               <!-- The count answers "how many"; this answers "how long what I
@@ -251,38 +265,38 @@
               <div class="row">
                 <div class="select-wrap">
                   <select class="select" id="retention" aria-labelledby="retention-label">
-                    <option value="0">بلا حدّ زمني</option>
-                    <option value="7">أسبوع</option>
-                    <option value="30">شهر</option>
-                    <option value="90">ثلاثة أشهر</option>
+                    <option value="0" data-i18n="settings.capture.retention.none"></option>
+                    <option value="7" data-i18n="settings.capture.retention.week"></option>
+                    <option value="30" data-i18n="settings.capture.retention.month"></option>
+                    <option value="90" data-i18n="settings.capture.retention.threeMonths"></option>
                   </select>
                 </div>
                 <div class="row-label">
-                  <span class="label-title" id="retention-label" dir="auto">مدة الاحتفاظ</span>
-                  <span class="label-sub" dir="auto">تُحسب من وقت النسخ، ثم يُحذف غير المثبّت ولو لم تفتح رفّ.</span>
+                  <span class="label-title" id="retention-label" dir="auto" data-i18n="settings.capture.retention"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.capture.retentionSub"></span>
                 </div>
               </div>
               <div class="row">
-                <button type="button" class="push-btn is-destructive" id="clear-history" disabled>مسح السجل…</button>
+                <button type="button" class="push-btn is-destructive" id="clear-history" disabled data-i18n="settings.capture.clear.button"></button>
                 <div class="row-label">
-                  <span class="label-title" dir="auto">مسح سجل الحافظة</span>
-                  <span class="label-sub" dir="auto">يحذف كل غير المثبّت نهائيًا. لا تراجع عنه.</span>
+                  <span class="label-title" dir="auto" data-i18n="settings.capture.clear.label"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.capture.clear.sub"></span>
                 </div>
               </div>
             </div>
           </div>
           <!-- IMP-05: the shelf and the settings in one readable file. -->
           <div class="settings-group">
-            <h3 class="group-title">النسخ الاحتياطي</h3>
+            <h3 class="group-title" data-i18n="settings.backup.title"></h3>
             <div class="settings-rows">
               <div class="row">
                 <div class="row-buttons">
-                  <button type="button" class="push-btn" id="export-backup" aria-label="تصدير نسخة احتياطية…">تصدير…</button>
-                  <button type="button" class="push-btn" id="import-backup" aria-label="استيراد نسخة احتياطية…">استيراد…</button>
+                  <button type="button" class="push-btn" id="export-backup" data-i18n-attr="aria-label:settings.backup.exportLabel" data-i18n="settings.backup.export"></button>
+                  <button type="button" class="push-btn" id="import-backup" data-i18n-attr="aria-label:settings.backup.importLabel" data-i18n="settings.backup.import"></button>
                 </div>
                 <div class="row-label">
-                  <span class="label-title" dir="auto">المثبّتات والإعدادات في ملف</span>
-                  <span class="label-sub is-status" id="backup-status" role="status" aria-live="polite" aria-atomic="true" dir="auto">ملف تحفظه حيث تشاء، بلا صور ولا سجل، ويُستورد على جهاز آخر بلا تكرار.</span>
+                  <span class="label-title" dir="auto" data-i18n="settings.backup.label"></span>
+                  <span class="label-sub is-status" id="backup-status" role="status" aria-live="polite" aria-atomic="true" dir="auto" data-i18n="settings.backup.sub"></span>
                 </div>
               </div>
             </div>
@@ -292,7 +306,7 @@
                Figma 269:520. Says what it does — counts — and nothing more:
                the panel's order is by time, not by use (gap 7, Gate 1). -->
           <div class="settings-group">
-            <h3 class="group-title">التعلّم</h3>
+            <h3 class="group-title" data-i18n="settings.learning.title"></h3>
             <div class="settings-rows">
               <div class="row">
                 <button
@@ -304,8 +318,8 @@
                   aria-labelledby="learning-label"
                 ><span class="switch-knob"></span></button>
                 <div class="row-label">
-                  <span class="label-title" id="learning-label" dir="auto">تفعيل التعلّم</span>
-                  <span class="label-sub" dir="auto">يعدّ رفّ مرات نسخ كل عنصر ولصقه، على هذا الجهاز فقط.</span>
+                  <span class="label-title" id="learning-label" dir="auto" data-i18n="settings.learning.toggle"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.learning.toggleSub"></span>
                 </div>
               </div>
               <div class="row">
@@ -313,12 +327,12 @@
                   type="button"
                   class="push-btn"
                   id="show-learning"
-                  aria-label="عرض ما تعلّمه رفّ"
+                  data-i18n-attr="aria-label:settings.learning.showLabel"
                   aria-describedby="learning-view-label"
                   aria-expanded="false"
-                >عرض</button>
+                 data-i18n="settings.learning.show"></button>
                 <div class="row-label">
-                  <span class="label-title" id="learning-view-label" dir="auto">ما تعلّمه رفّ حتى الآن</span>
+                  <span class="label-title" id="learning-view-label" dir="auto" data-i18n="settings.learning.viewLabel"></span>
                 </div>
               </div>
               <div class="expandable-region learning-view" id="learning-view" hidden></div>
@@ -327,19 +341,17 @@
                   type="button"
                   class="push-btn is-destructive"
                   id="clear-learning"
-                  data-label="مسح…"
-                  data-confirm="متأكد؟ اضغط للتأكيد"
-                  aria-label="مسح بيانات التعلّم"
+                  data-i18n-attr="aria-label:settings.learning.clear.label"
                   aria-describedby="clear-learning-label"
-                >مسح…</button>
+                 data-i18n="settings.learning.clear.button"></button>
                 <div class="row-label">
-                  <span class="label-title" id="clear-learning-label" dir="auto">مسح بيانات التعلّم</span>
-                  <span class="label-sub" dir="auto">لا يُحذف أي عنصر من الحافظة.</span>
+                  <span class="label-title" id="clear-learning-label" dir="auto" data-i18n="settings.learning.clear.label"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.learning.clear.sub"></span>
                 </div>
               </div>
             </div>
           </div>
-          <p class="page-note" dir="auto">ما يحفظه رفّ يبقى على جهازك.</p>
+          <p class="page-note" dir="auto" data-i18n="settings.capture.note"></p>
         </div>
       </section>
       <section
@@ -351,13 +363,13 @@
         hidden
       >
         <div class="page-heading sr-only">
-          <h2>الخصوصية</h2>
-          <p>الإذن الاختياري للصق، وما لا ينبغي لرفّ حفظه.</p>
+          <h2 data-i18n="settings.tabs.privacy">Privacy</h2>
+          <p data-i18n="settings.privacy.summary"></p>
         </div>
         <!-- Figma 269:344. -->
         <div class="settings-groups">
           <div class="settings-group">
-            <h3 class="group-title">اللصق التلقائي</h3>
+            <h3 class="group-title" data-i18n="settings.privacy.autoPaste"></h3>
             <div class="settings-rows">
               <!-- The standing answer to "why did ⌘V stop?". Optional, and
                    named so: without it everything is still saved. -->
@@ -375,16 +387,16 @@
                   id="accessibility-action"
                   aria-describedby="accessibility-label"
                   hidden
-                >منح الإذن…</button>
+                 data-i18n="settings.common.grant"></button>
                 <div class="row-label">
-                  <span class="label-title" id="accessibility-label" dir="auto">إذن تسهيل الوصول (اختياري)</span>
+                  <span class="label-title" id="accessibility-label" dir="auto" data-i18n="settings.privacy.ax.label"></span>
                   <span class="label-sub" id="accessibility-sub" dir="auto"></span>
                 </div>
               </div>
             </div>
           </div>
           <div class="settings-group">
-            <h3 class="group-title">ما لا يُحفظ</h3>
+            <h3 class="group-title" data-i18n="settings.privacy.neverSaved"></h3>
             <div class="settings-rows">
               <div class="row">
                 <button
@@ -397,8 +409,8 @@
                   aria-describedby="concealed-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="concealed-label" dir="auto">تجاهل المحتوى السرّي والمؤقت</span>
-                  <span class="label-sub" id="concealed-sub" dir="auto">ما تعلّمه مديرات كلمات المرور والتطبيقات بأنه سرّي أو مؤقت لا يُحفظ أصلًا.</span>
+                  <span class="label-title" id="concealed-label" dir="auto" data-i18n="settings.privacy.concealed"></span>
+                  <span class="label-sub" id="concealed-sub" dir="auto" data-i18n="settings.privacy.concealedSub"></span>
                 </div>
               </div>
               <!-- IMP-10, experimental and off by default. -->
@@ -413,8 +425,8 @@
                   aria-describedby="secrets-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="secrets-label" dir="auto">لا تحفظ ما يشبه مفتاحًا سريًا</span>
-                  <span class="label-sub" id="secrets-sub" dir="auto">تجريبي. إن نسخت مفتاحًا خاصًا، أو رمزًا من <bdi>GitHub</bdi>، أو معرّف مفتاح <bdi>AWS</bdi>، أو مفتاحًا يبدأ بـ<bdi>sk-</bdi>، فلا يحفظه رفّ. الكشف بالشكل وحده، فلا يشمل كل سرّ.</span>
+                  <span class="label-title" id="secrets-label" dir="auto" data-i18n="settings.privacy.secrets"></span>
+                  <span class="label-sub" id="secrets-sub" dir="auto" data-i18n="settings.privacy.secretsSub"></span>
                 </div>
               </div>
               <div class="row">
@@ -422,17 +434,17 @@
                   type="button"
                   class="push-btn"
                   id="manage-excluded"
-                  aria-label="إدارة التطبيقات المستبعَدة"
+                  data-i18n-attr="aria-label:settings.privacy.excluded.show"
                   aria-describedby="excluded-label"
                   aria-expanded="false"
-                >إدارة…</button>
+                 data-i18n="settings.apps.manage"></button>
                 <div class="row-label">
-                  <span class="label-title" id="excluded-label" dir="auto">التطبيقات المستبعَدة</span>
-                  <span class="label-sub" dir="auto">لا يُحفظ ما يُنسخ منها وهي في الواجهة.</span>
+                  <span class="label-title" id="excluded-label" dir="auto" data-i18n="settings.privacy.excluded"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.privacy.excludedSub"></span>
                 </div>
               </div>
               <div class="expandable-region excluded-manager" id="excluded-manager" hidden>
-                <ul class="excluded-list" id="excluded-list" aria-label="التطبيقات المستبعَدة"></ul>
+                <ul class="excluded-list" id="excluded-list" data-i18n-attr="aria-label:settings.privacy.excluded"></ul>
                 <div
                   class="inline-error"
                   id="running-apps-error"
@@ -441,14 +453,14 @@
                   aria-atomic="true"
                   hidden
                 >
-                  <span>تعذّر تحميل التطبيقات العاملة.</span>
-                  <button type="button" class="inline-retry" id="retry-running-apps">إعادة المحاولة</button>
+                  <span data-i18n="settings.apps.runningFailed"></span>
+                  <button type="button" class="inline-retry" id="retry-running-apps" data-i18n="settings.common.retry"></button>
                 </div>
                 <div class="excluded-add" id="excluded-add">
                   <div class="select-wrap is-latin">
-                    <select class="select is-latin" id="running-apps" aria-label="التطبيقات العاملة الآن"></select>
+                    <select class="select is-latin" id="running-apps" data-i18n-attr="aria-label:settings.apps.running"></select>
                   </div>
-                  <button type="button" class="push-btn" id="add-excluded">إضافة</button>
+                  <button type="button" class="push-btn" id="add-excluded" data-i18n="settings.apps.add"></button>
                 </div>
                 <!-- The picker only knows apps open right now and visible in
                      the Dock; menu-bar apps and closed ones are reached by id. -->
@@ -461,14 +473,12 @@
                     spellcheck="false"
                     autocomplete="off"
                     placeholder="com.apple.Notes"
-                    aria-label="معرّف حزمة تطبيق"
+                    data-i18n-attr="aria-label:settings.apps.bundleId"
                     aria-describedby="excluded-manual-hint"
                   />
-                  <button type="button" class="push-btn" id="add-excluded-manual">إضافة</button>
+                  <button type="button" class="push-btn" id="add-excluded-manual" data-i18n="settings.apps.add"></button>
                 </div>
-                <p class="excluded-hint" id="excluded-manual-hint" dir="auto">
-                  لتطبيق مغلق الآن، أو يعمل في شريط القوائم: اكتب معرّف حزمته.
-                </p>
+                <p class="excluded-hint" id="excluded-manual-hint" dir="auto" data-i18n="settings.apps.manualHint"></p>
                 <div
                   class="inline-error"
                   id="excluded-manual-error"
@@ -482,7 +492,7 @@
           </div>
           <!-- IMP-09, experimental and off by default. -->
           <div class="settings-group">
-            <h3 class="group-title">النص في الصور</h3>
+            <h3 class="group-title" data-i18n="settings.privacy.ocr.title"></h3>
             <div class="settings-rows">
               <div class="row">
                 <button
@@ -495,8 +505,8 @@
                   aria-describedby="ocr-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="ocr-label" dir="auto">اقرأ النص في الصور ليجدها البحث</span>
-                  <span class="label-sub" id="ocr-sub" dir="auto">تجريبي. يقرأ رفّ النص في صورك، ومنها ما في السجل الآن، على جهازك بلا شبكة، ويحفظه مع الصورة. والعربية على إصدارات <bdi>macOS</bdi> التي تدعمها. إيقاف الخيار يمحو كل نص استخرجه، ولا يمسّ الصور نفسها.</span>
+                  <span class="label-title" id="ocr-label" dir="auto" data-i18n="settings.privacy.ocr"></span>
+                  <span class="label-sub" id="ocr-sub" dir="auto" data-i18n="settings.privacy.ocrSub"></span>
                 </div>
               </div>
             </div>
@@ -512,8 +522,8 @@
         hidden
       >
         <div class="page-heading sr-only">
-          <h2>الرفوف</h2>
-          <p>رفوف تنسخ إليها وتلصق منها باختصار، إلى جانب حافظة النظام.</p>
+          <h2 data-i18n="settings.tabs.racks">Racks</h2>
+          <p data-i18n="settings.racks.summary"></p>
         </div>
         <!-- REPORT §٧.٣، REPORT-2 §٣.٥ و§٣.٧. The switch and the count stay
              when the racks are off; the rest is about racks that work. -->
@@ -524,8 +534,8 @@
           <div class="callout" id="racks-unreadable" data-tone="warning" role="status" hidden>
             <span class="callout-icon" id="racks-unreadable-icon" aria-hidden="true"></span>
             <div class="callout-body">
-              <span class="callout-title">تعذّرت قراءة إعدادات الرفوف</span>
-              <p class="callout-text" dir="auto">حلّت محلها الإعدادات الافتراضية، وما على الرفوف من قبل باقٍ على جهازك لم يُمسّ. وما تضعه عليها الآن لا يبقى بعد إعادة التشغيل: اضبط الرفوف هنا، ثم أعد تشغيل رفّ ليعود حفظها.</p>
+              <span class="callout-title" data-i18n="settings.racks.unreadable.title"></span>
+              <p class="callout-text" dir="auto" data-i18n="settings.racks.unreadable.text"></p>
             </div>
           </div>
           <div class="settings-group">
@@ -541,8 +551,8 @@
                   aria-describedby="racks-sub"
                 ><span class="switch-knob"></span></button>
                 <div class="row-label">
-                  <span class="label-title" id="racks-label" dir="auto">الرفوف</span>
-                  <span class="label-sub" id="racks-sub" dir="auto">انسخ إلى رفّ والصق منه باختصاره، في التطبيق الذي أنت فيه.</span>
+                  <span class="label-title" id="racks-label" dir="auto" data-i18n="settings.racks.toggle"></span>
+                  <span class="label-sub" id="racks-sub" dir="auto" data-i18n="settings.racks.toggleSub"></span>
                 </div>
               </div>
               <div class="row">
@@ -550,7 +560,7 @@
                   <select class="select" id="racks-count" aria-labelledby="racks-count-label"></select>
                 </div>
                 <div class="row-label">
-                  <span class="label-title" id="racks-count-label" dir="auto">عدد الرفوف</span>
+                  <span class="label-title" id="racks-count-label" dir="auto" data-i18n="settings.racks.count"></span>
                 </div>
               </div>
               <!-- المرحلة ١٣: ⌃⌥C أو ⌃⌥V ثم رقم الرفّ، وإمساك ⌃⌥V يفتح المبدّل. -->
@@ -565,8 +575,8 @@
                   aria-describedby="chord-sub chord-off"
                 ><span class="switch-knob"></span></button>
                 <div class="row-label">
-                  <span class="label-title" id="chord-label" dir="auto">الوتر والمبدّل</span>
-                  <span class="label-sub" id="chord-sub" dir="auto">اضغط <bdi>⌃⌥C</bdi> أو <bdi>⌃⌥V</bdi> ثم رقم الرفّ. وأمسك <bdi>⌃⌥V</bdi> لترى الرفوف وتختار منها.</span>
+                  <span class="label-title" id="chord-label" dir="auto" data-i18n="settings.racks.chord"></span>
+                  <span class="label-sub" id="chord-sub" dir="auto" data-i18n="settings.racks.chordSub"></span>
                   <span class="label-sub is-status chord-off" id="chord-off" role="status" aria-live="polite" aria-atomic="true" dir="auto" hidden></span>
                 </div>
               </div>
@@ -586,9 +596,9 @@
                   id="racks-permission-action"
                   aria-describedby="racks-permission-label"
                   hidden
-                >منح الإذن…</button>
+                 data-i18n="settings.common.grant"></button>
                 <div class="row-label">
-                  <span class="label-title" id="racks-permission-label" dir="auto">إذن تسهيل الوصول (لازم للرفوف)</span>
+                  <span class="label-title" id="racks-permission-label" dir="auto" data-i18n="settings.racks.ax.label"></span>
                   <span class="label-sub" id="racks-permission-sub" dir="auto"></span>
                 </div>
               </div>
@@ -598,23 +608,23 @@
             <div class="callout" id="voiceover-warning" data-tone="warning" role="status" hidden>
               <span class="callout-icon" id="voiceover-warning-icon" aria-hidden="true"></span>
               <div class="callout-body">
-                <span class="callout-title" dir="auto">قد يأخذ <bdi>VoiceOver</bdi> اختصارات الرفوف</span>
-                <p class="callout-text" dir="auto">يستعمل <bdi>VoiceOver</bdi> <bdi>⌃⌥</bdi> معدِّلًا، وهو مفعّل الآن، فقد يلتقط ما عليه من اختصارات الرفوف قبل رفّ. ومن قائمة رفّ في شريط القوائم تنسخ وتلصق بلا اختصار.</p>
+                <span class="callout-title" dir="auto" data-i18n="settings.racks.voiceOver.title"></span>
+                <p class="callout-text" dir="auto" data-i18n="settings.racks.voiceOver.text"></p>
                 <!-- ت١٤٣(١): each line while what it names is on ⌃⌥. -->
-                <p class="callout-text" id="voiceover-keys-text" dir="auto">استعمل <bdi>⌥⌘</bdi> مع رقم الرفّ للصق، و<bdi>⌥⇧⌘</bdi> معه للنسخ.</p>
-                <p class="callout-text" id="voiceover-chord-text" dir="auto">والوتر والمبدّل على <bdi>⌃⌥C</bdi> و<bdi>⌃⌥V</bdi>، فإن أخذهما <bdi>VoiceOver</bdi> فأطفئهما من «الوتر والمبدّل».</p>
-                <button type="button" class="push-btn" id="voiceover-apply">استعمل <bdi>⌥⌘</bdi></button>
+                <p class="callout-text" id="voiceover-keys-text" dir="auto" data-i18n="settings.racks.voiceOver.keys"></p>
+                <p class="callout-text" id="voiceover-chord-text" dir="auto" data-i18n="settings.racks.voiceOver.chord"></p>
+                <button type="button" class="push-btn" id="voiceover-apply" data-i18n="settings.racks.voiceOver.apply"></button>
                 <span class="label-sub is-status" id="voiceover-status" role="status" aria-live="polite" aria-atomic="true" dir="auto"></span>
               </div>
             </div>
           </div>
           <div class="settings-group" id="racks-cards">
-            <h3 class="group-title" id="racks-cards-title">الرفوف واختصاراتها</h3>
+            <h3 class="group-title" id="racks-cards-title" data-i18n="settings.racks.cards"></h3>
             <div class="rack-list" id="rack-list" role="list" aria-labelledby="racks-cards-title"></div>
-            <p class="group-hint" id="racks-hint" dir="auto">انقر على اختصار ثم اضغط التركيبة الجديدة.</p>
+            <p class="group-hint" id="racks-hint" dir="auto" data-i18n="settings.racks.hint"></p>
           </div>
           <div class="settings-group" id="racks-clipboard">
-            <h3 class="group-title">الحافظة</h3>
+            <h3 class="group-title" data-i18n="settings.racks.clipboard"></h3>
             <div class="settings-rows">
               <div class="row">
                 <button
@@ -627,8 +637,8 @@
                   aria-describedby="restore-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="restore-label" dir="auto">أعد حافظة النظام كما كانت</span>
-                  <span class="label-sub" id="restore-sub" dir="auto">بعد النسخ إلى رفّ أو اللصق منه تعود حافظتك كما كانت. وبدونه يبقى عليها محتوى الرفّ.</span>
+                  <span class="label-title" id="restore-label" dir="auto" data-i18n="settings.racks.restore"></span>
+                  <span class="label-sub" id="restore-sub" dir="auto" data-i18n="settings.racks.restoreSub"></span>
                 </div>
               </div>
               <!-- §٧.٢: VoiceOver hears what the HUD shows, or the rack's name alone. -->
@@ -643,8 +653,8 @@
                   aria-describedby="announce-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="announce-label" dir="auto">يقول <bdi>VoiceOver</bdi> اسم الرفّ وحده</span>
-                  <span class="label-sub" id="announce-sub" dir="auto">بعد كل نسخ أو لصق يسمع «على الرفّ 2» دون ما نُسخ. وبدونه يسمع مطلع المحتوى أيضًا.</span>
+                  <span class="label-title" id="announce-label" dir="auto" data-i18n="settings.racks.announce"></span>
+                  <span class="label-sub" id="announce-sub" dir="auto" data-i18n="settings.racks.announceSub"></span>
                 </div>
               </div>
               <!-- المرحلة ١٣: ما على الرفوف لا يبقى على القرص إن شاء. -->
@@ -659,8 +669,8 @@
                   aria-describedby="clear-on-restart-sub"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="clear-on-restart-label" dir="auto">أفرغ الرفوف عند إعادة التشغيل</span>
-                  <span class="label-sub" id="clear-on-restart-sub" dir="auto">لا يُحفظ ما عليها على القرص، وتبدأ فارغة كل مرة.</span>
+                  <span class="label-title" id="clear-on-restart-label" dir="auto" data-i18n="settings.racks.clearOnRestart"></span>
+                  <span class="label-sub" id="clear-on-restart-sub" dir="auto" data-i18n="settings.racks.clearOnRestartSub"></span>
                 </div>
               </div>
               <!-- Only while a rack is temporary. -->
@@ -669,7 +679,7 @@
                   <select class="select" id="racks-temp-minutes" aria-labelledby="racks-temp-label"></select>
                 </div>
                 <div class="row-label">
-                  <span class="label-title" id="racks-temp-label" dir="auto">مدة الرفّ المؤقت</span>
+                  <span class="label-title" id="racks-temp-label" dir="auto" data-i18n="settings.racks.tempLabel"></span>
                 </div>
               </div>
               <!-- المرحلة ١٣ب: only while a rack in use is locked. Turning it
@@ -685,8 +695,8 @@
                   aria-describedby="locked-confirm-sub locked-confirm-status"
                 ></button>
                 <div class="row-label">
-                  <span class="label-title" id="locked-confirm-label" dir="auto">اطلب التأكيد قبل الفتح</span>
-                  <span class="label-sub" id="locked-confirm-sub" dir="auto">يُطلب تأكيدك مرة واحدة حتى تُقفل الشاشة أو ينام الجهاز. وبدونه يُلصق المقفل بلا سؤال، ويبقى مشفّرًا.</span>
+                  <span class="label-title" id="locked-confirm-label" dir="auto" data-i18n="settings.racks.lockedConfirm"></span>
+                  <span class="label-sub" id="locked-confirm-sub" dir="auto" data-i18n="settings.racks.lockedConfirmSub"></span>
                   <span class="label-sub is-status" id="locked-confirm-status" role="status" aria-live="polite" aria-atomic="true" dir="auto"></span>
                 </div>
               </div>
@@ -697,17 +707,17 @@
                   type="button"
                   class="push-btn"
                   id="manage-no-restore"
-                  aria-label="إدارة تطبيقات «بلا استعادة»"
+                  data-i18n-attr="aria-label:settings.racks.noRestore.show"
                   aria-describedby="no-restore-label"
                   aria-expanded="false"
-                >إدارة…</button>
+                 data-i18n="settings.apps.manage"></button>
                 <div class="row-label">
-                  <span class="label-title" id="no-restore-label" dir="auto">بلا استعادة</span>
-                  <span class="label-sub" dir="auto">في هذه التطبيقات يبقى محتوى الرفّ على الحافظة بعد اللصق، لأن بعضها يقرأ متأخرًا.</span>
+                  <span class="label-title" id="no-restore-label" dir="auto" data-i18n="settings.racks.noRestore"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.racks.noRestoreSub"></span>
                 </div>
               </div>
               <div class="expandable-region excluded-manager" id="no-restore-manager" hidden>
-                <ul class="excluded-list" id="no-restore-list" aria-label="بلا استعادة"></ul>
+                <ul class="excluded-list" id="no-restore-list" data-i18n-attr="aria-label:settings.racks.noRestore"></ul>
                 <div
                   class="inline-error"
                   id="no-restore-running-error"
@@ -716,14 +726,14 @@
                   aria-atomic="true"
                   hidden
                 >
-                  <span>تعذّر تحميل التطبيقات العاملة.</span>
-                  <button type="button" class="inline-retry" id="retry-no-restore-running">إعادة المحاولة</button>
+                  <span data-i18n="settings.apps.runningFailed"></span>
+                  <button type="button" class="inline-retry" id="retry-no-restore-running" data-i18n="settings.common.retry"></button>
                 </div>
                 <div class="excluded-add" id="no-restore-add">
                   <div class="select-wrap is-latin">
-                    <select class="select is-latin" id="no-restore-running" aria-label="التطبيقات العاملة الآن"></select>
+                    <select class="select is-latin" id="no-restore-running" data-i18n-attr="aria-label:settings.apps.running"></select>
                   </div>
-                  <button type="button" class="push-btn" id="add-no-restore">إضافة</button>
+                  <button type="button" class="push-btn" id="add-no-restore" data-i18n="settings.apps.add"></button>
                 </div>
                 <div class="excluded-add excluded-add-manual">
                   <input
@@ -734,14 +744,12 @@
                     spellcheck="false"
                     autocomplete="off"
                     placeholder="com.microsoft.Excel"
-                    aria-label="معرّف حزمة تطبيق"
+                    data-i18n-attr="aria-label:settings.apps.bundleId"
                     aria-describedby="no-restore-manual-hint"
                   />
-                  <button type="button" class="push-btn" id="add-no-restore-manual">إضافة</button>
+                  <button type="button" class="push-btn" id="add-no-restore-manual" data-i18n="settings.apps.add"></button>
                 </div>
-                <p class="excluded-hint" id="no-restore-manual-hint" dir="auto">
-                  لتطبيق مغلق الآن، أو يعمل في شريط القوائم: اكتب معرّف حزمته.
-                </p>
+                <p class="excluded-hint" id="no-restore-manual-hint" dir="auto" data-i18n="settings.apps.manualHint"></p>
                 <div
                   class="inline-error"
                   id="no-restore-manual-error"
@@ -753,7 +761,7 @@
               </div>
             </div>
           </div>
-          <p class="page-note" id="racks-note" dir="auto">تُحفظ الرفوف على جهازك في مجلد لها وحدها، ولا تدخل النسخة الاحتياطية. والرفّ المؤقت لا يُكتب على القرص أبدًا، والمقفل يُكتب مشفّرًا لا يُفتح إلا على هذا الجهاز.</p>
+          <p class="page-note" id="racks-note" dir="auto" data-i18n="settings.racks.note"></p>
         </div>
       </section>
       <section
@@ -768,55 +776,55 @@
         <div class="about-summary">
           <img class="about-mark" src="assets/app-icon.png" width="64" height="64" alt="" aria-hidden="true" />
           <div>
-            <h2>رفّ</h2>
+            <h2 data-i18n="settings.about.name"></h2>
             <p class="about-version" id="settings-version" dir="rtl"></p>
-            <p>كل ما نسخته، على رفٍّ قريب.</p>
+            <p data-i18n="settings.about.tagline"></p>
           </div>
         </div>
         <div class="settings-groups">
           <div class="settings-group">
             <div class="settings-rows about-actions">
               <div class="row">
-                <button type="button" class="push-btn" id="settings-update">التحقق الآن</button>
+                <button type="button" class="push-btn" id="settings-update" data-i18n="settings.about.update.check"></button>
                 <div class="row-label">
-                  <span class="label-title" dir="auto">التحديثات</span>
-                  <span class="label-sub is-status" id="settings-update-status" role="status" aria-live="polite" aria-atomic="true" dir="auto">تحقق يدويًا من وجود إصدار أحدث.</span>
+                  <span class="label-title" dir="auto" data-i18n="settings.about.update.label"></span>
+                  <span class="label-sub is-status" id="settings-update-status" role="status" aria-live="polite" aria-atomic="true" dir="auto" data-i18n="settings.about.update.sub"></span>
                 </div>
               </div>
               <div class="row">
-                <button type="button" class="push-btn" id="settings-report" aria-describedby="settings-report-sub">أبلغ عن مشكلة…</button>
+                <button type="button" class="push-btn" id="settings-report" aria-describedby="settings-report-sub" data-i18n="settings.about.report.button"></button>
                 <div class="row-label">
-                  <span class="label-title" dir="auto">الإبلاغ عن مشكلة</span>
-                  <span class="label-sub" id="settings-report-sub" dir="auto">ترى كل ما سيُرسل قبل الإرسال.</span>
+                  <span class="label-title" dir="auto" data-i18n="settings.about.report.label"></span>
+                  <span class="label-sub" id="settings-report-sub" dir="auto" data-i18n="settings.about.report.sub"></span>
                 </div>
               </div>
               <div class="row">
-                <button type="button" class="push-btn" id="settings-diagnostics" aria-describedby="settings-diagnostics-label settings-diagnostics-sub">نسخ</button>
+                <button type="button" class="push-btn" id="settings-diagnostics" aria-describedby="settings-diagnostics-label settings-diagnostics-sub" data-i18n="settings.about.diagnostics.button"></button>
                 <div class="row-label">
-                  <span class="label-title" id="settings-diagnostics-label" dir="auto">معلومات التشخيص</span>
-                  <span class="label-sub" id="settings-diagnostics-sub" dir="auto">إصدار رفّ و<bdi>macOS</bdi> وحالة الالتقاط والإذن. لا يتضمن شيئًا من حافظتك.</span>
+                  <span class="label-title" id="settings-diagnostics-label" dir="auto" data-i18n="settings.about.diagnostics.label"></span>
+                  <span class="label-sub" id="settings-diagnostics-sub" dir="auto" data-i18n="settings.about.diagnostics.sub"></span>
                   <span class="label-sub is-status" id="settings-diagnostics-status" role="status" dir="auto"></span>
                 </div>
               </div>
               <div class="row">
-                <button type="button" class="push-btn" id="settings-privacy-policy">فتح</button>
+                <button type="button" class="push-btn" id="settings-privacy-policy" data-i18n="settings.common.open"></button>
                 <div class="row-label">
-                  <span class="label-title" dir="auto">سياسة الخصوصية</span>
-                  <span class="label-sub" dir="auto">ما يبقى على جهازك، وما يُرسل ومتى.</span>
+                  <span class="label-title" dir="auto" data-i18n="settings.about.privacy.label"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.about.privacy.sub"></span>
                 </div>
               </div>
               <div class="row">
-                <button type="button" class="push-btn" id="settings-repo">فتح المستودع</button>
+                <button type="button" class="push-btn" id="settings-repo" data-i18n="settings.about.repo.button"></button>
                 <div class="row-label">
-                  <span class="label-title" dir="auto">المشروع والمصدر</span>
+                  <span class="label-title" dir="auto" data-i18n="settings.about.repo.label"></span>
                   <span class="label-sub latin" dir="ltr">github.com/iSltanX/Raff</span>
                 </div>
               </div>
               <div class="row">
-                <button type="button" class="push-btn" id="open-about" aria-label="فتح نافذة عن رفّ" aria-describedby="about-label">فتح</button>
+                <button type="button" class="push-btn" id="open-about" data-i18n-attr="aria-label:settings.about.window.open" aria-describedby="about-label" data-i18n="settings.common.open"></button>
                 <div class="row-label">
-                  <span class="label-title" id="about-label" dir="auto">نافذة «عن رفّ»</span>
-                  <span class="label-sub" dir="auto">الإصدار والمطوّر وحقوق النشر.</span>
+                  <span class="label-title" id="about-label" dir="auto" data-i18n="settings.about.window.label"></span>
+                  <span class="label-sub" dir="auto" data-i18n="settings.about.window.sub"></span>
                 </div>
               </div>
             </div>
@@ -831,8 +839,8 @@
       aria-live="polite"
       aria-atomic="true"
     >
-      <span id="settings-load-message">جارٍ تحميل الإعدادات…</span>
-      <button type="button" class="push-btn" id="settings-load-retry" hidden>إعادة المحاولة</button>
+      <span id="settings-load-message" data-i18n="settings.load.loading"></span>
+      <button type="button" class="push-btn" id="settings-load-retry" hidden data-i18n="settings.common.retry"></button>
     </div>
 
     <footer class="bottom-row">
@@ -844,7 +852,7 @@
         aria-atomic="true"
         dir="auto"
       ></span>
-      <button type="button" class="push-btn is-preferred" id="done-btn">تم</button>
+      <button type="button" class="push-btn is-preferred" id="done-btn" data-i18n="settings.window.done"></button>
     </footer>
   </main>
 
@@ -857,14 +865,75 @@
       aria-describedby="confirm-text"
     >
       <img class="confirm-icon" id="confirm-icon" src="assets/app-icon.png" width="48" height="48" alt="" aria-hidden="true" />
-      <div class="confirm-title" id="confirm-title">مسح سجل الحافظة؟</div>
-      <p class="confirm-text" id="confirm-text">
-        ستُحذف كل العناصر غير المثبّتة نهائيًا من هذا الجهاز، وتبقى المثبّتة.
-        لا يمكن التراجع.
-      </p>
+      <div class="confirm-title" id="confirm-title" data-i18n="settings.capture.clear.title"></div>
+      <p class="confirm-text" id="confirm-text" data-i18n="settings.capture.clear.text"></p>
       <div class="confirm-actions">
-        <button type="button" class="push-btn" id="confirm-cancel">إلغاء</button>
-        <button type="button" class="push-btn is-destructive" id="confirm-accept">مسح السجل</button>
+        <button type="button" class="push-btn" id="confirm-cancel" data-dialog="cancel" data-i18n="settings.common.cancel"></button>
+        <button type="button" class="push-btn is-destructive" id="confirm-accept" data-dialog="accept" data-i18n="settings.capture.clear.accept"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fix 1: what a backup would change, chosen before anything is written
+       (js/settings/import.js). The racks' settings start unchosen. -->
+  <div class="confirm-overlay import-overlay" id="import-overlay" hidden>
+    <div
+      class="confirm-dialog import-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="import-title"
+      aria-describedby="import-intro"
+    >
+      <div class="confirm-title" id="import-title" data-i18n="settings.import.title"></div>
+      <p class="confirm-text" id="import-intro" data-i18n="settings.import.intro"></p>
+      <p class="confirm-text import-file-line" id="import-file-line"></p>
+      <div class="settings-rows import-choices">
+        <div class="row">
+          <button type="button" class="checkbox" id="import-pinned" role="checkbox" aria-checked="true" aria-labelledby="import-pinned-label" aria-describedby="import-pinned-sub"></button>
+          <div class="row-label">
+            <span class="label-title" id="import-pinned-label" dir="auto" data-i18n="settings.import.pinned.label"></span>
+            <span class="label-sub" id="import-pinned-sub" dir="auto"></span>
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="checkbox" id="import-preferences" role="checkbox" aria-checked="true" aria-labelledby="import-preferences-label" aria-describedby="import-preferences-sub"></button>
+          <div class="row-label">
+            <span class="label-title" id="import-preferences-label" dir="auto" data-i18n="settings.import.preferences.label"></span>
+            <span class="label-sub" id="import-preferences-sub" dir="auto"></span>
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="checkbox" id="import-racks" role="checkbox" aria-checked="false" aria-labelledby="import-racks-label" aria-describedby="import-racks-sub"></button>
+          <div class="row-label">
+            <span class="label-title" id="import-racks-label" dir="auto" data-i18n="settings.import.racks.label"></span>
+            <span class="label-sub" id="import-racks-sub" dir="auto"></span>
+          </div>
+        </div>
+      </div>
+      <div class="confirm-actions">
+        <button type="button" class="push-btn" id="import-cancel" data-dialog="cancel" data-i18n="settings.common.cancel"></button>
+        <button type="button" class="push-btn is-preferred" id="import-accept" data-dialog="accept" data-i18n="settings.import.accept"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fix 1: emptying racks is confirmed on its own, naming them by number;
+       what they hold is never shown. -->
+  <div class="confirm-overlay" id="import-racks-overlay" hidden>
+    <div
+      class="confirm-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="import-racks-title"
+      aria-describedby="import-racks-text"
+    >
+      <img class="confirm-icon" src="assets/app-icon.png" width="48" height="48" alt="" aria-hidden="true" />
+      <div class="confirm-title" id="import-racks-title" data-i18n="settings.import.emptyConfirm.title"></div>
+      <p class="confirm-text" id="import-racks-text" dir="auto"></p>
+      <div class="confirm-actions">
+        <button type="button" class="push-btn" id="import-racks-cancel" data-dialog="cancel" data-i18n="settings.common.cancel"></button>
+        <button type="button" class="push-btn" id="import-racks-keep" data-dialog="keep" data-i18n="settings.import.emptyConfirm.keep"></button>
+        <button type="button" class="push-btn is-destructive" id="import-racks-empty" data-dialog="empty" data-i18n="settings.import.emptyConfirm.empty"></button>
       </div>
     </div>
   </div>

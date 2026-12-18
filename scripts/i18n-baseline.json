@@ -3,8 +3,6 @@
   "files": {
     "src/js/icons.js": 5,
     "src/js/logic.js": 11,
-    "src/js/mock.js": 13,
-    "src/js/settings.js": 150,
-    "src/settings.html": 156
+    "src/js/mock.js": 13
   }
 }

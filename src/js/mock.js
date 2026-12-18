@@ -368,8 +368,19 @@ function answer(cmd, args) {
     // IMP-05: the browser has no save or open panel; a sample answer.
     case 'export_backup':
       return Promise.resolve({ saved: true, items: PINNED.length, pictures: 0 });
+    // Fix 1: what the sample file holds, read and nothing applied.
+    case 'inspect_backup':
+      return Promise.resolve({
+        chosen: true,
+        token: 'mock-backup',
+        pinned: 2,
+        newPinned: 1,
+        settings: { ...SETTINGS, appearance: 'dark', followSystem: false, racks: { ...(SETTINGS.racks ?? {}), count: 2 } },
+        racksInFile: true,
+      });
     // As Rust, it announces when it added something: the sample adds one.
     case 'import_backup':
+      if (args.pinned === false) return Promise.resolve({ imported: true, added: 0, skipped: 0, settings: { ...SETTINGS }, racksInFile: true });
       PINNED.push({ ...PINNED[0], id: `imported-${PINNED.length}`, text: 'عنصر مستورد', label: undefined });
       return Promise.resolve({ imported: true, added: 1, skipped: 0, settings: { ...SETTINGS }, racksInFile: true });
     // IMP-07, as Rust: pinned items only, trimmed, capped, blank clears.

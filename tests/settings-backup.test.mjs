@@ -36,6 +36,7 @@ const flush = async (times = 14) => {
 const REJECTED = new RegExp('[\\s\\u0000-\\u001f]', 'u');
 
 let nextExport = null;
+let nextInspect = null;
 let nextImport = null;
 
 async function mount() {
@@ -76,6 +77,8 @@ async function mount() {
         }
         if (command === 'list_running_apps') return Promise.resolve([]);
         if (command === 'export_backup') return Promise.resolve(nextExport);
+        // Fix 1: the file is read first, and its items added by its token.
+        if (command === 'inspect_backup') return Promise.resolve(nextInspect);
         if (command === 'import_backup') return Promise.resolve(nextImport);
         if (command === 'learning_summary') return Promise.resolve([]);
         if (command === 'consume_update_intent') return Promise.resolve(false);
@@ -99,6 +102,15 @@ test('settings: backup and restore say what they did', async (t) => {
     await flush();
   };
   const saves = () => calls.filter((c) => c.command === 'update_settings').map((c) => c.args.settings);
+  /** A file read (`inspect`), then «استيراد» in its dialog; `result` is what
+   *  adding its pinned items answers. */
+  const importFile = async (inspect, result, { accept = true } = {}) => {
+    nextInspect = { chosen: true, token: 'file-1', racksInFile: true, ...inspect };
+    nextImport = { imported: true, ...result, settings: inspect.settings };
+    await click('import-backup');
+    assert.equal(doc.getElementById('import-overlay').hidden, false, 'the dialog shows the file first');
+    await click(accept ? 'import-accept' : 'import-cancel');
+  };
 
   await t.test('the buttons say what they export and import', () => {
     assert.equal(doc.getElementById('export-backup').getAttribute('aria-label'), 'تصدير نسخة احتياطية…');
@@ -133,10 +145,9 @@ test('settings: backup and restore say what they did', async (t) => {
 
   await t.test('import: what was added and skipped; preferences only, privacy kept', async () => {
     const before = saves().length;
-    nextImport = {
-      imported: true,
-      added: 5,
-      skipped: 3,
+    await importFile({
+      pinned: 8,
+      newPinned: 5,
       settings: {
         ...SETTINGS,
         // Preferences: applied.
@@ -151,8 +162,8 @@ test('settings: backup and restore say what they did', async (t) => {
         // Exclusions only ever grow.
         excludedApps: ['com.example.vault'],
       },
-    };
-    await click('import-backup');
+    }, { added: 5, skipped: 3 });
+    assert.deepEqual(calls.filter((c) => c.command === 'import_backup').at(-1).args, { token: 'file-1', pinned: true });
     assert.match(status.textContent, /أُضيف 5 عناصر/u);
     assert.match(status.textContent, /تُخطّي ما كان موجودًا من قبل \(3\)/u);
     assert.match(status.textContent, /وطُبّقت تفضيلاته/u);
@@ -169,13 +180,14 @@ test('settings: backup and restore say what they did', async (t) => {
 
   await t.test('a hotkey this Mac refuses is left out, and only it', async () => {
     const before = saves().length;
-    nextImport = {
-      imported: true,
-      added: 1,
-      skipped: 0,
-      settings: { ...SETTINGS, hotkey: 'alt+super+space', appearance: 'light', followSystem: false },
-    };
-    await click('import-backup');
+    await importFile(
+      {
+        pinned: 1,
+        newPinned: 1,
+        settings: { ...SETTINGS, hotkey: 'alt+super+space', appearance: 'light', followSystem: false },
+      },
+      { added: 1, skipped: 0 }
+    );
     const sent = saves().slice(before);
     assert.equal(sent[0].hotkey, undefined, 'the preferences go first, without the hotkey');
     assert.equal(sent[0].followSystem, false);
@@ -185,22 +197,26 @@ test('settings: backup and restore say what they did', async (t) => {
     assert.match(status.textContent, /ولم يُطبَّق اختصاره/u);
   });
 
-  await t.test('nothing added says so', async () => {
-    nextImport = { imported: true, added: 0, skipped: 2, settings: { ...SETTINGS } };
-    await click('import-backup');
-    assert.match(status.textContent, /لم يُضف شيء/u);
+  await t.test('nothing new: «استيراد» waits, and cancelling says nothing was imported', async () => {
+    const imports = calls.filter((c) => c.command === 'import_backup').length;
+    await importFile({ pinned: 2, newPinned: 0, settings: current() }, { added: 0, skipped: 2 }, { accept: false });
+    assert.equal(doc.getElementById('import-accept').disabled, true);
+    assert.equal(doc.getElementById('import-pinned').disabled, true);
+    assert.match(doc.getElementById('import-pinned-sub').textContent, /على رفّك بالفعل/u);
+    assert.equal(calls.filter((c) => c.command === 'import_backup').length, imports);
+    assert.match(status.textContent, /لم يُستورد شيء/u);
   });
 
   await t.test('a file that is not a backup is said to be one, as an error', async () => {
     nextImport = null;
     const invoke = dom.window.__TAURI__.core.invoke;
     dom.window.__TAURI__.core.invoke = (command, args) =>
-      command === 'import_backup' ? Promise.reject('raff/backup-invalid') : invoke(command, args);
+      command === 'inspect_backup' ? Promise.reject('raff/backup-invalid') : invoke(command, args);
     await click('import-backup');
     assert.equal(status.textContent, 'ليس ملف نسخة احتياطية من رفّ، أو أنه تالف. لم يُستورد شيء.');
     assert.equal(status.classList.contains('error'), true);
     dom.window.__TAURI__.core.invoke = (command, args) =>
-      command === 'import_backup' ? Promise.reject('raff/backup-newer') : invoke(command, args);
+      command === 'inspect_backup' ? Promise.reject('raff/backup-newer') : invoke(command, args);
     await click('import-backup');
     assert.match(status.textContent, /من إصدار أحدث من رفّ/u);
     dom.window.__TAURI__.core.invoke = invoke;
@@ -220,10 +236,10 @@ test('settings: backup and restore say what they did', async (t) => {
     await flush(3);
     const group = doc.getElementById('export-backup').parentElement;
     assert.equal(group.getAttribute('aria-busy'), 'true');
-    const imports = calls.filter((c) => c.command === 'import_backup').length;
+    const imports = calls.filter((c) => c.command === 'inspect_backup').length;
     doc.getElementById('import-backup').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await flush(3);
-    assert.equal(calls.filter((c) => c.command === 'import_backup').length, imports, 'the other waits');
+    assert.equal(calls.filter((c) => c.command === 'inspect_backup').length, imports, 'the other waits');
     release();
     await flush();
     assert.equal(group.hasAttribute('aria-busy'), false);

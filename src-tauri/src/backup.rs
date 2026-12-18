@@ -7,6 +7,14 @@
 //! Reading one back is strict: a file that is not exactly this shape is
 //! refused whole, never half-applied; items already on the shelf are not
 //! added twice, and every added item gets a new id.
+//!
+//! Importing is two steps (fix 1): `inspect_backup` reads the file the user
+//! picks and says what is in it, sorted, and writes nothing; Settings shows
+//! that and lets the user choose. `import_backup` then adds the pinned items
+//! of that same file, by its token, and hands its settings back for Settings
+//! to save only what was chosen. Cancelling between the two changes nothing.
+
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -28,8 +36,10 @@ pub const NEWER: &str = "raff/backup-newer";
 pub const MAX_RTF_BASE64: usize = crate::macos::MAX_RICH_BYTES.div_ceil(3) * 4;
 pub const TOO_LARGE: &str = "raff/backup-too-large";
 pub const WRITE_FAILED: &str = "raff/backup-write-failed";
+/// `import_backup` named a file that is no longer the one inspected last.
+pub const STALE: &str = "raff/backup-stale";
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BackupFile {
     pub format: String,
@@ -253,18 +263,111 @@ pub async fn export_backup(
     })
 }
 
-/// «استيراد…»: a backup's items onto the shelf, its settings back to Settings.
+/// What a backup holds, as `inspect_backup` reads it: nothing is applied.
+/// The settings come whole; Settings sorts them into preferences and the
+/// racks' settings (`backupImpact` in logic.js).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct InspectDto {
+    /// False when the open panel was cancelled.
+    pub chosen: bool,
+    /// Names this file for `import_backup`.
+    pub token: Option<String>,
+    /// Pinned items in the file.
+    pub pinned: usize,
+    /// Of those, the ones this shelf does not have yet.
+    pub new_pinned: usize,
+    pub settings: Option<Settings>,
+    /// False when the file has no `racks` (`racks_in`): a file from before
+    /// them. What `settings` holds for them is only the defaults.
+    pub racks_in_file: bool,
+}
+
+/// The file `inspect_backup` read last, until it is imported or replaced.
+struct Pending {
+    token: String,
+    file: BackupFile,
+    racks_in_file: bool,
+}
+
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+
+fn pending() -> std::sync::MutexGuard<'static, Option<Pending>> {
+    PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// How many of the file's pinned items this shelf lacks: not pinned here with
+/// the same kind and text, and not named twice in the file. What
+/// `Store::import_pinned` would add.
+pub fn new_pinned(store: &Store, file: &BackupFile) -> usize {
+    let mut seen: Vec<(&ItemKind, &str)> = Vec::new();
+    file.pinned
+        .iter()
+        .filter(|item| {
+            let key = (&item.kind, item.text.as_str());
+            if seen.contains(&key) {
+                return false;
+            }
+            seen.push(key);
+            !store
+                .pinned
+                .iter()
+                .any(|p| p.kind == item.kind && p.text == item.text)
+        })
+        .count()
+}
+
+/// What the file says, sorted, with the token that names it. Reads the store
+/// and writes nothing.
+pub fn inspect(store: &Store, file: &BackupFile, racks_in_file: bool, token: String) -> InspectDto {
+    InspectDto {
+        chosen: true,
+        token: Some(token),
+        pinned: file.pinned.len(),
+        new_pinned: new_pinned(store, file),
+        settings: Some(file.settings.clone()),
+        racks_in_file,
+    }
+}
+
+/// Keeps `file` for `import_backup`, replacing any file inspected before.
+fn hold(file: BackupFile, racks_in_file: bool) -> String {
+    let token = uuid::Uuid::new_v4().to_string();
+    *pending() = Some(Pending {
+        token: token.clone(),
+        file,
+        racks_in_file,
+    });
+    token
+}
+
+/// The file `token` names, taken out of waiting; `STALE` when it is not the
+/// one inspected last.
+fn take(token: &str) -> Result<Pending, String> {
+    let mut slot = pending();
+    if slot.as_ref().is_some_and(|p| p.token == token) {
+        Ok(slot.take().expect("checked above"))
+    } else {
+        Err(STALE.into())
+    }
+}
+
+/// «استيراد…», first step: the file the user picks, read and sorted. Read
+/// only: nothing on the shelf or in the settings changes.
 #[tauri::command]
-pub async fn import_backup(
+pub async fn inspect_backup(
     window: tauri::WebviewWindow,
     app: AppHandle,
-) -> Result<ImportDto, String> {
-    crate::access::require(&window, "import_backup")?;
+) -> Result<InspectDto, String> {
+    crate::access::require(&window, "inspect_backup")?;
     let Some(path) = on_main_panel(crate::macos::choose_backup_file).await else {
-        return Ok(ImportDto {
-            imported: false,
-            added: 0,
-            skipped: 0,
+        return Ok(InspectDto {
+            chosen: false,
+            token: None,
+            pinned: 0,
+            new_pinned: 0,
             settings: None,
             racks_in_file: false,
         });
@@ -273,7 +376,32 @@ pub async fn import_backup(
         .await
         .map_err(|_| INVALID.to_string())??;
     let file = parse(&bytes, crate::commands::check_settings)?;
-    let (added, skipped) = {
+    let racks_in_file = racks_in(&bytes);
+    let state = app.state::<AppState>();
+    let store = crate::lock_store(&state.store);
+    let token = hold(file.clone(), racks_in_file);
+    Ok(inspect(&store, &file, racks_in_file, token))
+}
+
+/// «استيراد…», second step: the inspected file's items onto the shelf (when
+/// `pinned` is not false), its settings back to Settings, which saves only
+/// what the user chose.
+#[tauri::command]
+pub async fn import_backup(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    token: String,
+    pinned: Option<bool>,
+) -> Result<ImportDto, String> {
+    crate::access::require(&window, "import_backup")?;
+    let Pending {
+        file,
+        racks_in_file,
+        ..
+    } = take(&token)?;
+    let (added, skipped) = if pinned == Some(false) {
+        (0, 0)
+    } else {
         let state = app.state::<AppState>();
         let mut store = crate::lock_store(&state.store);
         store
@@ -289,7 +417,7 @@ pub async fn import_backup(
         added,
         skipped,
         settings: Some(file.settings),
-        racks_in_file: racks_in(&bytes),
+        racks_in_file,
     })
 }
 
@@ -414,6 +542,80 @@ mod tests {
             racks_in_file: false,
         };
         assert_eq!(serde_json::to_value(dto).unwrap()["racksInFile"], false);
+    }
+
+    /// Fix 1: inspecting reads the file and the shelf and writes neither —
+    /// the shelf, its settings and the files on disk stay as they were.
+    #[test]
+    fn inspecting_a_backup_changes_nothing() {
+        let dir = temp();
+        let theirs = store_with_pins(&["قديم", "جديد"]);
+        let (mut file, _) = build(&theirs, 1);
+        let twice = file
+            .pinned
+            .iter()
+            .find(|i| i.text == "جديد")
+            .unwrap()
+            .clone();
+        file.pinned.push(twice);
+        file.settings.racks.count = 2;
+        let mut ours = store_in(&dir, &["قديم"]);
+        ours.settings.racks.count = 5;
+        let settings_before = ours.settings.clone();
+        let pinned_before = ours.pinned.clone();
+        let on_disk = std::fs::read(dir.join(crate::storage::PINNED_FILE)).ok();
+
+        let dto = inspect(&ours, &file, true, "t".into());
+        assert_eq!(dto.pinned, 3);
+        assert_eq!(dto.new_pinned, 1, "«جديد» once; «قديم» is pinned here");
+        assert_eq!(dto.settings.as_ref().unwrap().racks.count, 2);
+        assert!(dto.racks_in_file);
+        assert_eq!(ours.settings, settings_before);
+        assert_eq!(ours.pinned.len(), pinned_before.len());
+        assert_eq!(
+            std::fs::read(dir.join(crate::storage::PINNED_FILE)).ok(),
+            on_disk
+        );
+        let json = serde_json::to_value(&dto).unwrap();
+        assert_eq!(json["newPinned"], 1);
+        assert_eq!(json["racksInFile"], true);
+        // `ours` keeps its five racks: nothing was applied.
+        assert_eq!(ours.settings.racks.count, 5);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The import takes the file inspected last, once, by its token; any
+    /// other token is refused and applies nothing.
+    #[test]
+    fn an_import_names_the_file_it_inspected() {
+        let store = store_with_pins(&["مثبّت"]);
+        let (file, _) = build(&store, 1);
+        let token = hold(file.clone(), false);
+        assert_eq!(take("another").err().as_deref(), Some(STALE));
+        let taken = take(&token).unwrap();
+        assert_eq!(taken.file, file);
+        assert!(!taken.racks_in_file);
+        assert_eq!(take(&token).err().as_deref(), Some(STALE), "only once");
+        // A second inspection replaces the first.
+        let first = hold(file.clone(), true);
+        let second = hold(file, true);
+        assert_eq!(take(&first).err().as_deref(), Some(STALE));
+        assert!(take(&second).is_ok());
+    }
+
+    /// A file from before the racks (7.0.3): inspecting says so, and the
+    /// page keeps its racks as they are.
+    #[test]
+    fn inspecting_an_older_file_says_it_has_no_racks() {
+        let store = store_with_pins(&["مثبّت"]);
+        let (file, _) = build(&store, 1);
+        let mut old = serde_json::to_value(&file).unwrap();
+        old["settings"].as_object_mut().unwrap().remove("racks");
+        let bytes = serde_json::to_vec(&old).unwrap();
+        let parsed = parse(&bytes, crate::commands::check_settings).unwrap();
+        let dto = inspect(&store, &parsed, racks_in(&bytes), "t".into());
+        assert!(!dto.racks_in_file);
+        assert_eq!(dto.new_pinned, 0, "already pinned here");
     }
 
     /// Read back into another shelf: added at its end with new ids, what is

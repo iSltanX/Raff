@@ -210,7 +210,7 @@ body {
 .switch-knob {
   position: absolute;
   top: 2px;
-  right: 2px;
+  inset-inline-start: 2px;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -232,6 +232,11 @@ body {
 
 .switch[aria-checked='true'] .switch-knob {
   transform: translateX(-16px);
+}
+
+/* English: the knob starts at the left and slides right. */
+[dir='ltr'] .switch[aria-checked='true'] .switch-knob {
+  transform: translateX(16px);
 }
 
 .switch:disabled {
@@ -326,11 +331,13 @@ body {
   flex: none;
 }
 
-/* RTL: the value reads from the start (right); the chevron sits at the end. */
+/* The value reads from the start; the chevron sits at the end, in either
+   direction. */
 .select {
   height: 28px;
   min-width: 120px;
-  padding: 0 var(--space-12) 0 32px;
+  padding-block: 0;
+  padding-inline: var(--space-12) 32px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--bg-raised);
@@ -353,7 +360,7 @@ body {
   content: '';
   position: absolute;
   top: 50%;
-  left: var(--space-8);
+  inset-inline-end: var(--space-8);
   width: 16px;
   height: 16px;
   margin-top: -8px;
@@ -446,8 +453,9 @@ body {
 .hotkey-badge.recording {
   border-color: var(--accent);
   background: var(--accent-soft);
-  /* «اضغط الاختصار…» is Arabic: its ellipsis ends it on the left. */
-  direction: rtl;
+  /* «اضغط الاختصار…» reads in the interface's direction: its ellipsis ends
+     it on the left in Arabic, on the right in English. */
+  direction: inherit;
   font-family: var(--font-ui);
   font-size: var(--text-small);
   font-weight: 400;
@@ -700,6 +708,33 @@ body {
 
 .excluded-add-manual {
   margin-top: var(--space-8);
+}
+
+/* ─── Import: what a backup would change (fix 1) ──────────────────────── */
+
+.import-dialog {
+  width: 440px;
+}
+
+.import-choices {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.import-choices .row {
+  align-items: flex-start;
+}
+
+.import-choices .checkbox {
+  margin-top: 2px;
+}
+
+.import-file-line:empty {
+  display: none;
+}
+
+.confirm-dialog .push-btn:disabled {
+  opacity: 0.5;
 }
 
 .excluded-add-manual .text-input {

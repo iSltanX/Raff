@@ -43,6 +43,7 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("clear_history", &["settings"]),
     ("export_backup", &["settings"]),
     ("import_backup", &["settings"]),
+    ("inspect_backup", &["settings"]),
     ("clear_learning", &["settings"]),
     ("learning_summary", &["settings"]),
     ("list_running_apps", &["settings"]),
