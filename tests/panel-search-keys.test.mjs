@@ -57,5 +57,28 @@ test('panel: in search, the keys reach the selected result', async (t) => {
     assert.deepEqual(rowIds(dom), ['a']);
   });
 
+  // 3.1, feature 01: ⇧↓ picks the results to paste together. The field keeps
+  // its text, Esc lets go of the picks before it clears the query, and with
+  // nothing picked ↵ is the one result's paste, as it was.
+  await t.test('⇧↓ picks results; Esc lets them go before it clears the query', async () => {
+    search.value = 'ة';
+    search.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await flush(10);
+    assert.deepEqual(rowIds(dom), ['a', 'c']);
+    const pick = press({ key: 'ArrowDown', shiftKey: true });
+    assert.equal(pick.defaultPrevented, true);
+    assert.deepEqual(
+      [...doc.querySelectorAll('.row.is-picked')].map((row) => row.dataset.id).sort(),
+      ['a', 'c']
+    );
+    assert.equal(search.value, 'ة', 'the query stays');
+    press({ key: 'Escape' });
+    assert.equal(doc.querySelectorAll('.row.is-picked').length, 0);
+    assert.equal(search.value, 'ة', 'Esc let go of the picks, not of the query');
+    press({ key: 'Enter' });
+    await flush(8);
+    assert.deepEqual(fake.invocationArgs('paste_item').at(-1), { id: 'c', plain: false });
+  });
+
   assert.deepEqual(uncaught, []);
 });

@@ -28,6 +28,10 @@ export const api = {
   getSettings: () => invoke('get_settings'),
   // Ids of rows matching beyond the preview the panel holds.
   searchItems: (query) => invoke('search_items', { query }),
+  // «موضع المطابقة» (3.1): where `query` falls inside item `id` —
+  // `{ source, context, hits: [{ start, end, sentence, paragraph }], total }`,
+  // offsets in UTF-16 units of the whole text (snippet.rs).
+  findInItem: (id, query) => invoke('find_in_item', { id, query }),
   // `true` pasted, `false` copied only, or a string naming why it was only
   // copied (`'copiedOverRaff'`, `'targetTaken'`, paste.rs `PasteOutcome`): a
   // new reason must be worded in panel.js, or it reads as the Accessibility

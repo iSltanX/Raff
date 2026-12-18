@@ -4,14 +4,16 @@
 
 import { diag } from '../diag.js';
 import { createHoverIntent } from '../hover-intent.js';
-import { plural, t } from '../i18n.js';
+import { onLanguageChange, plural, t } from '../i18n.js';
 import { COPY, PIN, TRASH, createIcon } from '../icons.js';
 import { TRANSFORMS, timeAgo, transformChanges } from '../logic.js';
 import { api } from '../store.js';
 import { labelForm, labelInput, panelEl, previewBareLabelRow, previewBodyEl, previewEl, previewKindEl, previewLabelBtn, previewLabelText, previewNotesEl, previewPinLabelEl, previewSizeEl, previewTransformEl, previewWhenEl, searchEl } from './dom.js';
 import { announce, deliverFeedback, enqueueMutation, errorMessage, showToast } from './feedback.js';
 import { isWritable } from './keys.js';
-import { PREVIEW_TOO_LARGE, setSelection, thumbs, unavailableWords } from './list.js';
+import { addToComposition, copyText, installCompose, isReviewOpen, pasteText } from './compose.js';
+import { PREVIEW_TOO_LARGE, clearPicks, pickedItems, setSelection, thumbs, unavailableWords } from './list.js';
+import { previewPhrase } from './search.js';
 import { PIN_TOAST_MS, S, hooks } from './state.js';
 
 /** What the preview calls an item's kind, in the interface language. */
@@ -30,6 +32,16 @@ export function installPreview() {
   for (const slot of previewEl.querySelectorAll('.preview-icon')) {
     slot.replaceWith(createIcon({ copy: COPY, pin: PIN, trash: TRASH }[slot.dataset.icon]));
   }
+  installCompose({
+    pickedItems,
+    clearPicks: () => clearPicks({ say: true }),
+    previewSelection,
+    currentItem: () => {
+      const id = S.previewWant?.id ?? S.selectedId;
+      return S.visible.find((entry) => entry.id === id) ?? null;
+    },
+  });
+  installPreviewText();
 }
 
 /** What the preview should show — `{ id, mode }`, `mode` 'hover' (it closes
@@ -88,6 +100,7 @@ export function dropLabelField() {
 export async function closePreviewWindow() {
   if (!previewSide) return;
   dropLabelField();
+  forgetPreviewText();
   previewSide = null;
   previewEl.hidden = true;
   delete previewEl.dataset.id;
@@ -121,6 +134,9 @@ export async function labelFromKeys(id) {
 /** The panel was hidden, and Rust narrowed its window with it. */
 export function resetPreview() {
   dropLabelField();
+  forgetPreviewText();
+  // Picks are for the panel in front of the user; it went (3.1).
+  clearPicks();
   hoverIntent.cancel();
   disarmHover();
   S.chosenUnderPointer = null;
@@ -174,8 +190,16 @@ export function fillPreview(item) {
   if (!sameItem || previewBodyText !== item.text) {
     previewBodyText = item.text;
     previewBodyEl.replaceChildren(previewContent(item));
+    expandedKey = null;
+    shownText = null;
+    syncFindBar();
+    syncSelectionWords();
   }
   previewBodyEl.scrollTop = sameItem ? previewBodyEl.scrollTop : 0;
+  // A picture is no text to collect.
+  if (composeAddEl) composeAddEl.parentElement.hidden = item.type === 'image';
+  // The whole text, and where the search matched in it (3.1).
+  void expandPreview(item);
 
   const notes = [];
   const counts = [
@@ -266,6 +290,10 @@ export function previewContent(item) {
   else if (item.type === 'code') text.classList.add('is-code');
   text.dir = 'auto';
   text.textContent = item.text; // clip content → textContent
+  // Selectable, by the mouse or — once Tab brings the keyboard here — by
+  // ⇧ and the arrows (3.1, feature 14).
+  text.tabIndex = 0;
+  text.setAttribute('aria-label', t('compose.preview.textLabel'));
   return text;
 }
 
@@ -273,6 +301,12 @@ export function installPreviewPress() {
   // Pressing a preview button never takes the focus from the search — the
   // name field excepted, which is typed in.
   previewEl.addEventListener('mousedown', (e) => {
+    // The text is for selecting (3.1): a press there starts a selection, and
+    // holds a hover preview open while it is made.
+    if (e.target?.closest?.('.preview-text')) {
+      if (S.previewWant) S.previewWant.mode = 'held';
+      return;
+    }
     if (!isWritable(e.target)) e.preventDefault();
   });
 }
@@ -360,12 +394,19 @@ export function installPreviewActions() {
     const button = e.target.closest?.('[data-action]');
     const id = previewEl.dataset.id;
     if (!button || !id) return;
+    // With text selected in the preview, paste and copy act on it (3.1).
+    const selected = previewSelection();
     switch (button.dataset.action) {
       case 'paste':
-        hooks.paste(id, false);
+        if (selected) void pasteText(selected.text);
+        else hooks.paste(id, false);
         return;
       case 'plain':
-        hooks.paste(id, true);
+        if (selected) void pasteText(selected.text, { plain: true });
+        else hooks.paste(id, true);
+        return;
+      case 'compose-add':
+        void addToComposition();
         return;
       case 'transform':
         if (hooks.actionMenu.mode() === 'transform') hooks.actionMenu.close();
@@ -379,7 +420,8 @@ export function installPreviewActions() {
         openLabelField(id);
         return;
       case 'copy':
-        hooks.copyItem(id);
+        if (selected) void copyText(selected.text, 'compose.selection.copied');
+        else hooks.copyItem(id);
         return;
       case 'pin':
         hooks.togglePinItem(id);
@@ -457,5 +499,451 @@ export function installHover() {
     const to = e.relatedTarget;
     if (to && (panelEl.contains(to) || previewEl.contains(to))) return;
     hoverIntent.away();
+  });
+}
+
+// ─── The whole text, where it matched, and a part of it (3.1) ─────────────
+// Features 13 and 14. The rows carry 1000 characters; the preview shows the
+// whole text (`get_item_text`), opens on the place the search matched
+// (`find_in_item`, snippet.rs), «1 من 3» with ↑ ↓ (⌘G ⇧⌘G) between the
+// places, and says where the match came from when it is a pinned name or a
+// picture's text. Text selected in it pastes and copies instead of the whole
+// item — ↵ ⌥↵ ⌘C, and the buttons say so — until the selection goes.
+
+/** Whole texts fetched for the preview, the latest few. */
+export const fullTexts = new Map();
+
+export const FULL_TEXT_CACHE = 4;
+
+function rememberFullText(id, text) {
+  fullTexts.delete(id);
+  fullTexts.set(id, text);
+  while (fullTexts.size > FULL_TEXT_CACHE) fullTexts.delete(fullTexts.keys().next().value);
+}
+
+/** What the preview's text shows: `{ id, text, found, at }` — `found` is
+ *  `find_in_item`'s answer for the phrase, `at` the place shown. */
+export let shownText = null;
+
+let expandToken = 0;
+let expandedKey = null;
+let findEl = null;
+let composeAddEl = null;
+
+function previewTextEl() {
+  return previewBodyEl.querySelector('.preview-text');
+}
+
+/** Fetches what the preview needs past the row — the whole text, the
+ *  places — once per item and phrase; the latest request wins. */
+export async function expandPreview(item) {
+  const phrase = previewPhrase();
+  const key = `${item.id}\u0000${phrase}`;
+  if (key === expandedKey) return;
+  const token = ++expandToken;
+  let text = item.type === 'image' ? null : item.text;
+  const cut = text !== null && [...text].length > PREVIEW_TEXT_LIMIT;
+  if (cut) {
+    text = fullTexts.get(item.id) ?? null;
+    if (text === null) {
+      try {
+        text = await api.getItemText(item.id);
+        rememberFullText(item.id, text);
+      } catch (err) {
+        diag('preview:text-failed', err);
+        text = item.text; // what the row has, rather than nothing
+      }
+    }
+  }
+  let found = null;
+  if (phrase) {
+    try {
+      found = await api.findInItem(item.id, phrase);
+    } catch (err) {
+      diag('preview:find-failed', err);
+    }
+  }
+  if (token !== expandToken || previewEl.dataset.id !== item.id) return;
+  expandedKey = key;
+  showPreviewText(item, text, found, { cut });
+}
+
+function showPreviewText(item, text, found, { cut }) {
+  const hits = found?.source ? found.hits : [];
+  shownText = { id: item.id, text, found: hits.length > 0 ? found : null, at: 0 };
+  const textEl = previewTextEl();
+  if (textEl && text !== null) {
+    const marked = found?.source === 'text' ? hits : [];
+    const plain = marked.length === 0 && !textEl.querySelector('mark');
+    if (!plain || textEl.textContent !== text) fillMarked(textEl, text, marked, 0);
+  }
+  if (cut && text !== item.text) {
+    previewSizeEl.textContent = plural('core.count.chars', [...text].length);
+  }
+  syncFindBar();
+  syncSelectionWords();
+  revealCurrent();
+}
+
+/** `text` into `el`, the places marked; `current` stands out. */
+function fillMarked(el, text, hits, current) {
+  const parts = [];
+  let at = 0;
+  hits.forEach((hit, index) => {
+    if (hit.start < at || hit.end > text.length) return;
+    if (hit.start > at) parts.push(document.createTextNode(text.slice(at, hit.start)));
+    const mark = document.createElement('mark');
+    mark.className = 'preview-hit';
+    mark.dataset.hit = String(index);
+    if (index === current) mark.classList.add('is-current');
+    mark.textContent = text.slice(hit.start, hit.end);
+    parts.push(mark);
+    at = hit.end;
+  });
+  if (at < text.length) parts.push(document.createTextNode(text.slice(at)));
+  el.replaceChildren(...parts);
+}
+
+/** The current place in view, a third of the way down. */
+function revealCurrent() {
+  const mark = previewTextEl()?.querySelector('mark.is-current');
+  if (!mark) return;
+  const top = mark.getBoundingClientRect().top - previewBodyEl.getBoundingClientRect().top + previewBodyEl.scrollTop;
+  previewBodyEl.scrollTop = Math.max(0, top - previewBodyEl.clientHeight / 3);
+}
+
+function hitsShown() {
+  return shownText?.found?.hits ?? [];
+}
+
+/** ↑ ↓ (⌘G ⇧⌘G): the previous or next place, round from the last. */
+export function stepMatch(delta) {
+  const hits = hitsShown();
+  if (hits.length === 0) return;
+  shownText.at = (shownText.at + delta + hits.length) % hits.length;
+  for (const mark of previewTextEl()?.querySelectorAll('mark.preview-hit') ?? []) {
+    mark.classList.toggle('is-current', Number(mark.dataset.hit) === shownText.at);
+  }
+  syncFindBar();
+  revealCurrent();
+  announce(positionWords());
+}
+
+function positionWords() {
+  return t('compose.find.position', { n: String(shownText.at + 1), total: String(shownText.found.total) });
+}
+
+/** The sentence or the paragraph around the place shown. */
+export function partAround(kind) {
+  const hit = hitsShown()[shownText?.at ?? 0];
+  if (!hit) return null;
+  const source = shownText.found.source === 'text' ? shownText.text : shownText.found.context;
+  const [from, to] = hit[kind];
+  return source?.slice(from, to) || null;
+}
+
+function buildFindBar() {
+  findEl = document.createElement('div');
+  findEl.className = 'preview-find';
+  findEl.id = 'preview-find';
+  findEl.hidden = true;
+  findEl.setAttribute('role', 'group');
+  findEl.setAttribute('data-i18n-attrs', 'aria-label=compose.find.label');
+  findEl.setAttribute('aria-label', t('compose.find.label'));
+  const node = (tag, className, attrs = {}, words = null) => {
+    const made = document.createElement(tag);
+    if (className) made.className = className;
+    for (const [name, value] of Object.entries(attrs)) made.setAttribute(name, value);
+    if (words) {
+      const span = document.createElement('span');
+      span.dataset.i18n = words;
+      span.textContent = t(words);
+      made.append(span);
+    }
+    return made;
+  };
+  const step = (find, keys, label, arrow) => {
+    const button = node('button', 'preview-find-step', {
+      type: 'button',
+      'data-find': find,
+      tabindex: '-1',
+      'aria-keyshortcuts': keys,
+      'data-i18n-attrs': `aria-label=${label};title=${label}`,
+      'aria-label': t(label),
+      title: t(label),
+    });
+    button.textContent = arrow;
+    return button;
+  };
+  const position = node('span', 'preview-find-position', { id: 'preview-find-position' });
+  const source = node('p', 'preview-find-source', { id: 'preview-find-source' });
+  source.hidden = true;
+  findEl.append(
+    position,
+    step('previous', 'Shift+Meta+G', 'compose.find.previous', '↑'),
+    step('next', 'Meta+G', 'compose.find.next', '↓'),
+    node('span', 'preview-find-spacer'),
+    node('button', 'btn preview-find-action', { type: 'button', 'data-find': 'sentence', tabindex: '-1' }, 'compose.find.copySentence'),
+    node('button', 'btn preview-find-action', { type: 'button', 'data-find': 'paragraph', tabindex: '-1' }, 'compose.find.pasteParagraph'),
+    source
+  );
+  findEl.addEventListener('click', (e) => {
+    const button = e.target.closest?.('[data-find]');
+    if (!button) return;
+    switch (button.dataset.find) {
+      case 'previous':
+        stepMatch(-1);
+        return;
+      case 'next':
+        stepMatch(1);
+        return;
+      case 'sentence':
+        void copyText(partAround('sentence'), 'compose.find.sentenceCopied');
+        return;
+      case 'paragraph':
+        void pasteText(partAround('paragraph'));
+        return;
+    }
+  });
+  previewBodyEl.parentNode.insertBefore(findEl, previewBodyEl);
+}
+
+/** The bar says where the place is, or goes when there is none. */
+export function syncFindBar() {
+  if (!findEl) return;
+  const hits = hitsShown();
+  findEl.hidden = hits.length === 0;
+  if (hits.length === 0) return;
+  findEl.querySelector('#preview-find-position').textContent = positionWords();
+  for (const step of findEl.querySelectorAll('.preview-find-step')) step.disabled = hits.length < 2;
+  const source = findEl.querySelector('#preview-find-source');
+  const { found } = shownText;
+  source.hidden = found.source === 'text';
+  if (found.source !== 'text') {
+    const hit = hits[shownText.at];
+    const words = document.createElement('span');
+    words.className = 'preview-find-where';
+    words.textContent = t(found.source === 'label' ? 'compose.find.inLabel' : 'compose.find.inPicture');
+    // The paragraph of the place, marked: the user's text, in its direction.
+    const context = document.createElement('span');
+    context.className = 'preview-find-context';
+    context.dir = 'auto';
+    const [from, to] = hit.paragraph;
+    fillMarked(context, found.context.slice(from, to), [{ start: hit.start - from, end: hit.end - from }], 0);
+    source.replaceChildren(words, context);
+  }
+}
+
+/** Where a node's offset stands in `root`'s text. */
+function offsetIn(root, node, offset) {
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.setEnd(node, offset);
+  return range.toString().length;
+}
+
+/** The text node and offset at `offset` in `root`'s text. */
+function pointAt(root, offset) {
+  const walker = document.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
+  let left = offset;
+  let node = walker.nextNode();
+  let last = null;
+  while (node) {
+    if (left <= node.data.length) return [node, left];
+    left -= node.data.length;
+    last = node;
+    node = walker.nextNode();
+  }
+  return last ? [last, last.data.length] : [root, 0];
+}
+
+/** Selects `[start, end)` of the preview's text (the keyboard, the tests). */
+export function selectInPreview(start, end = start) {
+  const textEl = previewTextEl();
+  const selection = window.getSelection?.();
+  if (!textEl || !selection) return false;
+  const range = document.createRange();
+  range.setStart(...pointAt(textEl, start));
+  range.setEnd(...pointAt(textEl, end));
+  selection.removeAllRanges();
+  selection.addRange(range);
+  syncSelectionWords();
+  return true;
+}
+
+/**
+ * The text selected in the preview — `{ item, text, start, end }`, offsets
+ * in the whole text — or null. Sliced from the text as copied, so its lines,
+ * tashkeel and direction come as they are.
+ */
+export function previewSelection() {
+  if (previewEl.hidden) return null;
+  const textEl = previewTextEl();
+  const selection = window.getSelection?.();
+  if (!textEl || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!textEl.contains(range.startContainer) || !textEl.contains(range.endContainer)) return null;
+  const start = offsetIn(textEl, range.startContainer, range.startOffset);
+  const end = offsetIn(textEl, range.endContainer, range.endOffset);
+  if (end <= start) return null;
+  const id = previewEl.dataset.id;
+  const item = [...S.state.pinned, ...S.state.history].find((entry) => entry.id === id);
+  if (!item) return null;
+  return { item, text: textEl.textContent.slice(start, end), start, end };
+}
+
+const SELECTION_WORDS = [
+  ['paste', 'panel.preview.paste', 'compose.preview.pasteSelection'],
+  ['plain', 'panel.preview.plain', 'compose.preview.plainSelection'],
+  ['copy', 'panel.preview.copy', 'compose.preview.copySelection'],
+  ['compose-add', 'compose.preview.add', 'compose.preview.addSelection'],
+];
+
+/** The buttons say whether they act on the item or on the selection. */
+export function syncSelectionWords() {
+  const selected = Boolean(previewSelection());
+  previewEl.classList.toggle('has-selection', selected);
+  for (const [action, whole, part] of SELECTION_WORDS) {
+    const words = previewEl.querySelector(`[data-action="${action}"] [data-i18n]`);
+    if (!words) continue;
+    const key = selected ? part : whole;
+    if (words.dataset.i18n !== key) {
+      words.dataset.i18n = key;
+      words.textContent = t(key);
+    }
+  }
+}
+
+/** The keyboard into the text: the caret at the place shown, or the start. */
+export function focusPreviewText() {
+  const textEl = previewTextEl();
+  if (!textEl) return false;
+  textEl.focus({ preventScroll: true });
+  if (!previewSelection()) {
+    const hit = hitsShown()[shownText?.at ?? 0];
+    selectInPreview(hit && shownText.found.source === 'text' ? hit.start : 0);
+  }
+  return true;
+}
+
+function forgetPreviewText() {
+  expandToken++;
+  expandedKey = null;
+  shownText = null;
+  if (findEl) findEl.hidden = true;
+  if (previewEl.contains(document.activeElement)) searchEl.focus({ preventScroll: true });
+}
+
+const ARROWS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+
+/** The caret and the selection in the text, by the keys WebKit's own text
+ *  uses — on text that is not editable, where it would not move them. */
+function moveInText(e) {
+  const selection = window.getSelection?.();
+  if (!selection?.modify) return; // left to the browser
+  const across = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+  let direction;
+  let unit;
+  if (across) {
+    direction = e.key === 'ArrowLeft' ? 'left' : 'right';
+    unit = e.metaKey ? 'lineboundary' : e.altKey ? 'word' : 'character';
+  } else if (e.key === 'Home' || e.key === 'End') {
+    direction = e.key === 'Home' ? 'backward' : 'forward';
+    unit = 'lineboundary';
+  } else {
+    direction = e.key === 'ArrowUp' ? 'backward' : 'forward';
+    unit = e.metaKey ? 'documentboundary' : e.altKey ? 'paragraph' : 'line';
+  }
+  e.preventDefault();
+  selection.modify(e.shiftKey ? 'extend' : 'move', direction, unit);
+  syncSelectionWords();
+}
+
+function previewTextKey(e) {
+  if (e.isComposing || previewEl.hidden || isReviewOpen() || hooks.actionMenu?.isOpen?.()) return;
+  const textEl = previewTextEl();
+  const inText = Boolean(textEl && e.target?.nodeType === 1 && textEl.contains(e.target));
+  const handled = () => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  if (e.metaKey && !e.altKey && !e.ctrlKey && e.code === 'KeyG' && hitsShown().length > 0) {
+    handled();
+    if (!e.repeat) stepMatch(e.shiftKey ? -1 : 1);
+    return;
+  }
+  const selected = previewSelection();
+  if (selected && e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+    handled();
+    if (!e.repeat) void pasteText(selected.text, { plain: e.altKey });
+    return;
+  }
+  if (selected && e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyC') {
+    handled();
+    if (!e.repeat) void copyText(selected.text, 'compose.selection.copied');
+    return;
+  }
+  if (e.key === 'Tab' && !e.metaKey && !e.altKey && !e.ctrlKey) {
+    if (!e.shiftKey && e.target === searchEl && textEl) {
+      handled();
+      focusPreviewText();
+      return;
+    }
+    if (e.shiftKey && inText) {
+      handled();
+      searchEl.focus({ preventScroll: true });
+      return;
+    }
+  }
+  if (!inText) return;
+  if (e.key === 'Escape') {
+    handled();
+    if (selected) window.getSelection().collapseToStart();
+    else searchEl.focus({ preventScroll: true });
+    syncSelectionWords();
+    return;
+  }
+  if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyA') {
+    handled();
+    selectInPreview(0, textEl.textContent.length);
+    return;
+  }
+  if (ARROWS.has(e.key)) {
+    // The list does not move under a caret that is in the text.
+    e.stopImmediatePropagation();
+    moveInText(e);
+    return;
+  }
+  if (e.key === 'PageUp' || e.key === 'PageDown') e.stopImmediatePropagation(); // the text scrolls
+}
+
+function installPreviewText() {
+  buildFindBar();
+  const row = document.createElement('div');
+  row.className = 'preview-pair is-flex preview-compose-row';
+  composeAddEl = document.createElement('button');
+  composeAddEl.type = 'button';
+  composeAddEl.className = 'btn';
+  composeAddEl.dataset.action = 'compose-add';
+  composeAddEl.tabIndex = -1;
+  composeAddEl.setAttribute('aria-keyshortcuts', 'Alt+A');
+  const words = document.createElement('span');
+  words.dataset.i18n = 'compose.preview.add';
+  words.textContent = t('compose.preview.add');
+  const keys = document.createElement('bdi');
+  keys.className = 'btn-keys';
+  keys.textContent = '⌥A';
+  composeAddEl.append(words, keys);
+  row.append(composeAddEl);
+  const firstPair = previewEl.querySelector('.preview-actions .preview-pair');
+  if (firstPair) firstPair.after(row);
+  else previewEl.querySelector('.preview-actions')?.append(row);
+
+  document.addEventListener('selectionchange', () => syncSelectionWords());
+  previewEl.addEventListener('mouseup', () => syncSelectionWords());
+  window.addEventListener('keydown', previewTextKey, true);
+  onLanguageChange(() => {
+    syncFindBar();
+    syncSelectionWords();
   });
 }
