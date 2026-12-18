@@ -3,6 +3,8 @@
 // and hides the window itself; the page only draws what it is told. It calls
 // no command.
 
+import { t } from './i18n.js';
+
 /** A message's look: its tone, its rack's tooth, its words. */
 export function render(root, message) {
   const { tone = 'ok', rack = 0, title = '', detail = '' } = message ?? {};
@@ -25,8 +27,8 @@ if (root) {
     render(root, {
       tone: q.get('tone') ?? 'ok',
       rack: Number(q.get('rack') ?? 2),
-      title: q.get('title') ?? 'على الرفّ 2',
-      detail: q.get('detail') ?? 'نصّ قصير منسوخ إلى الرفّ للمعاينة',
+      title: q.get('title') ?? t('windows.hud.title'),
+      detail: q.get('detail') ?? t('windows.hud.detail'),
     });
   }
 }

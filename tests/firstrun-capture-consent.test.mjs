@@ -1,7 +1,6 @@
-// Capture is on by default and the monitor starts before this window opens, so
-// the first launch was already recording before it said anything. And رفّ is an
-// accessory app — no Dock icon, no ⌘Tab — so a window that closes without
-// naming ⇧⌘V leaves the user with no way back in.
+// Nothing is saved before «ابدأ الحفظ»: the welcome asks first, and «لاحقًا»
+// keeps it off. And رفّ is an accessory app — no Dock icon, no ⌘Tab — so a
+// window that closes without naming ⇧⌘V leaves the user with no way back in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,7 +15,7 @@ const SETTINGS = {
   hotkey: 'shift+super+v',
   launchAtLogin: false,
   historyLimit: 500,
-  captureEnabled: true,
+  captureEnabled: false,
   respectConcealed: true,
   excludedApps: [],
   learningEnabled: true,
@@ -31,7 +30,7 @@ const flush = async (times = 12) => {
   }
 };
 
-async function mount(query) {
+async function mount(query, settings = SETTINGS) {
   const calls = [];
   const dom = new JSDOM(firstrunHtml, { url: 'http://localhost/firstrun.html' });
   globalThis.window = dom.window;
@@ -42,7 +41,7 @@ async function mount(query) {
         calls.push({ command, args });
         if (command === 'get_settings') {
           return Promise.resolve({
-            settings: structuredClone(SETTINGS),
+            settings: structuredClone(settings),
             axTrusted: false,
             version: '5.0.1',
             captureAlive: true,
@@ -61,42 +60,44 @@ async function mount(query) {
 
 const click = (dom, el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 
-test('first run: «أوقفه» actually stops capture', async (t) => {
-  const { dom, calls } = await mount('consent-off');
+const answers = (calls) => calls.filter((call) => call.command === 'answer_capture_consent').map((call) => call.args);
+const saves = (calls) => calls.filter((call) => call.command === 'update_settings');
+
+test('first run: «لاحقًا» keeps saving off', async (t) => {
+  const { dom, calls } = await mount('consent-later');
   const doc = dom.window.document;
 
-  await t.test('the window says capture is already running', () => {
-    assert.match(doc.body.textContent, /يلتقط رفّ ما تنسخه الآن/u);
-    assert.equal(doc.getElementById('capture-accept').textContent.trim(), 'أبقِه يعمل', 'capture is already on; the choice is to keep it');
+  await t.test('the window asks before anything is saved', () => {
+    assert.match(doc.body.textContent, /لا يبدأ الحفظ قبل أن تبدأه أنت/u);
+    assert.equal(doc.getElementById('capture-accept').textContent.trim(), 'ابدأ الحفظ');
+    assert.equal(doc.getElementById('try-samples').textContent.trim(), 'جرّب بأمثلة');
+    assert.equal(doc.getElementById('capture-decline').textContent.trim(), 'لاحقًا');
+    assert.equal(doc.getElementById('saving-line').hidden, true);
+    assert.deepEqual(answers(calls), [], 'opening the welcome answers nothing');
   });
 
-  await t.test('declining saves captureEnabled: false', async () => {
-    const decline = doc.getElementById('capture-decline');
-    assert.ok(decline, 'there is a way to say no');
-    click(dom, decline);
+  await t.test('«لاحقًا» is kept as a no, and writes no other setting', async () => {
+    click(dom, doc.getElementById('capture-decline'));
     await flush();
-
-    const saved = calls.filter((call) => call.command === 'update_settings');
-    assert.equal(saved.length, 1, 'exactly one save');
-    assert.deepEqual(
-      saved[0].args.settings,
-      { captureEnabled: false },
-      'and nothing else was invented on the way'
-    );
+    assert.deepEqual(answers(calls), [{ start: false }]);
+    assert.deepEqual(saves(calls), []);
+    assert.equal(doc.getElementById('step-open').hidden, false, 'and the way in comes next');
   });
 
   await t.test('then the optional permission step, which can be skipped', async () => {
+    click(dom, doc.getElementById('next'));
     assert.equal(doc.getElementById('step-permission').hidden, false);
     assert.match(doc.getElementById('step-permission').textContent, /اختياري/u);
     click(dom, doc.getElementById('later'));
     await flush();
   });
 
-  await t.test('then it teaches the way back in', () => {
+  await t.test('then it teaches the way back in, and says saving is off', () => {
     const done = doc.getElementById('completion');
     assert.equal(done.hidden, false);
     assert.match(done.textContent, /⇧⌘V/u);
     assert.match(done.textContent, /شريط القوائم/u);
+    assert.match(done.textContent, /الحفظ: متوقف/u);
     assert.ok(doc.getElementById('open-raff'), 'and offers to open رفّ right now');
     assert.notEqual(
       done.closest('.privacy-note'),
@@ -106,32 +107,31 @@ test('first run: «أوقفه» actually stops capture', async (t) => {
   });
 });
 
-test('first run: accepting capture also lands on the completion state', async (t) => {
-  const { dom, calls } = await mount('consent-on');
+test('first run: «ابدأ الحفظ» is kept as a yes and lands on the completion state', async () => {
+  const { dom, calls } = await mount('consent-yes');
   const doc = dom.window.document;
 
   click(dom, doc.getElementById('capture-accept'));
   await flush();
+  click(dom, doc.getElementById('next'));
   click(dom, doc.getElementById('later'));
   await flush();
 
-  await t.test('accepting saves nothing — capture is already the default', () => {
-    // Only meaningful if this window's calls land here at all: an empty log
-    // would also say "nothing saved" (audit 025).
-    assert.ok(
-      calls.some((call) => call.command === 'get_settings'),
-      'this window read its settings through its own bridge'
-    );
-    assert.equal(
-      calls.filter((call) => call.command === 'update_settings').length,
-      0,
-      'the default needs no write'
-    );
-  });
+  assert.deepEqual(answers(calls), [{ start: true }]);
+  assert.deepEqual(saves(calls), []);
+  const done = doc.getElementById('completion');
+  assert.equal(done.hidden, false);
+  assert.match(done.textContent, /⇧⌘V/u);
+  assert.match(done.textContent, /الحفظ: يعمل/u);
+});
 
-  await t.test('and the same completion text is shown', () => {
-    const done = doc.getElementById('completion');
-    assert.equal(done.hidden, false);
-    assert.match(done.textContent, /⇧⌘V/u);
-  });
+test('an install already saving is told so, and offered to stop', async () => {
+  const { dom, calls } = await mount('consent-already-on', { ...SETTINGS, captureEnabled: true });
+  const doc = dom.window.document;
+
+  assert.equal(doc.getElementById('saving-line').hidden, false);
+  assert.equal(doc.getElementById('capture-decline').textContent.trim(), 'أوقف الحفظ');
+  click(dom, doc.getElementById('capture-decline'));
+  await flush();
+  assert.deepEqual(answers(calls), [{ start: false }]);
 });

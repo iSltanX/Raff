@@ -70,6 +70,7 @@ const ANNOUNCES = new Set([
   'clear_rack',
   'seal_onto_rack',
   'set_locked_confirm',
+  'answer_capture_consent',
 ]);
 
 export function emptyState() {

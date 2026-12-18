@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <title>عن رفّ</title>
+  <title>Raff</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="controls.css" />
@@ -12,31 +12,31 @@
   <!-- Figma «08 · نوافذ أخرى» 45:6180, About: identity, two actions (updates, report), then links. -->
   <main class="about" id="about">
     <div class="window-controls" data-tauri-drag-region>
-      <button type="button" class="dot dot-close" id="about-close" title="إغلاق" aria-label="إغلاق نافذة عن رفّ" tabindex="-1"></button>
+      <button type="button" class="dot dot-close" id="about-close" data-i18n-title="windows.about.close" data-i18n-label="windows.about.close.label" tabindex="-1"></button>
       <span class="dot dot-min" aria-hidden="true"></span>
       <span class="dot dot-zoom" aria-hidden="true"></span>
     </div>
     <div class="identity-row">
       <img class="logo-graphic" src="assets/app-icon.png" width="88" height="88" alt="" aria-hidden="true" />
-      <h1 class="app-name">رفّ</h1>
-      <p class="tagline">كل ما نسخته، على رفٍّ قريب.</p>
-      <p class="app-version" id="app-version" dir="rtl"></p>
+      <h1 class="app-name" data-i18n="windows.app.name"></h1>
+      <p class="tagline" data-i18n="windows.app.tagline"></p>
+      <p class="app-version" id="app-version"></p>
     </div>
 
     <div class="actions-bottom">
       <div class="update-group">
-        <button type="button" class="btn" id="update-btn">التحقق من التحديثات</button>
+        <button type="button" class="btn" id="update-btn" data-i18n="windows.about.update.check"></button>
         <p class="update-status" id="update-status" role="status"></p>
       </div>
-      <button type="button" class="btn btn-quiet" id="report-btn">أبلغ عن مشكلة…</button>
+      <button type="button" class="btn btn-quiet" id="report-btn" data-i18n="windows.about.report"></button>
     </div>
 
     <div class="links">
       <button type="button" class="link-btn latin" id="repo-link" dir="ltr">github.com/iSltanX/Raff</button>
       <span class="link-sep" aria-hidden="true">·</span>
-      <button type="button" class="link-btn" id="privacy-link">سياسة الخصوصية</button>
+      <button type="button" class="link-btn" id="privacy-link" data-i18n="windows.about.privacy"></button>
     </div>
-    <p class="credit">تصميم وتطوير: سلطان · © 2026</p>
+    <p class="credit" data-i18n="windows.about.credit"></p>
   </main>
   <script type="module" src="js/i18n.js"></script>
   <script type="module" src="js/about.js"></script>

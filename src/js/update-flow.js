@@ -6,6 +6,7 @@
 // state machine or the API calls.
 
 import { api, on } from './store.js';
+import { t } from './i18n.js';
 
 export function createUpdateFlow({ onChange }) {
   let busy = false;
@@ -29,10 +30,10 @@ export function createUpdateFlow({ onChange }) {
       } else if (result?.status === 'upToDate') {
         set('uptodate', { currentVersion: result.currentVersion });
       } else {
-        set('error', { from: 'check', message: result?.message || 'تعذّر التحقق من التحديث.' });
+        set('error', { from: 'check', message: result?.message || t('windows.update.check.failed') });
       }
     } catch (err) {
-      set('error', { from: 'check', message: errMessage(err, 'تعذّر التحقق من التحديث.') });
+      set('error', { from: 'check', message: errMessage(err, t('windows.update.check.failed')) });
     } finally {
       busy = false;
     }
@@ -49,7 +50,7 @@ export function createUpdateFlow({ onChange }) {
       // missed event.
       set('installed');
     } catch (err) {
-      set('error', { from: 'download', message: errMessage(err, 'تعذّر تنزيل التحديث أو تثبيته.') });
+      set('error', { from: 'download', message: errMessage(err, t('windows.update.download.failed')) });
     } finally {
       busy = false;
     }
@@ -61,7 +62,7 @@ export function createUpdateFlow({ onChange }) {
       // promise never resolves. Only a refused/failed restart returns here.
       await api.restartToUpdate();
     } catch (err) {
-      set('error', { from: 'restart', message: errMessage(err, 'تعذّر إعادة التشغيل.') });
+      set('error', { from: 'restart', message: errMessage(err, t('windows.update.restart.failed')) });
     }
   }
 
@@ -103,7 +104,7 @@ export function createUpdateFlow({ onChange }) {
   on('raff://update/installing', () => set('installing'));
   on('raff://update/installed', () => set('installed'));
   on('raff://update/error', (event) =>
-    set('error', { from: 'download', message: event?.payload?.message || 'تعذّر تنزيل التحديث أو تثبيته.' })
+    set('error', { from: 'download', message: event?.payload?.message || t('windows.update.download.failed') })
   );
 
   return { check, download, restart, checkIfIdle, showFound, isBusy: () => busy, getPhase: () => phase };

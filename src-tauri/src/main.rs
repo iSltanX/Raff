@@ -9,6 +9,7 @@ mod backup;
 mod bird;
 mod chord;
 mod commands;
+mod consent;
 mod diagnostics;
 mod hotkeys;
 mod hud;
@@ -339,6 +340,7 @@ fn main() {
             commands::request_accessibility,
             commands::open_accessibility_settings,
             commands::firstrun_done,
+            consent::answer_capture_consent,
             commands::list_running_apps,
             commands::resume_capture,
             commands::restart_app,

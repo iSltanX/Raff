@@ -330,6 +330,8 @@ pub struct Settings {
     pub hotkey: String,
     pub launch_at_login: bool,
     pub history_limit: usize,
+    /// Off on a new install until the user says yes (`consent`).
+    #[serde(default = "crate::consent::capture_when_absent")]
     pub capture_enabled: bool,
     pub respect_concealed: bool,
     /// Bundle ids that Raff never captures from.
@@ -457,7 +459,7 @@ impl Default for Settings {
             hotkey: "shift+super+v".into(),
             launch_at_login: false,
             history_limit: 500,
-            capture_enabled: true,
+            capture_enabled: false,
             respect_concealed: true,
             excluded_apps: Vec::new(),
             learning_enabled: true,
@@ -1494,6 +1496,8 @@ impl Store {
             // A file that existed means the welcome already ran; reopening it
             // would put its «أبقِه يعمل» ahead of the review this calls for.
             settings.first_run_shown = true;
+        } else {
+            crate::consent::hold_until_answered(&mut settings, &dir.join(SETTINGS_FILE));
         }
         let pending_delete: Option<PendingDelete> = load_journal(&dir.join(PENDING_DELETE_FILE));
         let pending_pin: Option<PendingPin> = load_journal(&dir.join(PENDING_PIN_FILE));
@@ -1678,6 +1682,7 @@ impl Store {
     /// JSON files have landed successfully.
     pub fn update_settings_persisted(&mut self, mut settings: Settings) -> Result<(), String> {
         self.try_finish_pending_pin()?;
+        crate::consent::note_explicit_consent(&self.settings, &mut settings);
         // The store owns the recovery marker, whatever the caller sent: turning
         // capture on is the confirmation it was waiting for; any other change
         // is saved with the marker still on.
@@ -6536,6 +6541,7 @@ mod audit_tests {
     fn fault_settings_write_failure_restores_settings() {
         let dir = tmp_dir("fault-set");
         let mut s = Store::load(dir.clone());
+        s.settings.capture_enabled = true;
         s.save_settings();
         fs::create_dir(dir.join("settings.json.tmp")).unwrap();
         let mut next = s.settings.clone();

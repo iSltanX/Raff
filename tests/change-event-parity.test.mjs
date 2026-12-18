@@ -96,6 +96,7 @@ test('the list read from Rust is the one this suite expects', () => {
   assert.deepEqual(
     [...ANNOUNCED].sort(),
     [
+      'answer_capture_consent',
       'clear_history',
       'clear_learning',
       'clear_rack',

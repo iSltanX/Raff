@@ -92,6 +92,7 @@ const CHANGES = new Set([
   'clear_rack',
   'seal_onto_rack',
   'set_locked_confirm',
+  'answer_capture_consent',
 ]);
 
 // «الرفوف» (م-ر١), as previews only (`racks.rs`): rack n → its items, first
@@ -639,6 +640,9 @@ function answer(cmd, args) {
       return new Promise((resolve) => setTimeout(() => resolve(MOCK_IMAGE), 400));
     case 'report_remove_image':
       mockImage = null;
+      return Promise.resolve(null);
+    case 'answer_capture_consent':
+      SETTINGS.captureEnabled = Boolean(args.start);
       return Promise.resolve(null);
 
     default:

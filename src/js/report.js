@@ -7,7 +7,7 @@
 // Rust hands back.
 
 import { api } from './store.js';
-import { formatNumber, plural } from './i18n.js';
+import { direction, formatNumber, onLanguageChange, plural, t } from './i18n.js';
 import { ABOUT, ALERT, ATTACH_IMAGE, CHECK, CLOCK, createIcon } from './icons.js';
 
 window.addEventListener('contextmenu', (e) => {
@@ -16,7 +16,8 @@ window.addEventListener('contextmenu', (e) => {
   e.preventDefault();
 });
 
-const el = (id) => document.getElementById(id);
+const doc = document;
+const el = (id) => doc.getElementById(id);
 const MAX_CHARS = 1000;
 
 const views = { compose: el('view-compose'), preview: el('view-preview'), result: el('view-result') };
@@ -37,7 +38,7 @@ const statusLine = el('status-line');
 const kinds = [...document.querySelectorAll('.kind')];
 
 const footer = el('footer');
-const counterHint = Object.assign(document.createElement('span'), { className: 'sr-only', textContent: ' حرف' });
+const counterHint = Object.assign(document.createElement('span'), { className: 'sr-only' });
 
 let kind = null;
 let busy = false;
@@ -48,64 +49,72 @@ let retryTimer = null;
 /** Until when a rate limit keeps the retry button off; 0 once it has passed. */
 let retryBlockedUntil = 0;
 let copiedTimer = null;
+let shownPreview = null;
+
+// Every line this file writes, by the node it is on, so a change of language
+// can say each one again.
+const lines = new Map();
+
+/** `words` returns a string, or the nodes and strings the line is made of. */
+function say(node, words) {
+  lines.set(node, words);
+  const said = words();
+  if (Array.isArray(said)) node.replaceChildren(...said);
+  else node.textContent = said;
+}
 
 el('preview-info-icon').replaceChildren(createIcon(ABOUT));
 el('success-icon').replaceChildren(createIcon(CHECK));
 
-const CATEGORY_LABELS = Object.fromEntries([...category.options].map((o) => [o.value, o.textContent]));
-const KIND_LABELS = { bug: 'خلل', crash: 'تعطّل', suggestion: 'اقتراح', other: 'أخرى' };
+const categoryLabel = (value) => t(`windows.report.category.${value || 'none'}`);
+const kindLabel = (value) => t(`windows.report.kind.${value}`);
 
-// What the backend can say, and what رفّ says about it.
+// What the backend can say, and what رفّ says about it (`windows.report.error.*`).
 const ERRORS = {
-  'raff/report-invalid': 'تحقّق من النوع والوصف ثم حاول مرة أخرى.',
-  'raff/report-not-prepared': 'انتهت جلسة المعاينة. ارجع وأعد المعاينة.',
-  'raff/copy-failed': 'تعذّر النسخ إلى الحافظة.',
-  'raff/image-unsupported': 'ليست صورة PNG أو JPEG.',
-  'raff/image-too-large': 'الصورة أكبر من 3 م.ب حتى بعد التصغير.',
-  'raff/image-unreadable': 'تعذّرت قراءة الصورة.',
-  'raff/image-pasted-file': 'لصقتَ ملفًّا لا صورة. اختره بـ «اختر صورة…».',
+  'raff/report-invalid': 'invalid',
+  'raff/report-not-prepared': 'not_prepared',
+  'raff/copy-failed': 'copy_failed',
+  'raff/image-unsupported': 'image_unsupported',
+  'raff/image-too-large': 'image_too_large',
+  'raff/image-unreadable': 'image_unreadable',
+  'raff/image-pasted-file': 'image_pasted_file',
 };
-const message = (err) => ERRORS[String(err)] ?? 'تعذّر إتمام العملية. حاول مرة أخرى.';
+const message = (err) => t(`windows.report.error.${ERRORS[String(err)] ?? 'other'}`);
 
-const REJECTIONS = {
-  too_large: 'البلاغ أكبر مما يقبله الخادم.',
-  unsupported_media_type: 'نوع الصورة لا يقبله الخادم.',
-  invalid_json: 'تعذّر على الخادم قراءة البلاغ.',
-  unknown_product: 'صندوق البلاغات لا يستقبل بلاغات رفّ بعد.',
-  invalid_field: 'في البلاغ حقل لم يقبله الخادم',
-};
+/** Reasons the server gives that have words of their own. */
+const REJECTIONS = new Set(['too_large', 'unsupported_media_type', 'invalid_json', 'unknown_product', 'invalid_field']);
 
 const bytesLabel = (n) =>
   n >= 1024 * 1024
-    ? `${formatNumber(n / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} م.ب`
-    : `${formatNumber(Math.max(1, Math.round(n / 1024)))} ك.ب`;
+    ? t('windows.report.megabytes', { n: formatNumber(n / (1024 * 1024), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })
+    : t('windows.report.kilobytes', { n: formatNumber(Math.max(1, Math.round(n / 1024))) });
 // «1200×800»: a picture's size, never grouped like a count.
 const pixels = (w, h) => `${formatNumber(w, { useGrouping: false })}×${formatNumber(h, { useGrouping: false })}`;
 const typeLabel = (mime) => (mime === 'image/jpeg' ? 'JPEG' : 'PNG');
 
-/** «بعد …» with the count agreeing: دقيقة واحدة، دقيقتين، 3 دقائق، 11 دقيقة. */
+/** A wait in minutes, with the noun agreeing with the count. */
 function minutesPhrase(n) {
   return plural('core.count.minutes', Math.max(1, n));
 }
 
 /** A sentence with one Latin fragment kept in its own direction. */
 function withLatin(before, latin, after) {
-  return [before, Object.assign(document.createElement('bdi'), { textContent: latin }), after];
+  return [t(before), Object.assign(doc.createElement('bdi'), { textContent: latin }), t(after)];
 }
 
 // ─── Views and actions ────────────────────────────────────────────────────
 
 function showView(name) {
   for (const [key, view] of Object.entries(views)) view.hidden = key !== name;
-  setStatus('');
+  setStatus(null);
 }
 
 for (const button of Object.values(buttons)) button.dataset.baseClass = button.className;
 
 /**
  * Shows these actions; one of them leads. The visible buttons are re-appended
- * in reading order with the primary last, so it ends the row (the left edge
- * in RTL) and Tab meets the buttons in the order the eye does.
+ * in reading order with the primary last, so it ends the row and Tab meets
+ * the buttons in the order the eye does.
  */
 function showButtons(visible, { primary = null, secondary = null } = {}) {
   const lead = primary ?? visible.find((name) => buttons[name].dataset.baseClass.includes('btn-primary'));
@@ -129,15 +138,15 @@ function showButtons(visible, { primary = null, secondary = null } = {}) {
 function showResultActions(lead, second = null) {
   const visible = ['cancel', second, lead].filter(Boolean);
   showButtons(visible, { primary: lead, secondary: second });
-  buttons.cancel.textContent = 'إغلاق';
-  buttons.back.textContent = 'رجوع للتعديل';
+  say(buttons.cancel, () => t('windows.report.close'));
+  say(buttons.back, () => t('windows.report.back_to_edit'));
   el('copy-inline').hidden = visible.includes('copy');
 }
 
 // The line stays rendered: a live region unhidden and filled in the same
 // tick is often missed by VoiceOver.
-function setStatus(text, { error = false } = {}) {
-  statusLine.textContent = text;
+function setStatus(words, { error = false } = {}) {
+  say(statusLine, words || (() => ''));
   statusLine.classList.toggle('is-error', error);
 }
 
@@ -174,13 +183,14 @@ el('kinds').addEventListener('click', (e) => {
 el('kinds').addEventListener('keydown', (e) => {
   const index = kinds.indexOf(document.activeElement);
   if (index < 0) return;
-  // A 2×2 grid read right to left: ArrowLeft moves forward.
+  // A 2×2 grid read in the interface's direction.
+  const [forward, backward] = direction() === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
   if (e.key === 'Home' || e.key === 'End') {
     e.preventDefault();
     selectKind(e.key === 'Home' ? kinds[0] : kinds[kinds.length - 1], { focus: true });
     return;
   }
-  const step = { ArrowLeft: 1, ArrowDown: 2, ArrowRight: -1, ArrowUp: -2 }[e.key];
+  const step = { [forward]: 1, ArrowDown: 2, [backward]: -1, ArrowUp: -2 }[e.key];
   if (step === undefined) return;
   e.preventDefault();
   selectKind(kinds[(index + step + kinds.length) % kinds.length], { focus: true });
@@ -189,6 +199,7 @@ el('kinds').addEventListener('keydown', (e) => {
 function syncCompose() {
   const length = [...description.value.trim()].length;
   const over = length > MAX_CHARS;
+  counterHint.textContent = t('windows.report.characters');
   counter.replaceChildren(`${formatNumber(length)} / ${formatNumber(MAX_CHARS)}`, counterHint);
   counter.classList.toggle('is-over', over);
   descriptionError.hidden = !over;
@@ -210,26 +221,22 @@ function renderAttachment(state, meta = null, error = null) {
   art.replaceChildren(state === 'processing' ? '' : createIcon(state === 'error' ? ALERT : ATTACH_IMAGE));
   el('attach-remove').hidden = state !== 'attached';
   el('attach-choose').hidden = state === 'attached' || state === 'processing';
-  el('attach-choose').textContent = state === 'error' ? 'اختر صورة أخرى…' : 'اختر صورة…';
+  say(el('attach-choose'), () => t(state === 'error' ? 'windows.report.attach.choose_other' : 'windows.report.attach.choose'));
   const title = el('attachment-title');
   const detail = el('attachment-detail');
   if (state === 'attached') {
     thumb.src = meta.thumb;
-    title.textContent = 'صورة مرفقة';
-    detail.textContent = `${typeLabel(meta.mime)} · ${bytesLabel(meta.bytes)} · ${pixels(meta.width, meta.height)} · بلا بيانات وصفية`;
+    say(title, () => t('windows.report.attach.attached'));
+    say(detail, () => `${typeLabel(meta.mime)} · ${bytesLabel(meta.bytes)} · ${pixels(meta.width, meta.height)} · ${t('windows.report.attach.no_metadata')}`);
   } else if (state === 'processing') {
-    title.textContent = 'جارٍ تجهيز الصورة…';
-    detail.textContent = 'تُعاد كتابتها لإزالة البيانات الوصفية واسم الملف.';
+    say(title, () => t('windows.report.attach.processing'));
+    say(detail, () => t('windows.report.attach.processing_detail'));
   } else if (state === 'error') {
-    title.textContent = 'تعذّر إرفاق الصورة';
-    detail.textContent = message(error);
+    say(title, () => t('windows.report.attach.failed'));
+    say(detail, () => message(error));
   } else {
-    title.textContent = 'صورة (اختيارية)';
-    detail.replaceChildren(
-      'PNG أو JPEG من ملف، أو الصقها بـ ',
-      Object.assign(document.createElement('bdi'), { textContent: '⌘V' }),
-      ' هنا. لا تُلتقط الشاشة.'
-    );
+    say(title, () => t('windows.report.attach.empty'));
+    say(detail, () => withLatin('windows.report.attach.hint_before', '⌘V', 'windows.report.attach.hint_after'));
   }
 }
 
@@ -249,7 +256,7 @@ async function attach(request, { fromPaste = false } = {}) {
     } else {
       renderAttachment(hasImage ? 'attached' : 'empty', lastMeta);
       state = hasImage ? 'attached' : 'empty';
-      if (fromPaste) setStatus('لا صورة في الحافظة يمكن إرفاقها.', { error: true });
+      if (fromPaste) setStatus(() => t('windows.report.attach.none_in_clipboard'), { error: true });
     }
     if (meta) lastMeta = meta;
   } catch (err) {
@@ -290,37 +297,34 @@ window.addEventListener('paste', (e) => {
 
 function fieldRows(target, rows) {
   target.replaceChildren(
-    ...rows.flatMap(([label, value, arabic]) => {
+    ...rows.flatMap(([label, value, words]) => {
       const dt = document.createElement('dt');
       dt.textContent = label;
       if (/^[\x20-\x7e]+$/u.test(label)) dt.className = 'is-latin';
       const dd = document.createElement('dd');
       dd.textContent = value;
-      if (arabic) dd.className = 'is-arabic';
+      if (words) dd.className = 'is-words';
       return [dt, dd];
     })
   );
 }
 
 function renderPreview(p) {
-  el('preview-destination').replaceChildren(
-    ...withLatin(
-      'يُرسل إلى صندوق بلاغات خاص بتطبيقات الصانع: مستودع GitHub خاص، عبر خادم على Cloudflare (',
-      p.endpointHost,
-      '). لا يُرسل شيء غير ما تراه هنا.'
-    )
+  shownPreview = p;
+  say(el('preview-destination'), () =>
+    withLatin('windows.report.preview.destination_before', p.endpointHost, 'windows.report.preview.destination_after')
   );
   el('preview-test').hidden = !p.test;
   fieldRows(el('preview-report'), [
-    ['النوع', `${p.kind} · ${KIND_LABELS[p.kind]}`],
-    ...(p.category ? [['الجزء', `${p.category} · ${CATEGORY_LABELS[p.category]}`]] : []),
+    [t('windows.report.preview.kind'), `${p.kind} · ${kindLabel(p.kind)}`, true],
+    ...(p.category ? [[t('windows.report.preview.part'), `${p.category} · ${categoryLabel(p.category)}`, true]] : []),
   ]);
   el('preview-description').textContent = p.description;
   el('preview-image-section').hidden = !p.image;
   if (p.image) {
     el('preview-image').src = p.image.thumb;
     el('preview-image-meta').textContent =
-      `${p.image.mime} · ${bytesLabel(p.image.bytes)} · ${pixels(p.image.width, p.image.height)} — أُعيد ترميزها: بلا EXIF ولا موقع ولا اسم ملف.`;
+      `${p.image.mime} · ${bytesLabel(p.image.bytes)} · ${pixels(p.image.width, p.image.height)} — ${t('windows.report.preview.reencoded')}`;
   }
   fieldRows(el('preview-envelope'), [
     ['product', 'raff'],
@@ -348,7 +352,7 @@ async function toPreview() {
     // nobody has read, and the pane must scroll from the keyboard.
     views.preview.focus();
   } catch (err) {
-    setStatus(message(err), { error: true });
+    setStatus(() => message(err), { error: true });
   } finally {
     busy = false;
     buttons.next.removeAttribute('aria-busy');
@@ -365,29 +369,28 @@ function setBusy(on) {
   buttons.send.setAttribute('aria-busy', String(on));
   buttons.retry.setAttribute('aria-busy', String(on));
   for (const name of ['back', 'copy', 'send', 'retry', 'cancel']) buttons[name].disabled = on;
-  buttons.send.textContent = on ? 'جارٍ الإرسال…' : 'إرسال';
-  setStatus(on ? 'جارٍ إرسال البلاغ…' : '');
+  say(buttons.send, () => t(on ? 'windows.report.sending' : 'windows.report.send'));
+  setStatus(on ? () => t('windows.report.sending_status') : null);
 }
 
-function showProblem(tone, icon, title, text, note = []) {
+/** `title`, `text` and `note` are word functions (see `say`). */
+function showProblem(tone, icon, title, text, note = () => []) {
   showView('result');
   el('result-success').hidden = true;
   const box = el('result-problem');
   box.hidden = false;
   box.dataset.tone = tone;
   el('result-problem-icon').replaceChildren(createIcon(icon));
-  el('result-problem-title').textContent = title;
-  el('result-problem-text').textContent = text;
-  el('result-note').hidden = note.length === 0;
-  el('result-note').replaceChildren(...note);
+  say(el('result-problem-title'), title);
+  say(el('result-problem-text'), text);
+  say(el('result-note'), note);
+  el('result-note').hidden = el('result-note').childNodes.length === 0;
 }
 
 /** Moves focus to what just appeared, so it is read and the keyboard follows. */
 function focusResult() {
   el(el('result-success').hidden ? 'result-problem-title' : 'result-title').focus();
 }
-
-const LIMIT_TAIL = ' البلاغ محفوظ في هذه النافذة حتى ذلك الحين.';
 
 // The countdown lives in the sentence, not on the disabled button, whose grey
 // would make the one live fact on screen the hardest to read.
@@ -403,12 +406,12 @@ function startRateLimitCountdown(seconds) {
       buttons.retry.disabled = false;
       // The wait is over: sending again leads, editing stays beside it.
       if (!views.result.hidden) showResultActions('retry', 'back');
-      text.textContent = 'يمكنك الإرسال الآن.';
+      say(text, () => t('windows.report.limit.over'));
       return;
     }
     buttons.retry.disabled = true;
     const left = Math.max(1, Math.ceil((until - Date.now()) / 60000));
-    text.textContent = `يمكنك الإرسال بعد ${minutesPhrase(left)}.${LIMIT_TAIL}`;
+    say(text, () => t('windows.report.limit.wait', { wait: minutesPhrase(left) }));
   };
   tick();
   retryTimer = setInterval(tick, 15000);
@@ -427,17 +430,17 @@ function renderOutcome(outcome) {
     return;
   }
   if (outcome.status === 'rejected') {
-    const reason = REJECTIONS[outcome.error] ?? 'لم يقبل الخادم البلاغ.';
-    const detail =
-      outcome.error === 'invalid_field' && outcome.field ? `${reason}: \u2066${outcome.field}\u2069.` : reason;
+    const reason = () => t(`windows.report.rejected.${REJECTIONS.has(outcome.error) ? outcome.error : 'other'}`);
+    const detail = () =>
+      outcome.error === 'invalid_field' && outcome.field ? `${reason()}: \u2066${outcome.field}\u2069.` : reason();
     // Fixable by editing (too large, wrong type, a field): editing leads.
     const fixable = outcome.code === 413 || outcome.code === 415 || outcome.error === 'invalid_field';
     showProblem(
       'danger',
       ALERT,
-      'لم يُقبل البلاغ',
-      `${detail} إعادة الإرسال لن تغيّر النتيجة.`,
-      withLatin('يمكنك نسخ البلاغ ولصقه في مسألة على ', 'github.com/iSltanX/Raff', ' — ما تكتبه هناك علني.')
+      () => t('windows.report.rejected.title'),
+      () => `${detail()} ${t('windows.report.rejected.no_resend')}`,
+      () => withLatin('windows.report.rejected.public_before', 'github.com/iSltanX/Raff', 'windows.report.rejected.public_after')
     );
     if (fixable) showResultActions('back');
     else showResultActions('copy', 'back');
@@ -445,19 +448,21 @@ function renderOutcome(outcome) {
     return;
   }
   if (outcome.status === 'rateLimited') {
-    showProblem('warning', CLOCK, 'بلغتَ حد الإرسال مؤقتًا', '', [
-      'الحد مشترك بين تطبيقات الصانع للحماية من الإغراق. إغلاق النافذة يتجاهل البلاغ؛ انسخه إن أردت الاحتفاظ به.',
-    ]);
+    showProblem('warning', CLOCK, () => t('windows.report.limit.title'), () => '', () => [t('windows.report.limit.note')]);
     // Nothing to send until the wait is over: editing is what can be done.
     showResultActions(null, 'back');
     startRateLimitCountdown(outcome.retryAfterS);
     focusResult();
     return;
   }
-  const why = { timeout: 'انتهت المهلة قبل أن يرد الخادم.', network: 'لا اتصال بالخادم.', server: 'تعذّر على الخادم استلامه الآن.' }[outcome.reason] ?? '';
-  showProblem('danger', ALERT, 'تعذّر الإرسال', `${why} أعد المحاولة؛ إن كان البلاغ قد وصل فلن يتكرر.`, [
-    'وما تعدّله ثم ترسله يُرسَل بلاغًا جديدًا.',
-  ]);
+  const why = ['timeout', 'network', 'server'].includes(outcome.reason) ? outcome.reason : null;
+  showProblem(
+    'danger',
+    ALERT,
+    () => t('windows.report.failed.title'),
+    () => `${why ? t(`windows.report.failed.${why}`) : ''} ${t('windows.report.failed.again')}`,
+    () => [t('windows.report.failed.note')]
+  );
   showResultActions('retry', 'back');
   focusResult();
 }
@@ -467,7 +472,7 @@ async function send() {
   try {
     renderOutcome(await api.reportSend());
   } catch (err) {
-    showProblem('danger', ALERT, 'تعذّر الإرسال', message(err));
+    showProblem('danger', ALERT, () => t('windows.report.failed.title'), () => message(err));
     showResultActions('back');
     focusResult();
   } finally {
@@ -491,9 +496,9 @@ buttons.retry.addEventListener('click', () => void send());
 async function copyReport() {
   try {
     await api.reportCopy();
-    setStatus('نُسخ البلاغ إلى حافظتك (الصورة بنوعها وحجمها فقط).');
+    setStatus(() => t('windows.report.copied'));
   } catch (err) {
-    setStatus(message(err), { error: true });
+    setStatus(() => message(err), { error: true });
   }
 }
 
@@ -504,13 +509,11 @@ el('copy-number').addEventListener('click', async (e) => {
   const button = e.currentTarget;
   try {
     await api.reportCopyNumber(Number(button.dataset.id));
-    button.textContent = 'نُسخ الرقم';
+    say(button, () => t('windows.report.sent.number_copied'));
     clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
-      button.textContent = 'نسخ الرقم';
-    }, 2000);
+    copiedTimer = setTimeout(() => say(button, () => t('windows.report.sent.copy_number')), 2000);
   } catch (err) {
-    setStatus(message(err), { error: true });
+    setStatus(() => message(err), { error: true });
   }
 });
 
@@ -520,8 +523,8 @@ buttons.back.addEventListener('click', () => {
   el('copy-inline').hidden = true;
   showView('compose');
   showButtons(['cancel', 'next']);
-  buttons.back.textContent = 'رجوع';
-  buttons.cancel.textContent = 'إلغاء';
+  say(buttons.back, () => t('windows.report.back'));
+  say(buttons.cancel, () => t('windows.report.cancel'));
   syncCompose();
   (kind ? checkedKind() : kinds[0]).focus();
 });
@@ -533,6 +536,20 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !busy && nothingToLose()) closeWindow();
 });
 
+// ─── Words ────────────────────────────────────────────────────────────────
+
+/** The page's fixed words, then every line written since. */
+function translate() {
+  for (const node of doc.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
+  for (const node of doc.querySelectorAll('[data-i18n-placeholder]')) node.setAttribute('placeholder', t(node.dataset.i18nPlaceholder));
+  for (const node of doc.querySelectorAll('[data-i18n-alt]')) node.setAttribute('alt', t(node.dataset.i18nAlt));
+  doc.title = t('windows.report.title');
+  if (shownPreview) renderPreview(shownPreview);
+  for (const [node, words] of lines) say(node, words);
+  syncCompose();
+}
+onLanguageChange(translate);
+translate();
 renderAttachment('empty');
 showButtons(['cancel', 'next']);
 syncCompose();
