@@ -19,16 +19,16 @@ async function page() {
 
 test('a copy lights its rack\'s tooth and says the rack and the content', async () => {
   const { root, render } = await page();
-  render(root, { tone: 'ok', action: 'copy', rack: 2, title: 'على الرفّ ٢', detail: 'مرحبًا' });
+  render(root, { tone: 'ok', action: 'copy', rack: 2, title: 'على الرفّ 2', detail: 'مرحبًا' });
   assert.equal(root.dataset.tone, 'ok');
   assert.equal(root.dataset.tooth, '2');
-  assert.equal(root.querySelector('#hud-title').textContent, 'على الرفّ ٢');
+  assert.equal(root.querySelector('#hud-title').textContent, 'على الرفّ 2');
   assert.equal(root.querySelector('#hud-detail').textContent, 'مرحبًا');
 });
 
 test('a failure is drawn in its tone, its reason alone, and the next message replaces it', async () => {
   const { root, render } = await page();
-  render(root, { tone: 'danger', action: 'paste', rack: 3, title: 'الرفّ ٣ فارغ.', detail: '' });
+  render(root, { tone: 'danger', action: 'paste', rack: 3, title: 'الرفّ 3 فارغ.', detail: '' });
   assert.equal(root.dataset.tone, 'danger');
   assert.equal(root.querySelector('#hud-detail').textContent, '');
   render(root, { tone: 'warning', action: 'copy', rack: 1, title: 'الالتقاط موقوف…', detail: '' });
@@ -41,9 +41,9 @@ test('a failure is drawn in its tone, its reason alone, and the next message rep
 
 test('a rack past the third tooth has its number in the title, and no tooth lit alone', async () => {
   const { root, render } = await page();
-  render(root, { tone: 'ok', rack: 7, title: 'على الرفّ ٧', detail: 'x' });
+  render(root, { tone: 'ok', rack: 7, title: 'على الرفّ 7', detail: 'x' });
   assert.equal(root.dataset.tooth, 'all');
-  render(root, { tone: 'danger', rack: 7, title: 'الرفّ ٧ فارغ.' });
+  render(root, { tone: 'danger', rack: 7, title: 'الرفّ 7 فارغ.' });
   assert.equal(root.dataset.tooth, 'none');
 });
 

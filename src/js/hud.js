@@ -25,7 +25,7 @@ if (root) {
     render(root, {
       tone: q.get('tone') ?? 'ok',
       rack: Number(q.get('rack') ?? 2),
-      title: q.get('title') ?? 'على الرفّ ٢',
+      title: q.get('title') ?? 'على الرفّ 2',
       detail: q.get('detail') ?? 'نصّ قصير منسوخ إلى الرفّ للمعاينة',
     });
   }
