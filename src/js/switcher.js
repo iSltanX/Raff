@@ -5,11 +5,6 @@
 
 import { api, on } from './store.js';
 
-const DIGITS = '٠١٢٣٤٥٦٧٨٩';
-
-/** Western digits as the interface writes numbers in its sentences. */
-export const ar = (n) => String(n).replace(/[0-9]/g, (d) => DIGITS[Number(d)]);
-
 const PER_ROW = 5;
 
 /** The line of keys under the cards, as text and keycaps. */
@@ -40,7 +35,7 @@ function hint(doc, parts) {
 
 /** What a rack's kind adds to its card's head. */
 export function kindLabel(rack) {
-  if (rack.kind === 'queue') return rack.queued > 0 ? `طابور ${ar(rack.queued)}` : 'طابور';
+  if (rack.kind === 'queue') return rack.queued > 0 ? `طابور ${rack.queued}` : 'طابور';
   if (rack.kind === 'temporary') return 'مؤقت';
   if (rack.kind === 'locked') return 'مقفل';
   return '';
@@ -62,7 +57,7 @@ function card(doc, rack, chosen) {
   key.textContent = String(rack.n);
   const name = doc.createElement('span');
   name.className = 'sw-name';
-  name.textContent = `الرفّ ${ar(rack.n)}`;
+  name.textContent = `الرفّ ${rack.n}`;
   head.append(key, name);
   const kind = kindLabel(rack);
   if (kind) {

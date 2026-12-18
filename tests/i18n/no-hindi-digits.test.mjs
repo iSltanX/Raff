@@ -41,10 +41,6 @@ const ALLOWED = [
   ['src/js/logic.js', /^\.replace\(\/\[٠-٩\]\/g/u, 'the search fold (normalizeArabic)'],
   ['src/js/mock.js', /^item\('r1', 'text', /u, 'a sample clipboard item'],
   ['src/js/switcher.js', /text: 'رمز التحقق/u, 'a sample clipboard item in the preview'],
-  // Outside phase 1.1's files; left for the phase that owns the switcher
-  // and the HUD (reported in the phase result).
-  ['src/js/switcher.js', /^const DIGITS = /u, 'PENDING: the switcher still writes its rack numbers ١٢٣'],
-  ['src/js/hud.js', /^title: q\.get\('title'\)/u, 'PENDING: the HUD preview’s default title'],
 ];
 
 test('no code calls arabicDigits any more', () => {
