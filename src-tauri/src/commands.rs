@@ -678,6 +678,10 @@ pub fn clear_learning(
         let mut store = crate::lock_store(&state.store);
         store.clear_learning_persisted().map_err(save_failed)?;
     }
+    // What was ignored in «الأكثر استخدامًا» rests on those counts too (4.2).
+    if let Some(usage) = app.try_state::<crate::usage::UsageState>() {
+        usage.forget()?;
+    }
     notify(&app);
     Ok(())
 }

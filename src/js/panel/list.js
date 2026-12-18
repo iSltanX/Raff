@@ -13,6 +13,7 @@ import { QUICK_SLOTS, isIndependentControl, nextArrow, syncShortcutBar } from '.
 import { requestPreview } from './preview.js';
 import { deepMatches } from './search.js';
 import { PIN_TOAST_MS, S, hooks } from './state.js';
+import { USED, byRank, dismiss, emptyWords, installUsage, isSuggested, noteShown, reloadUsage } from './usage.js';
 
 /** `get_racks` as last read (phase 9): `{ enabled, racks: [{ n, item }] }`,
  *  or null when it could not be read — then no chips, and the mark. */
@@ -438,6 +439,23 @@ export function buildRow(item, index, phrase = '', apps = []) {
   });
   actions.append(pinBtn, deleteBtn);
 
+  // A suggestion can be ignored where it is suggested (4.2).
+  if (S.filter === USED) {
+    row.classList.add('has-reorder', 'is-suggested');
+    const ignore = document.createElement('button');
+    ignore.type = 'button';
+    ignore.tabIndex = -1;
+    ignore.className = 'row-action dismiss-btn';
+    ignore.textContent = t('usage.dismissShort');
+    ignore.title = t('usage.dismiss');
+    ignore.setAttribute('aria-label', t('usage.dismiss'));
+    ignore.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void dismiss(item.id);
+    });
+    actions.prepend(ignore);
+  }
+
   // Only where the pinned items stand as a group they arranged. In the default
   // list they are a panel of their own; arranging happens in «مثبّت».
   if (item.isPinned && S.filter === 'pinned') {
@@ -657,6 +675,8 @@ export function matchesFilter(item) {
       return item.type === 'image';
     case 'pinned':
       return item.isPinned;
+    case USED:
+      return isSuggested(item.id);
     default:
       return true;
   }
@@ -693,6 +713,10 @@ export function renderList() {
   if (S.filter === 'pinned') {
     // The one view where the pinned items stand as a group: theirs to order.
     S.visible = [...S.visible].sort((a, b) => pinnedRank(a) - pinnedRank(b));
+  } else if (S.filter === USED) {
+    // «الأكثر استخدامًا» (4.2): ranked, the history's order untouched.
+    S.visible = byRank(S.visible);
+    noteShown();
   }
 
   const selectionIsVisible = S.visible.some((item) => item.id === S.selectedId);
@@ -726,6 +750,9 @@ export function renderList() {
           'is-no-results'
         )
       );
+    } else if (S.filter === USED) {
+      const { title, sub } = emptyWords();
+      listEl.append(stateView(SEARCH, title, sub, 'is-no-results'));
     } else if (S.filter !== 'all') {
       listEl.append(
         stateView(SEARCH, t('panel.empty.filter.title'), t('panel.empty.filter.sub'), 'is-no-results')
@@ -770,8 +797,9 @@ export function renderList() {
   const { text: phrase, sources: apps } = parseQuery(S.query);
   const fragment = document.createDocumentFragment();
   // The «مثبّت» filter is arranged, not dated, and the images grid would
-  // lose its three columns to a heading: neither has day panels.
-  const panels = !isGrid() && S.filter !== 'pinned';
+  // lose its three columns to a heading: neither has day panels, and nor
+  // does «الأكثر استخدامًا», ordered by use.
+  const panels = !isGrid() && S.filter !== 'pinned' && S.filter !== USED;
   let panel = null;
   let panelKey = null;
   S.visible.forEach((item, index) => {
@@ -1275,9 +1303,12 @@ export function setFilter(next) {
     seg.tabIndex = on ? 0 : -1;
   }
   if (changed) render();
+  // Entering the section asks anew: what was used fades with time.
+  if (changed && next === USED) void reloadUsage();
 }
 
 export function installFilters() {
+  installUsage();
   filtersEl.addEventListener('click', (e) => {
     const seg = e.target.closest('.segment');
     if (seg) setFilter(seg.dataset.filter);

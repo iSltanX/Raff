@@ -1,1 +1,14 @@
-{}
+{
+  "usage.tab": "Top",
+  "usage.title": "Most used",
+  "usage.dismiss": "Ignore suggestion",
+  "usage.dismissShort": "Ignore",
+  "usage.dismissed": "This item won’t be suggested. It stays in your history.",
+  "usage.empty.title": "No suggestions yet",
+  "usage.empty.sub": "What you paste often shows here, to pin or ignore.",
+  "usage.off.title": "Learning is off",
+  "usage.off.sub": "Turn on learning in Settings to get suggestions again.",
+  "usage.settings.toggle": "“Most used” section",
+  "usage.settings.sub": "A tab in the panel with what you paste often, to pin or ignore. History order does not change.",
+  "usage.settings.failed": "The option could not be saved."
+}

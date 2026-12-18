@@ -133,6 +133,9 @@ if (params.get('racks') === 'demo') {
   }]);
 }
 const MOCK_AX_TRUSTED = params.get('ax') !== 'off';
+let MOCK_TEMPLATES = [];
+let mockUsageOn = params.get('used') === 'demo';
+const MOCK_DISMISSED = new Set();
 // `?paste=needed`: macOS asks before every read of the clipboard (phase 4).
 const MOCK_PASTE_PERMISSION_NEEDED = params.get('paste') === 'needed';
 
@@ -560,6 +563,7 @@ function answer(cmd, args) {
       RECENT.length = 0;
       return Promise.resolve(null);
     case 'clear_learning':
+      MOCK_DISMISSED.clear();
       for (const entry of [...PINNED, ...RECENT]) {
         entry.copyCount = 0;
         entry.pasteCount = 0;
@@ -623,6 +627,47 @@ function answer(cmd, args) {
       }
     case 'commit_delete':
       if (pendingDelete?.token === args.token) pendingDelete = null;
+      return Promise.resolve(null);
+    // Templates (4.2), held for the page's life.
+    case 'list_templates':
+      return Promise.resolve(structuredClone(MOCK_TEMPLATES.filter((t) => PINNED.some((entry) => entry.id === t.itemId))));
+    case 'save_template':
+      if (!args?.template) return Promise.resolve(null);
+      MOCK_TEMPLATES = [...MOCK_TEMPLATES.filter((t) => t.itemId !== args.template.itemId), structuredClone(args.template)];
+      announce('raff://templates-changed');
+      return Promise.resolve(structuredClone(args.template));
+    case 'remove_template':
+      MOCK_TEMPLATES = MOCK_TEMPLATES.filter((t) => t.itemId !== args.itemId);
+      announce('raff://templates-changed');
+      return Promise.resolve(null);
+    case 'template_sources':
+      return Promise.resolve({
+        clipboard: args.clipboard ? 'INV-80421' : null,
+        racks: (args.racks ?? [])
+          .filter((n) => MOCK_RACKS.get(n)?.[0]?.type !== 'image' && MOCK_RACKS.has(n))
+          .map((n) => ({ n, text: MOCK_RACKS.get(n)[0].text })),
+      });
+    // «الأكثر استخدامًا» (4.2): `?used=demo` starts with the section on. The
+    // ranking is Rust's (usage.rs); here the most pasted come first.
+    case 'get_usage':
+      return Promise.resolve({
+        enabled: mockUsageOn,
+        learning: SETTINGS.learningEnabled,
+        ids:
+          mockUsageOn && SETTINGS.learningEnabled
+            ? [...PINNED, ...RECENT]
+                .filter((e) => e.type !== 'image' && (e.pasteCount >= 2 || e.copyCount >= 3) && !MOCK_DISMISSED.has(e.id))
+                .sort((a, b) => b.pasteCount * 5 + b.copyCount - (a.pasteCount * 5 + a.copyCount))
+                .map((e) => e.id)
+            : [],
+      });
+    case 'set_usage_section':
+      mockUsageOn = Boolean(args.enabled);
+      announce('raff://usage-changed');
+      return Promise.resolve(null);
+    case 'dismiss_suggestion':
+      MOCK_DISMISSED.add(args.id);
+      announce('raff://usage-changed');
       return Promise.resolve(null);
     case 'learning_summary':
       return Promise.resolve(

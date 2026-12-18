@@ -9,10 +9,69 @@ import { el, save, setChecked, setText, showDataStatus } from './core.js';
 
 let showLearningBtn = null;
 let view = null;
+/** The switch of «الأكثر استخدامًا», which this module makes (4.2). */
+let usageToggle = null;
 
 function drawToggle() {
   setText(showLearningBtn, t(view.hidden ? 'settings.learning.show' : 'settings.learning.hide'));
   showLearningBtn.setAttribute('aria-label', t(view.hidden ? 'settings.learning.showLabel' : 'settings.learning.hideLabel'));
+}
+
+/** «الأكثر استخدامًا» (4.2): its switch, under «التعلّم», which it rests
+ *  on. Kept by Rust with the ignored suggestions, not in the settings. */
+function usageRow() {
+  const make = (tag, className, key) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (key) {
+      node.setAttribute('data-i18n', key);
+      node.textContent = t(key);
+    }
+    return node;
+  };
+  const row = make('div', 'row');
+  const toggle = make('button', 'switch');
+  toggle.type = 'button';
+  toggle.id = 'usage-toggle';
+  toggle.setAttribute('role', 'switch');
+  toggle.setAttribute('aria-checked', 'false');
+  toggle.setAttribute('aria-labelledby', 'usage-label');
+  toggle.setAttribute('aria-describedby', 'usage-sub');
+  toggle.append(make('span', 'switch-knob'));
+  const words = make('div', 'row-label');
+  const title = make('span', 'label-title', 'usage.settings.toggle');
+  title.id = 'usage-label';
+  const sub = make('span', 'label-sub', 'usage.settings.sub');
+  sub.id = 'usage-sub';
+  title.dir = sub.dir = 'auto';
+  words.append(title, sub);
+  row.append(toggle, words);
+  usageToggle = toggle;
+  toggle.addEventListener('click', async () => {
+    const next = toggle.getAttribute('aria-checked') !== 'true';
+    toggle.disabled = true;
+    try {
+      await api.setUsageSection(next);
+      toggle.setAttribute('aria-checked', String(next));
+    } catch (err) {
+      console.error('raff: usage section not saved', err);
+      showDataStatus(t('usage.settings.failed'), { error: true, duration: 6000 });
+    } finally {
+      toggle.disabled = false;
+    }
+  });
+  return row;
+}
+
+/** The switch as Rust holds it, read once: only this window changes it, and
+ *  a capture must cost this window no more than its one read. */
+async function readUsage(toggle) {
+  try {
+    const answer = await api.getUsage();
+    toggle.setAttribute('aria-checked', String(Boolean(answer?.enabled)));
+  } catch (err) {
+    console.error('raff: usage not read', err);
+  }
 }
 
 /**
@@ -114,6 +173,8 @@ function confirmButton(id, labelKey, confirmKey, action, errorKey) {
 export function mount() {
   showLearningBtn = el('show-learning');
   view = el('learning-view');
+  el('learning-toggle').closest('.row').after(usageRow());
+  void readUsage(usageToggle);
   el('learning-toggle').addEventListener('click', () =>
     save((current) => ({ learningEnabled: !current.learningEnabled }))
   );
@@ -147,5 +208,7 @@ export function mount() {
 /** Redraws «التعلّم» from the settings just read. */
 export function render(answer) {
   setChecked('learning-toggle', answer.settings.learningEnabled);
+  // With learning off the section has nothing to show.
+  usageToggle.disabled = !answer.settings.learningEnabled;
   drawToggle();
 }
