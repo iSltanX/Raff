@@ -40,6 +40,15 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // The custom transforms (3.5): the panel runs them, Settings edits them.
     ("list_transforms", &["panel", "settings"]),
     ("save_transforms", &["settings"]),
+    // Templates (4.2): the panel makes, fills and pastes them.
+    ("list_templates", &["panel"]),
+    ("save_template", &["panel"]),
+    ("remove_template", &["panel"]),
+    ("template_sources", &["panel"]),
+    // «الأكثر استخدامًا» (4.2): the panel shows it, Settings turns it on.
+    ("get_usage", &["panel", "settings"]),
+    ("set_usage_section", &["settings"]),
+    ("dismiss_suggestion", &["panel"]),
     // «استخرج النص» (feature 09): one picture, read on request.
     ("ocr_item", &["panel"]),
     // Preferences and what they reach.
@@ -257,7 +266,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 14] = [
+        const SOURCES: [&str; 16] = [
             include_str!("commands.rs"),
             include_str!("transforms_store.rs"),
             include_str!("report.rs"),
@@ -272,6 +281,8 @@ mod tests {
             include_str!("ocr.rs"),
             include_str!("capture_policy.rs"),
             include_str!("collect.rs"),
+            include_str!("templates.rs"),
+            include_str!("usage.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

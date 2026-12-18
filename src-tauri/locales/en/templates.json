@@ -1,0 +1,3 @@
+{
+  "templates.set_aside": "The templates file {file} could not be read, so it was moved aside and the list started empty."
+}

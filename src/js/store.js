@@ -52,6 +52,16 @@ export const api = {
   // file of their own; the panel runs them on the item's whole text.
   listTransforms: () => invoke('list_transforms'),
   saveTransforms: (transforms) => invoke('save_transforms', { transforms }),
+  // Templates (4.2): the pinned items' definitions, and the two values only
+  // Rust can read — `{ clipboard, racks: [{ n, text }] }`.
+  listTemplates: () => invoke('list_templates'),
+  saveTemplate: (template) => invoke('save_template', { template }),
+  removeTemplate: (itemId) => invoke('remove_template', { itemId }),
+  templateSources: (clipboard, racks) => invoke('template_sources', { clipboard, racks }),
+  // «الأكثر استخدامًا» (4.2): `{ enabled, learning, ids }`, ranked by Rust.
+  getUsage: () => invoke('get_usage'),
+  setUsageSection: (enabled) => invoke('set_usage_section', { enabled }),
+  dismissSuggestion: (id) => invoke('dismiss_suggestion', { id }),
   // «استخرج النص» (feature 09): `{ text, arabic }` for one picture.
   ocrItem: (id) => invoke('ocr_item', { id }),
   togglePin: (id, isPinned) => invoke('toggle_pin', { id, isPinned }),

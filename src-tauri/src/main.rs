@@ -36,9 +36,11 @@ mod snippet;
 mod startup_trace;
 mod storage;
 mod switcher;
+mod templates;
 mod transforms_store;
 mod tray;
 mod updater;
+mod usage;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
@@ -325,6 +327,13 @@ fn main() {
             commands::copy_text,
             transforms_store::list_transforms,
             transforms_store::save_transforms,
+            templates::list_templates,
+            templates::save_template,
+            templates::remove_template,
+            templates::template_sources,
+            usage::get_usage,
+            usage::set_usage_section,
+            usage::dismiss_suggestion,
             ocr::ocr_item,
             commands::toggle_pin,
             commands::reorder_pinned,
@@ -480,6 +489,9 @@ fn main() {
             app.manage(updater::UpdaterState::new());
             // The custom transforms (3.5), in a file of their own.
             app.manage(transforms_store::TransformsState::open(&data_dir));
+            // Templates and «الأكثر استخدامًا» (4.2), each in a file of its own.
+            app.manage(templates::TemplatesState::open(&data_dir));
+            app.manage(usage::UsageState::open(&data_dir));
             startup_trace::mark("state_managed");
 
             let handle = app.handle().clone();

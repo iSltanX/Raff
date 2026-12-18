@@ -61,6 +61,9 @@
       <button type="button" class="segment" data-filter="image" role="tab" aria-selected="false" aria-controls="list" tabindex="-1" data-i18n="panel.filter.image"></button>
       <button type="button" class="segment" data-filter="pinned" role="tab" aria-selected="false" aria-controls="list" tabindex="-1" data-i18n="panel.filter.pinned"></button>
     </div>
+    <!-- «الأكثر استخدامًا» (4.2): added to the filters only while the section
+         is turned on in Settings (panel/usage.js). -->
+    <template id="used-segment"><button type="button" class="segment" data-filter="used" role="tab" aria-selected="false" aria-controls="list" tabindex="-1" data-i18n="usage.tab" data-i18n-attrs="title=usage.title;aria-label=usage.title"></button></template>
 
     <!-- Figma Panel Status Strip 283:402: shown only while رفّ is not saving.
          Not a live region: its words are said through the two below. -->
