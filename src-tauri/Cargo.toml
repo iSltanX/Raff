@@ -73,6 +73,20 @@ objc2-app-kit = { version = "0.3", features = [
     "NSWorkspace",
     "NSRunningApplication",
 ] }
+# اشتقاق Argon2id وختم XChaCha20-Poly1305 للنسخ الاحتياطية (backup_crypto.rs)،
+# من RustCrypto. الميزات الافتراضية مطفأة: العشوائية من getrandom الموجود أصلًا.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+# محو الذاكرة بعد الاستعمال في backup_crypto.rs. موجود أصلًا عبر rustls.
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
+
+# Argon2 at 64 MiB is a fraction of a second optimised and many seconds not:
+# the backup's own tests run it, so these few crates are optimised in tests too.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1

@@ -171,6 +171,23 @@ impl TransformsState {
         self.list.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Reads, changes and writes the list under one hold of its lock, so a
+    /// save in between is not lost (5.3's import merges this way). Writes
+    /// only when `change` changed it.
+    pub fn update<T>(
+        &self,
+        change: impl FnOnce(&[Definition]) -> (Vec<Definition>, T),
+    ) -> Result<T, String> {
+        let mut held = self.list.lock().unwrap_or_else(|e| e.into_inner());
+        let (next, out) = change(&held);
+        let next = validate(next)?;
+        if next != *held {
+            write(&self.dir, &next)?;
+            *held = next;
+        }
+        Ok(out)
+    }
+
     /// Checks `list`, writes it, and only then holds it.
     pub fn replace(&self, list: Vec<Definition>) -> Result<Vec<Definition>, String> {
         let list = validate(list)?;

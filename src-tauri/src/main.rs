@@ -6,6 +6,7 @@
 
 mod access;
 mod backup;
+mod backup_crypto;
 mod capture_policy;
 mod chord;
 mod collect;
@@ -345,6 +346,8 @@ fn main() {
             backup::export_backup,
             backup::import_backup,
             backup::inspect_backup,
+            backup::unlock_backup,
+            backup::discard_backup,
             commands::clear_learning,
             commands::learning_summary,
             commands::update_settings,
@@ -422,6 +425,10 @@ fn main() {
                 // A report is forgotten with its window: the frozen payload, its
                 // key and the image never outlive what the user was looking at.
                 tauri::WindowEvent::Destroyed if window.label() == "report" => report::reset(),
+                // An opened backup goes, wiped, with the Settings that showed it (5.3).
+                tauri::WindowEvent::Destroyed if window.label() == "settings" => {
+                    backup::forget_pending()
+                }
                 // Closing the welcome is an answer too: it does not come back on
                 // every launch. «تم» marks it the same way, before closing.
                 tauri::WindowEvent::Destroyed if window.label() == "firstrun" => {
