@@ -1,28 +1,22 @@
 <!doctype html>
 <!--
-  The DMG window background — رفّ's installer, 660 × 400 pt (option A
-  «في موضع الشدّة», approved by Sultan 2026-12-02).
+  The DMG window background — رفّ's installer, 660 × 400 pt, as on the approved
+  board (docs/brand/board.html, 18/12/2026).
   Design source only: `npm run dmg:background` renders it (1× and 2×) and
   packs background.tiff, which scripts/dmg-layout.mjs puts in the DMG.
   Colours, fonts and the word come from the app itself (src/).
 
-  The idea: the word «رفّ» without its shadda, and Finder draws the real
-  Raff.app in the shadda's place — the shadda is the copy mark, and the app
-  is what copies. The word is the app's own mark-base.svg (the optical
-  master, 26 × 16.12 units), at 14 pt a unit. At icon size 128 the plate is
-  103 pt, so it rests on the faa's plank (y 9.12) in the middle of the cup
-  between the tail (x 5) and the head (x 12.88), 3.66 pt clear of each
-  (dmg-layout.mjs: ICON_SIZE, ICON_CENTRES). Applications sits to the left on
-  the same line, and the drag runs right to left from just left of the faa's
-  tail.
+  The word «رفّ» sits at the top, quiet, as decoration. Finder draws Raff.app
+  on the left and the Applications link on the right (dmg-layout.mjs), with an
+  arrow between them, and the instruction under them in both languages. The
+  Gatekeeper line keeps what a first launch may need.
 
   Light only: Finder takes one background picture, never one per appearance,
   and draws such a window light with dark labels even in Dark Mode (seen in
   Finder on macOS 27, 2026-10-22). Finder also draws a soft shadow round
   every icon, so the window is a step darker than the icon's light plate
-  (--brand-ground, neutral 200, 1.39:1) and the plate stands out by its own
-  colour, not by that shadow (Sultan, 2026-12-02). The word is a step darker
-  again (--brand-tone, neutral 300), and a dark label reads on both.
+  (--brand-ground, neutral 200, 1.39:1). The word and the arrow are a step
+  darker again (--brand-tone, neutral 300), and a dark label reads on both.
 -->
 <html lang="ar" dir="rtl" data-appearance="light">
 <head>
@@ -39,43 +33,32 @@
   }
   .abs { position: absolute; }
 
-  /* The word, 14 pt a unit: Raff.app's centre (371, 186) is the cup's middle
-     (x 8.94) and its plate's bottom (186 + 51.5) the plank's top (y 9.12). */
-  .word { left: 245.84px; top: 109.82px; width: 364px; height: 225.68px;
-    background: var(--brand-tone);
-    -webkit-mask: url('../../src/assets/brand/mark-base.svg') 0 0 / 100% 100% no-repeat;
-    mask: url('../../src/assets/brand/mark-base.svg') 0 0 / 100% 100% no-repeat;
-  }
+  /* The word, 54 pt tall: the app's two masks, both in one quiet tone. */
+  .word { left: 286.79px; top: 34px; width: 86.43px; height: 54px; }
+  .word span { position: absolute; inset: 0; background: var(--brand-tone);
+    -webkit-mask: var(--mask) 0 0 / 100% 100% no-repeat;
+    mask: var(--mask) 0 0 / 100% 100% no-repeat; }
+  .word .word-base { --mask: url('../../src/assets/brand/mark-base.svg'); }
+  .word .word-shadda { --mask: url('../../src/assets/brand/mark-card.svg'); }
 
-  /* The drag, right to left at the icons' centre line: five dots that stop
-     before the faa's tail, and a chevron whose round tip (x 0.5 of its box)
-     clears the folder art, which ends about 58.7 pt right of its centre at
-     icon size 128. */
-  .dot { top: 184px; width: 4px; height: 4px; border-radius: 50%; background: var(--brand-accent); }
-  .chevron { left: 185px; top: 178px; width: 10px; height: 16px; }
+  /* The drag, left to right at the icons' centre line. */
+  .shaft { left: 268px; top: 195px; width: 116px; height: 2px; background: var(--brand-tone); }
+  .head { left: 382px; top: 189px; width: 0; height: 0; border-block: 7px solid transparent; border-left: 10px solid var(--brand-tone); }
 
   .line { left: 40px; width: 580px; text-align: center; }
-  .instruction { top: 40px; font: 700 22px/34px var(--font-heading); color: var(--ink); }
-  .instruction-en { top: 78px; direction: ltr; font: 500 12px/16px var(--font-latin); color: var(--ink-2); }
+  .instruction { top: 318px; font: 400 13px/20px var(--font-ar); color: var(--ink-2); }
+  .instruction .en { font-family: var(--font-latin); }
   .gatekeeper { top: 356px; font: 400 11.5px/18px var(--font-ar); color: var(--ink-2); }
   bdi { font-family: var(--font-latin); }
 </style>
 </head>
 <body>
-  <div class="abs line instruction">اسحب رفّ إلى التطبيقات</div>
-  <div class="abs line instruction-en">Drag Raff to Applications</div>
+  <div class="abs word"><span class="word-base"></span><span class="word-shadda"></span></div>
 
-  <div class="abs word"></div>
+  <div class="abs shaft"></div>
+  <div class="abs head"></div>
 
-  <div class="abs dot" style="left: 235px"></div>
-  <div class="abs dot" style="left: 226px"></div>
-  <div class="abs dot" style="left: 217px"></div>
-  <div class="abs dot" style="left: 208px"></div>
-  <div class="abs dot" style="left: 199px"></div>
-  <svg class="abs chevron" viewBox="0 0 10 16" aria-hidden="true">
-    <path d="M8.5 1.5L2 8L8.5 14.5" fill="none" style="stroke: var(--brand-accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>
-
+  <div class="abs line instruction">اسحب رفّ إلى «التطبيقات» · <bdi class="en">Drag Raff to Applications</bdi></div>
   <div class="abs line gatekeeper">إن نبّهك <bdi>macOS</bdi> أول مرة: الإعدادات ← الخصوصية والأمن ← «افتح على أي حال»</div>
 </body>
 </html>

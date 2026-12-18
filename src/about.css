@@ -42,10 +42,17 @@ body {
 }
 
 .app-name {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: 700;
-  line-height: var(--line-display);
+  display: grid;
+  justify-items: center;
+  margin: 0 0 var(--space-4);
+}
+
+.about-word {
+  height: 32px;
+}
+
+:root[lang='en'] .about-word {
+  height: 24px;
 }
 
 .tagline {

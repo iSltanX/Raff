@@ -17,7 +17,7 @@ body {
   padding: var(--space-32) 0 0;
 }
 
-/* ─── Splash: the mark (the word «رفّ» itself) and its line — under the
+/* ─── Splash: the word, in the interface language, and its line — under the
    native title bar ──── */
 
 .splash {
@@ -42,22 +42,14 @@ body {
   pointer-events: none;
 }
 
-.mark {
-  position: relative;
-  display: block;
-  flex: none;
-}
-
-.mark .mark-base,
-.mark .mark-card {
-  position: absolute;
-  inset: 0;
-}
-
 .splash-mark {
-  /* 9 px a unit of the mark's 26 × 16.12 frame. */
-  width: 234px;
-  height: 145px;
+  height: 112px;
+}
+
+/* The two words have different proportions; these heights give them about the
+   same width. */
+:root[lang='en'] .splash-mark {
+  height: 65px;
 }
 
 .splash-tagline {

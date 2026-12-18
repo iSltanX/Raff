@@ -25,12 +25,9 @@ export const BACKGROUND = path.join(project, 'src-tauri/dmg/background.tiff');
 export const VOLUME_ICON = path.join(project, 'src-tauri/icons/icon.icns');
 /** The background's size in points; the window shows exactly this. */
 export const WINDOW = { width: 660, height: 400 };
-/** Icon centres (option A «في موضع الشدّة», 2026-12-02). At ICON_SIZE 128 the
- *  icon's plate is 128 × 824/1024 = 103 pt, which background.html seats in the
- *  shadda's place of the word: on the faa's plank, in the middle of the cup
- *  between its tail and its head. The drag runs right to left, to Applications
- *  on the same line. */
-export const ICON_CENTRES = { 'Raff.app': [371, 186], Applications: [118, 186] };
+/** Icon centres, as on the approved board (18/12/2026): Raff on the left,
+ *  Applications on the right, on one line under the word. */
+export const ICON_CENTRES = { 'Raff.app': [174, 196], Applications: [486, 196] };
 export const ICON_SIZE = 128;
 export const TEXT_SIZE = 14;
 /** Finder's window bounds include its title bar: 32 pt on macOS 26 and 27
