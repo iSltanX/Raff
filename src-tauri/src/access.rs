@@ -35,6 +35,8 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("get_item_text", &["panel"]),
     ("paste_text", &["panel"]),
     ("copy_text", &["panel"]),
+    // «استخرج النص» (feature 09): one picture, read on request.
+    ("ocr_item", &["panel"]),
     // Preferences and what they reach.
     ("get_settings", &["settings", "firstrun", "about"]),
     ("update_settings", &["panel", "settings", "firstrun"]),
@@ -229,7 +231,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 9] = [
+        const SOURCES: [&str; 10] = [
             include_str!("commands.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
@@ -239,6 +241,7 @@ mod tests {
             include_str!("rack_session.rs"),
             include_str!("switcher.rs"),
             include_str!("consent.rs"),
+            include_str!("ocr.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

@@ -318,6 +318,7 @@ fn main() {
             commands::get_item_text,
             commands::paste_text,
             commands::copy_text,
+            ocr::ocr_item,
             commands::toggle_pin,
             commands::reorder_pinned,
             commands::set_label,

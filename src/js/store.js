@@ -44,6 +44,8 @@ export const api = {
   getItemText: (id) => invoke('get_item_text', { id }),
   pasteText: (text, { plain = false } = {}) => invoke('paste_text', { text, options: { plain } }),
   copyText: (text) => invoke('copy_text', { text }),
+  // «استخرج النص» (feature 09): `{ text, arabic }` for one picture.
+  ocrItem: (id) => invoke('ocr_item', { id }),
   togglePin: (id, isPinned) => invoke('toggle_pin', { id, isPinned }),
   reorderPinned: (ids) => invoke('reorder_pinned', { ids }),
   // A pinned item's name (IMP-07); null or blank clears it.
