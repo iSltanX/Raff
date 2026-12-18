@@ -26,6 +26,21 @@ function focusable(el) {
   return Boolean(el && el.isConnected && typeof el.focus === 'function' && !el.disabled && !el.hidden);
 }
 
+/** Tab inside a modal sheet (`aria-modal`): round its own controls, both
+ *  ways, never out to the list behind it. */
+export function trapTab(e, root) {
+  if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey) return;
+  const all = [...root.querySelectorAll('button, input, select, textarea, [tabindex]')].filter(
+    // A radio group is one stop, on its chosen one; the arrows move in it.
+    (el) => !el.disabled && el.tabIndex >= 0 && !el.closest('[hidden]') && !(el.type === 'radio' && !el.checked)
+  );
+  if (!all.length) return;
+  e.preventDefault();
+  const at = all.indexOf(e.target);
+  const next = at < 0 ? (e.shiftKey ? all.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + all.length) % all.length;
+  all[next].focus();
+}
+
 /**
  * Shows `el` over the panel and returns its handle.
  *
