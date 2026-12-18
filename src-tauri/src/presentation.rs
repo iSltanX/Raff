@@ -138,6 +138,8 @@ mod tests {
     fn every_outlet_asks_whether_it_is_presenting() {
         let hud = include_str!("hud.rs");
         assert!(hud.contains("message_for(&event, named, crate::presentation::active())"));
+        let switcher = include_str!("switcher.rs");
+        assert!(switcher.contains("card_for(view, presenting)"));
         let tray = include_str!("tray.rs");
         assert!(tray.contains("sel!(togglePresentation:)"));
         assert!(tray.contains("crate::presentation::active()"));
