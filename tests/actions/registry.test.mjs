@@ -70,7 +70,7 @@ test('what applies is shown by group, then as registered; one that throws does n
   registerAction({ id: 'never', group: 'item', label: 'x', applies: () => false, run() {} });
   registerAction({ id: 'broken', group: 'item', label: 'x', applies: () => { throw new Error('no'); }, run() {} });
   registerAction({ id: 'area', group: 'tools', label: 'x', run() {} });
-  assert.deepEqual(ids(actionContext()), ['first', 'second', 'late', 'area']);
+  assert.deepEqual(ids(actionContext()), ['first', 'area', 'second', 'late'], 'the type tools sit above the item’s own');
   assert.deepEqual(listActions({ group: 'item' }).map((a) => a.id), ['second', 'never', 'broken']);
 });
 

@@ -16,16 +16,29 @@
 // - `keys`   optional `{ label: '⌘C', aria: 'Meta+C' }`, shown beside it.
 // - `meta`   optional, for the action's own row (a transform's example).
 //
-// `ctx` (`actionContext`) carries the items selected, as an array — one
-// today; 3.1 brings more — their types, and the preview's selected text if
-// there is one.
+// `ctx` (`actionContext`) carries the items selected, as an array, their
+// types, the preview's selected text if there is one, and what was decided
+// about them (`asText`, `textsOnly`; 5.2). `run` may answer `{ reopen: ctx }`
+// and the menu opens again on it.
 
 import { t } from '../i18n.js';
 
 const actions = new Map();
 
 /** Groups in the order the menu shows them; an unknown group comes last. */
-export const GROUP_ORDER = Object.freeze(['paste', 'item', 'transform']);
+export const GROUP_ORDER = Object.freeze([
+  'choose',
+  'paste',
+  'tools',
+  'item',
+  'transform',
+  'compose',
+  'transforms',
+  'templates',
+  'read',
+  'privacy',
+  'usage',
+]);
 
 function check(def) {
   if (!def || typeof def !== 'object') throw new TypeError('registerAction: an action is an object');
@@ -111,13 +124,15 @@ export async function runAction(action, ctx) {
  * The context an action runs on: the items selected (an array), their
  * types, and the text selected in the preview, if any.
  */
-export function actionContext({ items = [], selection = null } = {}) {
+export function actionContext({ items = [], selection = null, asText = false, textsOnly = false } = {}) {
   const list = items.filter(Boolean);
   return Object.freeze({
     items: Object.freeze([...list]),
     types: Object.freeze(list.map((item) => item.type)),
     item: list.length === 1 ? list[0] : null,
     selection: typeof selection === 'string' && selection.length > 0 ? selection : null,
+    asText,
+    textsOnly,
   });
 }
 

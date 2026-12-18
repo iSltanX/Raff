@@ -49,5 +49,7 @@
   "tools.path.parent": "المجلد",
   "tools.path.ext": "الامتداد",
   "tools.path.noExt": "لا امتداد.",
-  "tools.path.local": "مأخوذ من النص وحده دون فتح الملف."
+  "tools.path.local": "مأخوذ من النص وحده دون فتح الملف.",
+  "tools.send": "أرسل إلى طابور",
+  "tools.ocr.unread": "عناصر تعذّرت قراءتها: {count}. ليست في النص أدناه."
 }

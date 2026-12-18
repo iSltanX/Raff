@@ -49,5 +49,7 @@
   "tools.path.parent": "Folder",
   "tools.path.ext": "Extension",
   "tools.path.noExt": "No extension.",
-  "tools.path.local": "Taken from the text alone; the file was not opened."
+  "tools.path.local": "Taken from the text alone; the file was not opened.",
+  "tools.send": "Send to a Queue",
+  "tools.ocr.unread": "Items that could not be read: {count}. They are not in the text below."
 }

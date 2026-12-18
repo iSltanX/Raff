@@ -4,6 +4,7 @@
 // so it can never take the panel down with it.
 
 import { registry } from './registry.js';
+import { bindSelection, registerSelectionActions } from './selection.js';
 import { register as tools } from '../tools/index.js';
 import { register as transforms } from '../transforms/index.js';
 import { register as templates } from '../templates/index.js';
@@ -23,5 +24,23 @@ export function registerAreas(target = registry) {
     } catch (err) {
       console.error(`raff: the ${name} area did not register`, err);
     }
+  }
+  registerSelectionActions(target);
+  if (typeof document !== 'undefined') void bindPanel();
+}
+
+/** The panel's picks and queues, for the menu's selection (5.2). Loaded here,
+ *  not imported above: these need the page. */
+async function bindPanel() {
+  try {
+    const [list, send] = await Promise.all([import('../panel/list.js'), import('../tools/send.js')]);
+    bindSelection({
+      pickedItems: list.pickedItems,
+      canSend: send.canSend,
+      send: send.sendItems,
+      ocrSelection: async (items) => (await import('../tools/view.js')).ocrSelection(items),
+    });
+  } catch (err) {
+    console.error('raff: the actions menu could not reach the panel', err);
   }
 }

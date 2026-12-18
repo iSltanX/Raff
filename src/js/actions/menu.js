@@ -11,6 +11,7 @@
 
 import { t } from '../i18n.js';
 import { applicableActions, appliesTo, labelOf, listActions } from './registry.js';
+import { expandSelection, holdUntilChosen, selectionNote } from './selection.js';
 import { openOverlay, placeNear } from '../panel/overlay.js';
 
 /** The transform group's own words, as phase 10 drew it. */
@@ -107,8 +108,9 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
     const words = MODES[kind];
     title.textContent = t(words.title);
     if (note) {
-      note.hidden = !words.note;
-      note.textContent = words.note ? t(words.note) : '';
+      const said = kind === 'all' && ctx ? selectionNote(ctx) : words.note && t(words.note);
+      note.hidden = !said;
+      note.textContent = said || '';
     }
     const last = Math.min(entries.length, 9);
     const range = last > 1 ? `1–${last}` : '1';
@@ -131,7 +133,18 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
       fillItem(entry);
       entry.el.setAttribute('aria-disabled', String(!entry.enabled));
     }
-    menu.replaceChildren(...entries.map((entry) => entry.el));
+    const nodes = [];
+    entries.forEach((entry, i) => {
+      // A line between one group and the next, where the menu shows several.
+      if (kind === 'all' && i > 0 && entry.action.group !== entries[i - 1].action.group) {
+        const line = doc.createElement('hr');
+        line.className = 'transform-sep';
+        line.setAttribute('role', 'separator');
+        nodes.push(line);
+      }
+      nodes.push(entry.el);
+    });
+    menu.replaceChildren(...nodes);
     fillChrome(kind);
   }
 
@@ -141,16 +154,30 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
     for (const entry of entries) entry.el.removeAttribute('aria-disabled');
   }
 
+  const entriesFor = (context, kind) =>
+    kind === 'transform'
+      ? listActions({ group: 'transform' }).map((action) => ({ action, on: appliesTo(action, context) }))
+      : holdUntilChosen(applicableActions(context), context).map((action) => ({ action, on: true }));
+
+  /** The same menu, where it stands, on another selection. */
+  function refresh(next) {
+    const list = entriesFor(next, mode);
+    if (!list.some((entry) => entry.on)) return close();
+    ctx = next;
+    draw(list, mode);
+    place();
+    setActive(entries.findIndex((entry) => entry.enabled));
+  }
+
   /**
    * Opens the menu on `context`: `kind` 'transform' (the group, dimmed in
    * place) or 'all' (what applies, alone). False when nothing would run.
    */
   function open(context, kind = 'all') {
     if (overlay) close({ refocus: false });
-    const list =
-      kind === 'transform'
-        ? listActions({ group: 'transform' }).map((action) => ({ action, on: appliesTo(action, context) }))
-        : applicableActions(context).map((action) => ({ action, on: true }));
+    // ⌃⏎ stays on the one item; the whole menu takes what is picked.
+    if (kind === 'all') context = expandSelection(context);
+    const list = entriesFor(context, kind);
     if (!list.some((entry) => entry.on)) return false;
     ctx = context;
     mode = kind;
@@ -183,7 +210,8 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
 
   function place() {
     if (!overlay) return;
-    placeNear(pop, { frame: host.frame, anchor: host.anchorFor(ctx), boundary: host.boundary, gap: 4 });
+    const near = ctx.item ? ctx : { ...ctx, item: ctx.items[0] };
+    placeNear(pop, { frame: host.frame, anchor: host.anchorFor(near), boundary: host.boundary, gap: 4 });
   }
 
   /** Runs entry `index`, closing the menu first. A paste still answering
@@ -196,6 +224,8 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
     close();
     Promise.resolve()
       .then(() => action.run(context))
+      // A choice made in the menu: it opens again on what was chosen.
+      .then((result) => result?.reopen && open(result.reopen, 'all'))
       .catch((err) => host.onError?.(err));
   }
 
@@ -255,8 +285,12 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
     /** After a render: closed if its items are gone, beside them if not. */
     sync(stillThere) {
       if (!overlay) return;
-      if (!ctx.items.every((item) => stillThere(item.id))) close();
-      else place();
+      if (!ctx.items.every((item) => stillThere(item.id))) return close();
+      // What is picked changed under it: the commands follow.
+      const next = mode === 'all' ? expandSelection(ctx) : ctx;
+      const same = next.items.length === ctx.items.length && next.items.every((item, i) => item.id === ctx.items[i].id);
+      if (same) place();
+      else refresh(next);
     },
     /** The language changed: every word again. */
     relabel() {

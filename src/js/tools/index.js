@@ -23,7 +23,7 @@ export function register(registry) {
       id,
       group: 'tools',
       label,
-      applies: (ctx) => toolsFor(ctx?.item).has(tool),
+      applies: (ctx) => toolsFor(ctx?.item, { asText: ctx?.asText }).has(tool),
       run: async (ctx) => (await import('./view.js')).runTool(id, ctx.item),
     });
   }

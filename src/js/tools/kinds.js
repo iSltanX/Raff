@@ -12,7 +12,8 @@ export const CUT_AT = 1000;
 
 export const isCut = (text) => [...text].length >= CUT_AT;
 
-export function toolsFor(item) {
+/** `asText`: the user said to treat it as text, so only what any text gets. */
+export function toolsFor(item, { asText = false } = {}) {
   const out = new Set();
   if (!item) return out;
   if (item.type === 'image') return out.add('ocr');
@@ -21,8 +22,10 @@ export function toolsFor(item) {
     if (/^\s*[[{]/u.test(text)) out.add('json');
     return out.add('extract');
   }
-  if (parseColor(text)) out.add('color');
-  else if (analyzeLink(text)) out.add('link');
+  if (!asText && parseColor(text)) out.add('color');
+  else if (asText) {
+    if (extractValues(text).some((entry) => entry.value !== text.trim())) out.add('extract');
+  } else if (analyzeLink(text)) out.add('link');
   else if (isJson(text)) out.add('json');
   else if (parsePath(text)) out.add('path');
   else if (extractValues(text).some((entry) => entry.value !== text.trim())) out.add('extract');
