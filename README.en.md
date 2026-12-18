@@ -186,6 +186,14 @@ If VoiceOver is on, the Racks tab warns you, since <kbd>⌃</kbd><kbd>⌥</kbd> 
 
 ## Install
 
+### Homebrew
+
+```sh
+brew install --cask isltanx/tap/raff
+```
+
+### Manual install
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/install-dmg-dark.png">
   <img src="docs/assets/readme/install-dmg-light.png" width="560" alt="Raff’s installer window: the Raff icon, an arrow to the Applications folder and the line “Drag Raff to Applications”.">
@@ -327,7 +335,7 @@ Raff includes open-source libraries and fonts, each under its own licence; their
 
 **Designed & developed by Sultan** · تصميم وتطوير: سلطان
 
-[bysltan.com](https://www.bysltan.com) · [S@BySltan.com](mailto:S@BySltan.com)
+[bysltan.com](https://www.bysltan.com) · [iSultanBy@gmail.com](mailto:iSultanBy@gmail.com)
 
 From the same maker<br>
 macOS apps: [Baddel](https://github.com/iSltanX/Baddel) · [Luma](https://github.com/iSltanX/Luma) · [naffith](https://github.com/iSltanX/naffith)<br>
