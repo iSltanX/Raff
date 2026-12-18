@@ -157,7 +157,7 @@ test('settings: «الرفّ المقفل» في تبويب «الرفوف»', a
     el.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   };
 
-  await t.test('«مقفل» خيار رابع حيث يقدر الجهاز عليه', () => {
+  await t.test('«مقفل» خيار خامس حيث يقدر الجهاز عليه', () => {
     const select = byId('rack-2-kind');
     assert.deepEqual(
       [...select.options].map((o) => [o.value, o.textContent]),
@@ -165,6 +165,7 @@ test('settings: «الرفّ المقفل» في تبويب «الرفوف»', a
         ['normal', 'عادي'],
         ['queue', 'طابور'],
         ['temporary', 'مؤقت'],
+        ['temporaryQueue', 'طابور مؤقت'],
         ['locked', 'مقفل'],
       ]
     );
@@ -261,6 +262,6 @@ test('settings: جهاز بلا Secure Enclave لا يُعرض فيه «مقفل
   const { dom } = await mount({ available: false, kinds: ['normal', 'normal', 'normal'] }, 'racks-locked-none');
   const doc = dom.window.document;
   const values = [...doc.getElementById('rack-1-kind').options].map((o) => o.value);
-  assert.deepEqual(values, ['normal', 'queue', 'temporary']);
+  assert.deepEqual(values, ['normal', 'queue', 'temporary', 'temporaryQueue']);
   assert.equal(doc.getElementById('locked-confirm-row').hidden, true);
 });

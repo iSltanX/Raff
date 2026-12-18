@@ -75,6 +75,12 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // الفتح» are in Settings alone.
     ("seal_onto_rack", &["settings"]),
     ("set_locked_confirm", &["settings"]),
+    // A queue's values, managed, and a batch split into one (3.2): the
+    // panel alone shows and changes them.
+    ("get_queue", &["panel"]),
+    ("get_queue_text", &["panel"]),
+    ("edit_queue", &["panel"]),
+    ("add_to_queue", &["panel"]),
     ("check_hotkey", &["settings"]),
     // The racks' switcher (المرحلة ١٣): its keys, from its own page alone.
     ("switcher_key", &["switcher"]),
@@ -229,7 +235,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 9] = [
+        const SOURCES: [&str; 10] = [
             include_str!("commands.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
@@ -239,6 +245,7 @@ mod tests {
             include_str!("rack_session.rs"),
             include_str!("switcher.rs"),
             include_str!("consent.rs"),
+            include_str!("rack_queue.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

@@ -39,14 +39,41 @@ let rackLockedAvailable = false;
 let rackShortcutsOff = new Set();
 
 /** «الرفّ 2» / “Rack 2”: a rack's name, its number in 123 digits. */
-export const rackName = (n) => t('settings.racks.name', { n: formatNumber(n) });
+export const rackName = (n) => {
+  const racks = state.settings?.racks ?? {};
+  const title = [rackLabelPart(racks.symbols, n), rackLabelPart(racks.names, n)].filter(Boolean).join(' ');
+  return t('settings.racks.name', { n: title ? t('racks.label', { n: formatNumber(n), name: title }) : formatNumber(n) });
+};
 
 /** Rack `n`'s kind as saved: normal where none is. */
 const rackKindOf = (n) => {
   const kind = racksOf(state.settings).kinds[n - 1];
-  return kind === 'queue' || kind === 'temporary' || kind === 'locked' ? kind : 'normal';
+  return RACK_KINDS.includes(kind) || kind === 'locked' ? kind : 'normal';
 };
-const RACK_KINDS = ['normal', 'queue', 'temporary'];
+const RACK_KINDS = ['normal', 'queue', 'temporary', 'temporaryQueue'];
+/** A kind's words: 3.2's own kind is in the racks' namespace. */
+const kindWords = (kind) => t(kind === 'temporaryQueue' ? 'racks.settings.kind.temporaryQueue' : `settings.racks.kind.${kind}`);
+const kindNoteWords = (kind) =>
+  t(kind === 'temporaryQueue' ? 'racks.settings.kindNote.temporaryQueue' : `settings.racks.kindNote.${kind}`);
+/** The longest name and symbol Rust keeps (`RACK_NAME_MAX`, `RACK_SYMBOL_MAX`),
+ *  counted in characters as Rust counts them. */
+export const RACK_NAME_MAX = 40;
+export const RACK_SYMBOL_MAX = 8;
+const chars = (text) => [...String(text ?? '')].length;
+/** Rack `n`'s saved name or symbol (3.2), '' where it has none. */
+const rackLabelPart = (list, n) => (typeof list?.[n - 1] === 'string' ? list[n - 1].trim() : '');
+/** All nine racks' names (or symbols) as they stand, rack `n`'s replaced. */
+export function labelsWith(list, n, value) {
+  const next = Array.from({ length: MAX_RACKS }, (_, i) => rackLabelPart(list, i + 1));
+  next[n - 1] = String(value ?? '').trim();
+  return next.some(Boolean) ? next : [];
+}
+/** All nine racks' «كرّر الطابور» as they stand, rack `n`'s replaced. */
+export function loopsWith(list, n, on) {
+  const next = Array.from({ length: MAX_RACKS }, (_, i) => list?.[i] === true);
+  next[n - 1] = on === true;
+  return next.some(Boolean) ? next : [];
+}
 /** A locked rack that cannot open here: why, as Rust decides it (`sealState`). */
 const LOCKED_AWAY = {
   otherDevice: 'settings.racks.lockedAway.otherDevice',
@@ -157,6 +184,69 @@ function rackCard(n) {
   kindWrap.append(kindSelect);
   kindGroup.append(kindName, kindWrap);
   keys.append(kindGroup);
+  // Its name and symbol (3.2): saved when the field is left or Return is
+  // pressed; an empty name gives the number back.
+  const labelFields = {};
+  for (const which of ['name', 'symbol']) {
+    const group = document.createElement('div');
+    group.className = `rack-key rack-${which}-field`;
+    const caption = document.createElement('span');
+    caption.className = 'rack-key-label';
+    caption.setAttribute('aria-hidden', 'true');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = `text-input rack-${which}-input`;
+    input.id = id(which);
+    input.dir = 'auto';
+    input.spellcheck = false;
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('aria-describedby', `${id('name-hint')} ${id('status')}`);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        void saveRackLabel(n, which);
+      }
+    });
+    input.addEventListener('change', () => void saveRackLabel(n, which));
+    group.append(caption, input);
+    keys.append(group);
+    labelFields[which] = { caption, input };
+  }
+  const nameHint = document.createElement('p');
+  nameHint.className = 'rack-kind-note rack-name-hint';
+  nameHint.id = id('name-hint');
+  nameHint.dir = 'auto';
+  // «كرّر الطابور» (3.2): a queue's own switch.
+  const loopRow = document.createElement('div');
+  loopRow.className = 'row rack-loop-row';
+  loopRow.hidden = true;
+  const loop = document.createElement('button');
+  loop.type = 'button';
+  loop.className = 'switch rack-loop';
+  loop.id = id('loop');
+  loop.setAttribute('role', 'switch');
+  loop.setAttribute('aria-checked', 'false');
+  loop.setAttribute('aria-labelledby', id('loop-label'));
+  loop.setAttribute('aria-describedby', id('loop-sub'));
+  const knob = document.createElement('span');
+  knob.className = 'switch-knob';
+  loop.append(knob);
+  loop.addEventListener('click', () => {
+    const on = loop.getAttribute('aria-checked') !== 'true';
+    void save((current) => ({ racks: { loops: loopsWith(current?.racks?.loops, n, on) } }));
+  });
+  const loopLabel = document.createElement('div');
+  loopLabel.className = 'row-label';
+  const loopTitle = document.createElement('span');
+  loopTitle.className = 'label-title';
+  loopTitle.id = id('loop-label');
+  loopTitle.dir = 'auto';
+  const loopSub = document.createElement('span');
+  loopSub.className = 'label-sub';
+  loopSub.id = id('loop-sub');
+  loopSub.dir = 'auto';
+  loopLabel.append(loopTitle, loopSub);
+  loopRow.append(loop, loopLabel);
   const kindNote = document.createElement('p');
   kindNote.className = 'rack-kind-note';
   kindNote.id = id('kind-note');
@@ -206,7 +296,7 @@ function rackCard(n) {
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   status.setAttribute('aria-atomic', 'true');
-  body.append(keys, kindNote, secretRow, note, status);
+  body.append(keys, nameHint, kindNote, loopRow, secretRow, note, status);
 
   card.append(head, body);
   const parts = {
@@ -221,6 +311,12 @@ function rackCard(n) {
     kindName,
     kind: kindSelect,
     kindNote,
+    labelFields,
+    nameHint,
+    loopRow,
+    loop,
+    loopTitle,
+    loopSub,
     secretRow,
     secret,
     seal,
@@ -239,7 +335,17 @@ function labelRackCard(n, parts) {
   for (const kind of ['paste', 'copy']) setText(parts.keyNames[kind], t(KIND_WORDS[kind].label));
   setText(parts.kindName, t('settings.racks.kind.label'));
   parts.kind.setAttribute('aria-label', t('settings.racks.kind.named', { rack: name }));
-  for (const option of parts.kind.options) setText(option, t(`settings.racks.kind.${option.value}`));
+  for (const option of parts.kind.options) setText(option, kindWords(option.value));
+  for (const which of ['name', 'symbol']) {
+    const { caption, input } = parts.labelFields[which];
+    setText(caption, t(`racks.settings.${which}`));
+    input.setAttribute('aria-label', t(`racks.settings.${which}Named`, { rack: t('settings.racks.name', { n: formatNumber(n) }) }));
+    input.setAttribute('placeholder', t(`racks.settings.${which}Placeholder`));
+  }
+  setText(parts.nameHint, t('racks.settings.nameHint'));
+  setText(parts.loopTitle, t('racks.settings.loop'));
+  setText(parts.loopSub, t('racks.settings.loopSub'));
+  parts.loop.setAttribute('aria-label', t('racks.settings.loopNamed', { rack: name }));
   parts.secret.setAttribute('placeholder', t('settings.racks.secret.placeholder'));
   parts.secret.setAttribute('aria-label', t('settings.racks.secret.label', { rack: name }));
   setText(parts.seal, t('settings.racks.seal.button'));
@@ -305,7 +411,7 @@ function drawRackCard(n) {
     meta.textContent = metaLine({ createdAt: item.placedAt, sourceApp: item.sourceApp ?? '' });
     parts.preview.replaceChildren(text, ' ', meta);
     // A queue's first, and how many follow it (المرحلة ١٣).
-    if (kind === 'queue' && rack.queued > 1) {
+    if ((kind === 'queue' || kind === 'temporaryQueue') && rack.queued > 1) {
       const more = document.createElement('span');
       more.className = 'rack-meta';
       more.textContent = t('settings.racks.queued', { count: formatNumber(rack.queued) });
@@ -328,7 +434,15 @@ function drawRackCard(n) {
     parts.secret.value = '';
     parts.seal.disabled = true;
   }
-  const kindNote = kind === 'normal' ? '' : t(`settings.racks.kindNote.${kind}`);
+  const kindNote = kind === 'normal' ? '' : kindNoteWords(kind);
+  // The name and symbol as saved, unless one is being typed.
+  for (const which of ['name', 'symbol']) {
+    const { input } = parts.labelFields[which];
+    const value = rackLabelPart(state.settings?.racks?.[`${which}s`], n);
+    if (input.ownerDocument.activeElement !== input && input.value !== value) input.value = value;
+  }
+  parts.loopRow.hidden = kind !== 'queue';
+  parts.loop.setAttribute('aria-checked', String(state.settings?.racks?.loops?.[n - 1] === true));
   parts.kindNote.hidden = !kindNote;
   setText(parts.kindNote, kindNote);
   parts.clear.disabled = !item;
@@ -450,7 +564,8 @@ function renderChordOff(off) {
 /** The temporary racks' time: its row shows while a rack in use is one. */
 function renderTemporaryMinutes(racks) {
   const row = el('racks-temp-row');
-  row.hidden = !Array.from({ length: racks.count }, (_, i) => racks.kinds[i]).includes('temporary');
+  const kinds = Array.from({ length: racks.count }, (_, i) => racks.kinds[i]);
+  row.hidden = !kinds.includes('temporary') && !kinds.includes('temporaryQueue');
   const select = el('racks-temp-minutes');
   const known = TEMPORARY_CHOICES.map(([minutes, key]) => [minutes, t(key)]);
   const choices = TEMPORARY_CHOICES.some(([minutes]) => minutes === racks.temporaryMinutes)
@@ -477,6 +592,24 @@ function renderLockedConfirm(racks) {
     'locked'
   );
   if (!switchingLockedConfirm) setChecked('locked-confirm-toggle', racks.lockedConfirm);
+}
+
+/** Rack `n`'s name or symbol, from its field (3.2): trimmed, held to what
+ *  Rust keeps, and saved; an empty one gives the number back. */
+async function saveRackLabel(n, which) {
+  const parts = rackCards.get(n);
+  if (!parts) return;
+  const input = parts.labelFields[which].input;
+  const value = input.value.trim();
+  const max = which === 'name' ? RACK_NAME_MAX : RACK_SYMBOL_MAX;
+  if (chars(value) > max) {
+    showRackStatus(n, t(which === 'name' ? 'racks.settings.nameTooLong' : 'racks.settings.symbolTooLong', { max }), 'error');
+    return;
+  }
+  const field = `${which}s`;
+  if (rackLabelPart(state.settings?.racks?.[field], n) === value) return;
+  showRackStatus(n, '');
+  await save((current) => ({ racks: { [field]: labelsWith(current?.racks?.[field], n, value) } }));
 }
 
 /** The secret field's text, sealed onto rack `n`. Out of the field before
@@ -719,6 +852,15 @@ let applyingVoiceOverKeys = false;
 
 /** Wires «الرفوف» in a new window: nothing kept from one before it. */
 export function mount() {
+  // 3.2: the card's name, symbol and repeat rows are styled with the racks'
+  // own sheet.
+  if (!document.getElementById('racks-css')) {
+    const link = document.createElement('link');
+    link.id = 'racks-css';
+    link.rel = 'stylesheet';
+    link.href = 'css/racks.css';
+    document.head.append(link);
+  }
   rackList = el('rack-list');
   racksCount = el('racks-count');
   rackCards.clear();

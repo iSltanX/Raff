@@ -38,5 +38,6 @@
     "few": "{n} عناصر",
     "many": "{n} عنصرًا",
     "other": "{n} عنصر"
-  }
+  },
+  "racks.loop.pasted": "من الرفّ {n} · {place} من {total} ↻"
 }

@@ -178,13 +178,14 @@ test('settings: «الرفوف» — الوتر، والأنواع، والمد�
     assert.equal(byId('chord-off').textContent, '');
   });
 
-  await t.test('بطاقة كل رفّ: قائمة «نوعه» بثلاثة خيارات، وقيمتها من الإعدادات', () => {
+  await t.test('بطاقة كل رفّ: قائمة «نوعه» بأربعة خيارات، وقيمتها من الإعدادات', () => {
     const select = byId('rack-2-kind');
     assert.equal(select.tagName, 'SELECT');
     assert.deepEqual([...select.options].map((o) => [o.value, o.textContent]), [
       ['normal', 'عادي'],
       ['queue', 'طابور'],
       ['temporary', 'مؤقت'],
+      ['temporaryQueue', 'طابور مؤقت'],
     ]);
     assert.equal(select.value, 'queue');
     assert.equal(byId('rack-1-kind').value, 'normal');

@@ -32,6 +32,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::locked_rack::{Error as LockError, Mode, Sealed, Secret};
 use crate::rack_disk;
 use crate::rack_locked::Vault;
+use crate::rack_queue::{is_queue, label_at, memory_only};
 use crate::storage::{ClipItem, ItemKind, RackKind, RackSettings, MAX_QUEUE, MAX_RACKS};
 use crate::AppState;
 
@@ -325,6 +326,16 @@ pub struct RackView {
     /// A locked rack holding something: `ok`, `otherDevice` or `damaged`,
     /// decided without the Secure Enclave; `null` for the others.
     pub seal_state: Option<&'static str>,
+    /// The rack's name and symbol (3.2), `null` where it has none: its
+    /// number and shortcuts stay what they were.
+    pub name: Option<String>,
+    pub symbol: Option<String>,
+    /// «كرّر الطابور» (3.2): a queue that goes back to its first.
+    pub looping: bool,
+    /// A repeating queue's place: the item the next paste sends, from 1.
+    pub position: Option<usize>,
+    /// «استعد آخر عنصر» has something to bring back.
+    pub can_restore: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -348,7 +359,7 @@ pub struct RacksPayload {
     pub locked_available: bool,
 }
 
-fn preview(text: &str) -> String {
+pub(crate) fn preview(text: &str) -> String {
     let max = crate::commands::PREVIEW_MAX_CHARS;
     let mut out: String = text.chars().take(max).collect();
     if text.chars().count() > max {
@@ -361,13 +372,13 @@ fn preview(text: &str) -> String {
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
 /// One thing on a rack, with the id that names it (and its picture's file).
-struct Entry {
-    id: String,
-    content: RackContent,
+pub(crate) struct Entry {
+    pub(crate) id: String,
+    pub(crate) content: RackContent,
 }
 
 impl Entry {
-    fn new(content: RackContent) -> Self {
+    pub(crate) fn new(content: RackContent) -> Self {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             content,
@@ -375,13 +386,49 @@ impl Entry {
     }
 }
 
-struct Slot {
-    kind: RackKind,
-    items: VecDeque<Entry>,
+pub(crate) struct Slot {
+    pub(crate) kind: RackKind,
+    pub(crate) items: VecDeque<Entry>,
     /// A temporary rack's end, while it holds something.
-    expires_at: Option<u64>,
+    pub(crate) expires_at: Option<u64>,
     /// A locked rack's content, sealed; its `items` stay empty.
     sealed: Option<SealedEntry>,
+    /// «كرّر الطابور» (3.2): the queue keeps its items and `cursor` names
+    /// the one the next paste sends.
+    pub(crate) looping: bool,
+    /// The next paste's item in a repeating queue; 0 in any other.
+    pub(crate) cursor: usize,
+    /// The last item a paste took off the queue, for «استعد آخر عنصر» —
+    /// once. In memory alone, and emptied with the rack (3.2).
+    pub(crate) last_out: Option<Entry>,
+    /// A repeating queue moved on since: «استعد» steps it back once.
+    pub(crate) stepped: bool,
+}
+
+impl Slot {
+    fn empty() -> Self {
+        Self {
+            kind: RackKind::Normal,
+            items: VecDeque::new(),
+            expires_at: None,
+            sealed: None,
+            looping: false,
+            cursor: 0,
+            last_out: None,
+            stepped: false,
+        }
+    }
+
+    /// The undo memory goes, and a repeating queue's place is its first
+    /// again — the items turned so the one it was on leads.
+    pub(crate) fn settle(&mut self) -> Option<Entry> {
+        if self.cursor > 0 && self.cursor < self.items.len() {
+            self.items.rotate_left(self.cursor);
+        }
+        self.cursor = 0;
+        self.stepped = false;
+        self.last_out.take()
+    }
 }
 
 /// A switch of «اطلب التأكيد قبل الفتح» the owner answered, its items moved
@@ -400,9 +447,11 @@ struct SealedEntry {
     placed_at: u64,
 }
 
-struct Inner {
-    slots: Vec<Slot>,
-    temporary_ms: u64,
+pub(crate) struct Inner {
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) temporary_ms: u64,
+    /// Rack N's name and symbol at N − 1 (3.2), as the settings have them.
+    pub(crate) labels: Vec<(Option<String>, Option<String>)>,
 }
 
 /// What the disk writer knows, under the disk lock.
@@ -451,15 +500,9 @@ impl RackStore {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(Inner {
-                slots: (0..MAX_RACKS)
-                    .map(|_| Slot {
-                        kind: RackKind::Normal,
-                        items: VecDeque::new(),
-                        expires_at: None,
-                        sealed: None,
-                    })
-                    .collect(),
+                slots: (0..MAX_RACKS).map(|_| Slot::empty()).collect(),
                 temporary_ms: u64::from(RackSettings::default().temporary_minutes) * 60_000,
+                labels: Vec::new(),
             }),
             disk: Mutex::new(Disk {
                 dir: None,
@@ -523,8 +566,11 @@ impl RackStore {
         {
             let mut inner = lock(&store.inner);
             inner.temporary_ms = u64::from(settings.temporary_minutes) * 60_000;
+            inner.labels = crate::rack_queue::labels_of(settings);
             for (i, slot) in inner.slots.iter_mut().enumerate() {
-                slot.kind = settings.kind_for(u8::try_from(i + 1).unwrap_or(u8::MAX));
+                let n = u8::try_from(i + 1).unwrap_or(u8::MAX);
+                slot.kind = settings.kind_for(n);
+                slot.looping = settings.loops_for(n);
             }
         }
         {
@@ -573,7 +619,7 @@ impl RackStore {
                 // index still holds for it is dropped, and written no more
                 // (RA-014).
                 let room = match slot.kind {
-                    RackKind::Temporary | RackKind::Locked => 0,
+                    RackKind::Temporary | RackKind::TemporaryQueue | RackKind::Locked => 0,
                     RackKind::Normal => 1,
                     RackKind::Queue => MAX_QUEUE,
                 };
@@ -608,16 +654,16 @@ impl RackStore {
         store
     }
 
-    fn slots(&self) -> MutexGuard<'_, Inner> {
+    pub(crate) fn slots(&self) -> MutexGuard<'_, Inner> {
         lock(&self.inner)
     }
 
     /// Rack `n` (from 1) as an index, or `None` past the racks there can be.
-    fn index(n: u8) -> Option<usize> {
+    pub(crate) fn index(n: u8) -> Option<usize> {
         (1..=MAX_RACKS).contains(&n).then(|| usize::from(n - 1))
     }
 
-    fn now(&self) -> u64 {
+    pub(crate) fn now(&self) -> u64 {
         (self.clock)()
     }
 
@@ -625,7 +671,7 @@ impl RackStore {
     /// the state is copied under the slots' lock at that moment and not
     /// before, so the later write always carries the later state. The temporary
     /// racks are not in it.
-    fn persist(&self) {
+    pub(crate) fn persist(&self) {
         if let Err(err) = self.write_now() {
             eprintln!("raff: {err}");
         }
@@ -653,7 +699,7 @@ impl RackStore {
                 .slots
                 .iter()
                 .enumerate()
-                .filter(|(_, slot)| slot.kind != RackKind::Temporary)
+                .filter(|(_, slot)| !memory_only(slot.kind))
                 .map(|(i, slot)| rack_disk::SnapRack {
                     n: u8::try_from(i + 1).unwrap_or(u8::MAX),
                     items: slot
@@ -700,7 +746,7 @@ impl RackStore {
         Ok(())
     }
 
-    fn nudge(&self) {
+    pub(crate) fn nudge(&self) {
         *lock(&self.signal.0) += 1;
         self.signal.1.notify_all();
     }
@@ -724,6 +770,14 @@ impl RackStore {
                     }
                     Vec::new()
                 }
+                // A temporary queue: its time starts again with each item.
+                RackKind::TemporaryQueue => {
+                    if slot.items.len() >= MAX_QUEUE {
+                        return Err(QUEUE_FULL);
+                    }
+                    slot.expires_at = Some(now.saturating_add(temporary_ms));
+                    Vec::new()
+                }
                 RackKind::Temporary => {
                     slot.expires_at = Some(now.saturating_add(temporary_ms));
                     slot.items.drain(..).collect()
@@ -735,7 +789,7 @@ impl RackStore {
         };
         // Overwritten outside the lock.
         drop(old);
-        if kind == RackKind::Temporary {
+        if memory_only(kind) {
             self.nudge();
         } else {
             self.persist();
@@ -804,7 +858,7 @@ impl RackStore {
     pub fn is_full(&self, n: u8) -> bool {
         Self::index(n).is_some_and(|i| {
             let slot = &self.slots().slots[i];
-            slot.kind == RackKind::Queue && slot.items.len() >= MAX_QUEUE
+            is_queue(slot.kind) && slot.items.len() >= MAX_QUEUE
         })
     }
 
@@ -816,33 +870,53 @@ impl RackStore {
     /// The same with the item's id, which `finish_paste` asks for.
     pub fn get_first(&self, n: u8) -> Option<(String, RackContent)> {
         let i = Self::index(n)?;
-        self.slots().slots[i]
-            .items
-            .front()
+        let inner = self.slots();
+        let slot = &inner.slots[i];
+        // A repeating queue sends the item its place names; any other rack
+        // its first (the place of any other is 0).
+        slot.items
+            .get(slot.cursor)
+            .or_else(|| slot.items.front())
             .map(|entry| (entry.id.clone(), entry.content.clone()))
     }
 
     /// A paste from rack `n` has sent its ⌘V. A queue lets go of its first
     /// item — if it is still `id`, so what was added meanwhile is not lost —
-    /// and answers how many are left; any other rack answers `None` and keeps
+    /// keeps it for «استعد آخر عنصر», and answers how many are left; a
+    /// repeating queue keeps them all and moves its place on, back to its
+    /// first after its last (3.2). Any other rack answers `None` and keeps
     /// what it holds.
     pub fn finish_paste(&self, n: u8, id: &str) -> Option<usize> {
         let i = Self::index(n)?;
-        let (removed, left) = {
+        let (replaced, left, kind, moved) = {
             let mut inner = self.slots();
             let slot = &mut inner.slots[i];
-            if slot.kind != RackKind::Queue {
+            if !is_queue(slot.kind) {
                 return None;
             }
-            let removed = if slot.items.front().is_some_and(|entry| entry.id == id) {
-                slot.items.pop_front()
+            if slot.looping {
+                if slot
+                    .items
+                    .get(slot.cursor)
+                    .is_some_and(|entry| entry.id == id)
+                {
+                    slot.cursor = (slot.cursor + 1) % slot.items.len();
+                    slot.stepped = true;
+                }
+                return Some(slot.items.len());
+            }
+            let replaced = if slot.items.front().is_some_and(|entry| entry.id == id) {
+                let out = slot.items.pop_front();
+                std::mem::replace(&mut slot.last_out, out)
             } else {
                 None
             };
-            (removed, slot.items.len())
+            let moved = slot.last_out.as_ref().is_some_and(|entry| entry.id == id);
+            (replaced, slot.items.len(), slot.kind, moved)
         };
-        if removed.is_some() {
-            drop(removed);
+        // The one kept before goes, overwritten outside the lock.
+        drop(replaced);
+        if moved && !memory_only(kind) {
             self.persist();
         }
         Some(left)
@@ -851,19 +925,22 @@ impl RackStore {
     /// «أفرغ»: rack `n` holds nothing after this — a queue loses all of it.
     pub fn clear(&self, n: u8) -> Result<(), &'static str> {
         let i = Self::index(n).ok_or(NO_SUCH_RACK)?;
-        let (old, kind, sealed): (Vec<Entry>, RackKind, Option<SealedEntry>) = {
+        let (old, kind, sealed, last): (Vec<Entry>, RackKind, Option<SealedEntry>, _) = {
             let mut inner = self.slots();
             let slot = &mut inner.slots[i];
             slot.expires_at = None;
+            let last = slot.settle();
             (
                 slot.items.drain(..).collect(),
                 slot.kind,
                 slot.sealed.take(),
+                last,
             )
         };
         let had = !old.is_empty() || sealed.is_some();
         drop(old);
-        if had && kind != RackKind::Temporary {
+        drop(last);
+        if had && !memory_only(kind) {
             self.persist();
         }
         Ok(())
@@ -887,11 +964,11 @@ impl RackStore {
         let mut gone = Vec::new();
         for slot in inner.slots.iter_mut().skip(usize::from(count)) {
             slot.expires_at = None;
-            if slot.kind != RackKind::Temporary && (!slot.items.is_empty() || slot.sealed.is_some())
-            {
+            if !memory_only(slot.kind) && (!slot.items.is_empty() || slot.sealed.is_some()) {
                 persistent = true;
             }
             slot.sealed = None;
+            gone.extend(slot.settle());
             gone.extend(slot.items.drain(..));
         }
         (gone, persistent)
@@ -929,17 +1006,28 @@ impl RackStore {
         {
             let mut inner = self.slots();
             inner.temporary_ms = u64::from(settings.temporary_minutes) * 60_000;
+            inner.labels = crate::rack_queue::labels_of(settings);
             let temporary_ms = inner.temporary_ms;
             for (i, slot) in inner.slots.iter_mut().enumerate() {
                 let n = u8::try_from(i + 1).unwrap_or(u8::MAX);
                 let kind = settings.kind_for(n);
+                let looping = settings.loops_for(n);
+                if kind != slot.kind || looping != slot.looping {
+                    // «أوقف التكرار», or another kind: the queue goes on from
+                    // the item it was on, nothing of it lost (3.2).
+                    gone.extend(slot.settle());
+                    slot.looping = looping;
+                    if kind == slot.kind && !memory_only(kind) {
+                        dirty = true;
+                    }
+                }
                 if kind == slot.kind {
                     continue;
                 }
                 let was = slot.kind;
                 slot.kind = kind;
                 match (was, kind) {
-                    (RackKind::Temporary, _) => {
+                    (RackKind::Temporary | RackKind::TemporaryQueue, _) => {
                         gone.extend(slot.items.drain(..));
                         slot.expires_at = None;
                     }
@@ -966,6 +1054,15 @@ impl RackStore {
                     (_, RackKind::Temporary) => {
                         // A queue made temporary keeps its first alone (review ٩).
                         gone.extend(slot.items.drain(1.min(slot.items.len())..));
+                        if !slot.items.is_empty() {
+                            slot.expires_at = Some(now.saturating_add(temporary_ms));
+                            nudge = true;
+                            dirty = true;
+                        }
+                    }
+                    // A temporary queue takes what was on the rack, and it
+                    // leaves the disk; its time starts now (3.2).
+                    (_, RackKind::TemporaryQueue) => {
                         if !slot.items.is_empty() {
                             slot.expires_at = Some(now.saturating_add(temporary_ms));
                             nudge = true;
@@ -1002,6 +1099,8 @@ impl RackStore {
             for slot in inner.slots.iter_mut() {
                 if slot.expires_at.is_some_and(|at| at <= now) {
                     slot.expires_at = None;
+                    // Its undo memory with it (3.2).
+                    gone.extend(slot.settle());
                     gone.extend(slot.items.drain(..));
                 }
             }
@@ -1028,8 +1127,10 @@ impl RackStore {
         {
             let mut inner = self.slots();
             for slot in inner.slots.iter_mut() {
-                if slot.kind == RackKind::Temporary {
+                if memory_only(slot.kind) {
                     slot.expires_at = None;
+                    // A temporary queue's undo memory with it (3.2).
+                    gone.extend(slot.settle());
                     gone.extend(slot.items.drain(..));
                 }
             }
@@ -1191,12 +1292,18 @@ impl RackStore {
                 .map(|n| {
                     let slot = &inner.slots[usize::from(n - 1)];
                     if slot.kind == RackKind::Locked {
+                        let (name, symbol) = label_at(&inner.labels, n);
                         let view = RackView {
                             n,
                             kind: slot.kind,
                             queued: usize::from(slot.sealed.is_some()),
                             expires_at: None,
                             seal_state: None,
+                            name,
+                            symbol,
+                            looping: false,
+                            position: None,
+                            can_restore: false,
                             item: slot.sealed.as_ref().map(|e| RackItemView {
                                 kind: ItemKind::Text,
                                 text: LOCKED_GLIMPSE.into(),
@@ -1207,7 +1314,7 @@ impl RackStore {
                         };
                         return (view, slot.sealed.as_ref().map(|e| e.sealed.clone()));
                     }
-                    (self.plain_view(n, slot), None)
+                    (self.plain_view(n, slot, label_at(&inner.labels, n)), None)
                 })
                 .unzip()
         };
@@ -1227,10 +1334,16 @@ impl RackStore {
         views
     }
 
-    fn plain_view(&self, n: u8, slot: &Slot) -> RackView {
+    fn plain_view(&self, n: u8, slot: &Slot, label: (Option<String>, Option<String>)) -> RackView {
+        let (name, symbol) = label;
         RackView {
             n,
             kind: slot.kind,
+            name,
+            symbol,
+            looping: slot.looping,
+            position: (slot.looping && !slot.items.is_empty()).then_some(slot.cursor + 1),
+            can_restore: slot.last_out.is_some() || slot.stepped,
             queued: slot.items.len(),
             expires_at: if slot.items.is_empty() {
                 None
@@ -1238,7 +1351,7 @@ impl RackStore {
                 slot.expires_at
             },
             seal_state: None,
-            item: slot.items.front().map(|entry| RackItemView {
+            item: slot.items.get(slot.cursor).map(|entry| RackItemView {
                 kind: entry.content.kind,
                 text: match entry.content.kind {
                     ItemKind::Image => crate::i18n::shown_image_label(&entry.content.text),
@@ -1663,9 +1776,23 @@ mod tests {
             .cloned()
             .collect();
         rack_keys.sort();
+        // Its name and a queue's state beside them (3.2): words the user
+        // chose, never more of what it holds.
         assert_eq!(
             rack_keys,
-            ["expiresAt", "item", "kind", "n", "queued", "sealState"]
+            [
+                "canRestore",
+                "expiresAt",
+                "item",
+                "kind",
+                "looping",
+                "n",
+                "name",
+                "position",
+                "queued",
+                "sealState",
+                "symbol"
+            ]
         );
         assert!(json["racks"][0]["sealState"].is_null(), "not a locked rack");
         assert_eq!(json["racks"][0]["kind"], "normal");
@@ -1708,7 +1835,7 @@ mod tests {
         let persist = &production[production.find("fn write_now(").unwrap()..];
         let persist = &persist[..persist.find("\n    }\n").unwrap()];
         assert!(
-            persist.contains("!= RackKind::Temporary"),
+            persist.contains("!memory_only(slot.kind)"),
             "never the temporary"
         );
         assert!(

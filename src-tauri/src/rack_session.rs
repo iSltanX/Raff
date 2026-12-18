@@ -456,13 +456,19 @@ fn locked_why(n: u8, err: LockError) -> Why {
 impl Why {
     /// The reason and its step, in the language in use.
     pub fn say(&self) -> String {
+        self.say_as(&|n| n.to_string())
+    }
+
+    /// The same, with each rack called what `label` calls it — its name
+    /// beside its number (3.2).
+    pub fn say_as(&self, label: &dyn Fn(u8) -> String) -> String {
         let (key, rack) = match self {
             Why::RacksOff => ("racks.why.off", None),
             Why::NoSuchRack(n) => ("racks.why.no_such_rack", Some(n)),
             Why::Empty(n) => ("racks.why.empty", Some(n)),
             Why::QueueFull(n) => {
                 let max = plural("racks.count.items", crate::storage::MAX_QUEUE as u64);
-                return tf("racks.why.queue_full", &[("n", n), ("max", &max)]);
+                return tf("racks.why.queue_full", &[("n", &label(*n)), ("max", &max)]);
             }
             Why::ClipboardOff => ("racks.why.clipboard_off", None),
             // ت١١١: dropped after an update, or never granted — the one
@@ -497,7 +503,9 @@ impl Why {
             Why::LockFailed => ("racks.why.lock_failed", None),
         };
         match rack {
-            Some(n) => tf(key, &[("n", n)]),
+            // No such rack has no name: its number alone.
+            Some(n) if matches!(self, Why::NoSuchRack(_)) => tf(key, &[("n", n)]),
+            Some(n) => tf(key, &[("n", &label(*n))]),
             None => t(key).to_string(),
         }
     }
@@ -682,6 +690,9 @@ impl<P: Platform> Engine<P> {
             }
         }
         self.session_ended();
+        // رفّ quits: what is in memory alone goes now, overwritten, with a
+        // temporary queue's undo memory (3.2).
+        self.platform.racks().wipe_temporary();
     }
 
     /// The screen locked, the Mac is going to sleep, another user switched in
@@ -814,7 +825,7 @@ impl<P: Platform> Engine<P> {
     /// How many a queue rack holds, `None` for any other kind.
     fn queue_count(&self, n: u8) -> Option<usize> {
         let racks = self.platform.racks();
-        (racks.kind_of(n) == crate::storage::RackKind::Queue).then(|| racks.queued(n))
+        crate::rack_queue::is_queue(racks.kind_of(n)).then(|| racks.queued(n))
     }
 
     fn board(&self) -> Result<Retained<NSPasteboard>, Why> {

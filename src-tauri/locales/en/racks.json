@@ -34,5 +34,6 @@
   "racks.count.items": {
     "one": "{n} item",
     "other": "{n} items"
-  }
+  },
+  "racks.loop.pasted": "From rack {n} · {place} of {total} ↻"
 }

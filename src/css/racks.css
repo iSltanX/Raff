@@ -1,0 +1,314 @@
+/* The racks' own sheet (3.2): a queue's values and the split dialog over the
+   panel, and the small button beside a queue's folder. Built from tokens.css
+   alone; linked by racks.js (`ensureRackStyles`). */
+
+/* ─── The queue button beside a queue's folder ─────────────────────────── */
+
+.rack-queue-btn {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 22px;
+  height: 22px;
+  margin-inline-start: calc(-1 * var(--space-4));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--bg-raised);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+
+.rack-queue-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.rack-queue-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.rack-queue-btn.is-looping {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* ─── The sheet: a queue's values, or the split dialog ─────────────────── */
+
+.queue-sheet {
+  position: absolute;
+  inset-inline: var(--space-12);
+  inset-block: var(--space-12);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16);
+  overflow: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-window);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line-edge);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--line-body);
+}
+
+.queue-sheet[hidden] {
+  display: none;
+}
+
+.queue-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    'title close'
+    'meta close';
+  align-items: center;
+  column-gap: var(--space-8);
+}
+
+.queue-title {
+  grid-area: title;
+  margin: 0;
+  font-size: var(--text-title);
+  line-height: var(--line-title);
+  font-weight: 600;
+}
+
+.queue-meta {
+  grid-area: meta;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.queue-close {
+  grid-area: close;
+  min-width: 28px;
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 30px;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  cursor: grab;
+  user-select: none;
+}
+
+.queue-item:focus {
+  outline: none;
+}
+
+.queue-item:focus-visible,
+.queue-item[aria-selected='true']:focus {
+  border-color: var(--focus);
+  background: var(--bg-selected);
+}
+
+.queue-item.is-next {
+  border-color: var(--accent);
+}
+
+.queue-item.is-dragged {
+  opacity: 0.5;
+}
+
+.queue-item.is-drop {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.queue-sheet.is-dragging .queue-item {
+  cursor: grabbing;
+}
+
+.queue-num {
+  flex: 0 0 auto;
+  min-width: 1.5em;
+  color: var(--ink-3);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-text.is-blank {
+  color: var(--ink-3);
+  font-style: italic;
+}
+
+.queue-next {
+  flex: 0 0 auto;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--text-caption);
+}
+
+.queue-remove {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.queue-remove:hover {
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.queue-empty,
+.queue-keys {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.queue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+
+.queue-loop[aria-checked='true'] {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.queue-status {
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.queue-status.error {
+  color: var(--danger-ink);
+}
+
+/* ─── The split dialog's own parts ─────────────────────────────────────── */
+
+.split-by {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.split-legend {
+  width: 100%;
+  padding: 0;
+  margin-block-end: var(--space-4);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.split-choice,
+.split-skip-row,
+.split-custom-row,
+.split-rack-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.split-custom-row[hidden],
+.split-rack-row[hidden] {
+  display: none;
+}
+
+.split-custom {
+  width: 8em;
+}
+
+.split-preview-title {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.split-preview .queue-item {
+  cursor: default;
+}
+
+.split-actions .is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.split-actions [hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rack-queue-btn {
+    transition: none;
+  }
+}
+
+/* ─── Settings: a rack card's own rows (3.2) ───────────────────────────── */
+
+.rack-loop-row {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  padding-block: var(--space-4);
+}
+
+.rack-loop-row[hidden] {
+  display: none;
+}
+
+.rack-loop-row > .row-label {
+  margin-inline-end: auto;
+}
+
+.rack-name-input {
+  width: 12em;
+}
+
+.rack-symbol-input {
+  width: 4em;
+  text-align: center;
+}

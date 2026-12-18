@@ -4,7 +4,7 @@
 // command it may call: `switcher_key` (`api.switcherKey`).
 
 import { api, on } from './store.js';
-import { direction, onLanguageChange, t } from './i18n.js';
+import { direction, formatNumber, onLanguageChange, t } from './i18n.js';
 
 const PER_ROW = 5;
 
@@ -43,8 +43,25 @@ function hint(doc, parts) {
   return out;
 }
 
+/** What a rack is called (3.2): its number, then its symbol and name; the
+ *  number alone without them. */
+export function rackLabel(rack) {
+  const title = [rack?.symbol, rack?.name]
+    .filter((part) => typeof part === 'string' && part.trim())
+    .map((part) => part.trim())
+    .join(' ');
+  return title ? t('racks.label', { n: formatNumber(rack.n), name: title }) : formatNumber(rack.n);
+}
+
 /** What a rack's kind adds to its card's head. */
 export function kindLabel(rack) {
+  // A repeating queue: its place and its mark (3.2).
+  if (rack.kind === 'queue' && rack.looping && Number.isInteger(rack.position) && rack.queued > 0) {
+    return t('racks.queue.loopMark', { place: rack.position, total: rack.queued });
+  }
+  if (rack.kind === 'temporaryQueue') {
+    return rack.queued > 0 ? t('racks.switcher.temporaryQueueCount', { n: rack.queued }) : t('racks.switcher.temporaryQueue');
+  }
   if (rack.kind === 'queue') {
     return rack.queued > 0 ? t('windows.switcher.queue_count', { n: rack.queued }) : t('windows.switcher.queue');
   }
@@ -69,7 +86,7 @@ function card(doc, rack, chosen) {
   key.textContent = String(rack.n);
   const name = doc.createElement('span');
   name.className = 'sw-name';
-  name.textContent = t('windows.switcher.rack', { n: rack.n });
+  name.textContent = t('windows.switcher.rack', { n: rackLabel(rack) });
   head.append(key, name);
   const kind = kindLabel(rack);
   if (kind) {
@@ -156,7 +173,16 @@ function demo() {
     { n: 5, kind: 'normal', queued: 1, expiresAt: null, item: item('image', '800×600', 'Preview', true) },
     // `?count=6`: a locked rack (المرحلة ١٣ب), as Rust sends it.
     { n: 6, kind: 'locked', queued: 1, expiresAt: null, sealState: 'ok', item: item('text', '••••', '') },
-  ];
+  ].map((rack, i) => {
+    // 3.2: `?names=a,b` names the preview's racks; `?racks=queues` makes
+    // rack 2 a repeating queue and rack 4 a temporary queue.
+    const q = new URLSearchParams(globalThis.location?.search ?? '');
+    const name = q.get('names')?.split(',')[i] || null;
+    const queues = q.get('racks') === 'queues';
+    const kind = queues && rack.n === 4 ? { kind: 'temporaryQueue', queued: 3 } : {};
+    const loop = queues && rack.n === 2 ? { looping: true, position: 2 } : {};
+    return { ...rack, ...kind, ...loop, ...(name ? { name } : {}) };
+  });
 }
 
 const root = typeof document === 'undefined' ? null : document.getElementById('switcher');

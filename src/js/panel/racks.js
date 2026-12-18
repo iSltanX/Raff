@@ -10,6 +10,8 @@ import { listEl, panelEl, rackRailEl, rackShelfEl } from './dom.js';
 import { errorMessage, reducedMotion, showToast } from './feedback.js';
 import { linkParts, setSelection } from './list.js';
 import { hoverIntent, kindWords, requestPreview } from './preview.js';
+import { installQueue, isQueueKind, noteRacksRead, openQueue } from './queue.js';
+import { registerSplitAction } from './split.js';
 import { ACCESS_TOAST_MS, PIN_TOAST_MS, S, hooks } from './state.js';
 
 // ─── «الرفوف في الذيل» (phase 12) ──────────────────────────────────────────
@@ -57,7 +59,36 @@ export function racksInUse() {
   return S.racks?.enabled ? S.racks.racks.filter((rack) => Number.isInteger(rack?.n)) : [];
 }
 
-export const rackName = (n) => t('panel.racks.name', { n });
+/** The racks' own stylesheet (3.2): the queue's sheet, the split dialog,
+ *  the queue button. Linked once, by the first module that needs it. */
+export function ensureRackStyles(doc = globalThis.document) {
+  if (!doc?.head || doc.getElementById('racks-css')) return;
+  const link = doc.createElement('link');
+  link.id = 'racks-css';
+  link.rel = 'stylesheet';
+  link.href = 'css/racks.css';
+  doc.head.append(link);
+}
+
+/** Rack `n` as `get_racks` last said it, or null. */
+export const rackFor = (n) => (S.racks?.racks ?? []).find((rack) => rack?.n === n) ?? null;
+
+/** A rack's symbol and name (3.2), trimmed and joined; '' when it has none. */
+export function rackTitleOf(rack) {
+  return [rack?.symbol, rack?.name]
+    .filter((part) => typeof part === 'string' && part.trim())
+    .map((part) => part.trim())
+    .join(' ');
+}
+
+/** What a rack is called: «2 · name» with a name, its number without. Its
+ *  number and its shortcuts never change with it. */
+export function rackLabel(n, rack = rackFor(n)) {
+  const title = rackTitleOf(rack);
+  return title ? t('racks.label', { n: formatNumber(n), name: title }) : formatNumber(n);
+}
+
+export const rackName = (n) => t('panel.racks.name', { n: rackLabel(n) });
 
 export const clipText = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -218,7 +249,21 @@ export function setRackKind(el, item, locked = false) {
 
 /** What a rack's kind says of it: its face, its name and its tooltip. A queue
  *  carries its count; a temporary rack its word (المرحلة ١٣). */
-export function rackKindWords({ kind, queued }, compact) {
+export function rackKindWords({ kind, queued, looping, position }, compact) {
+  // A repeating queue: its place and its mark (3.2).
+  if (kind === 'queue' && looping && Number.isInteger(position) && queued > 0) {
+    return {
+      face: t('racks.chip.loopFace', { place: position, total: queued }),
+      said: t('racks.chip.loopSaid', { place: position, total: queued }),
+    };
+  }
+  if (kind === 'temporaryQueue') {
+    const count = Number.isInteger(queued) && queued > 0 ? formatNumber(queued) : '';
+    return {
+      face: compact ? count : count ? t('racks.chip.temporaryQueueFace', { count }) : t('racks.chip.temporaryQueue'),
+      said: count ? t('racks.chip.temporaryQueueSaid', { count }) : t('racks.chip.temporaryQueue'),
+    };
+  }
   if (kind === 'queue') {
     const count = Number.isInteger(queued) && queued > 0 ? formatNumber(queued) : '';
     return {
@@ -266,8 +311,15 @@ export function fillRackChip(chip, rack, { target, compact, stop }) {
   // icon (RA-004): the whole name is in the tooltip and the said name.
   chip.classList.toggle('has-tag', Boolean(kindWords?.face));
   setRackKind(chip.querySelector('.rack-kind'), item, locked);
-  // Many racks: their numbers only on the front, the rest in the name.
-  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? formatNumber(n) : rackName(n));
+  // Many racks: their numbers only on the front, the rest in the name. A
+  // named rack shows its name beside its number (3.2), its symbol even when
+  // there is room for nothing else.
+  const rackTitle = rackTitleOf(rack);
+  const symbol = typeof rack.symbol === 'string' ? rack.symbol.trim() : '';
+  const short = symbol ? `${formatNumber(n)} ${symbol}` : formatNumber(n);
+  const titled = rackTitle ? t('racks.label', { n: formatNumber(n), name: rackTitle }) : rackName(n);
+  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? short : titled);
+  chip.classList.toggle('is-named', Boolean(rackTitle));
   // The key that does what can be done now (ت١١٢): with a row selected, the
   // one that puts it here; else a full rack's paste, an empty rack's copy.
   setText(chip.querySelector('.rack-key'), target || !item ? copyKeys : pasteKeys);
@@ -342,6 +394,7 @@ export function grantAccessibility() {
  */
 export function renderRackRail() {
   if (!rackRailEl) return;
+  noteRacksRead(S.racks);
   const list = S.phase === 'ready' ? racksInUse() : [];
   const shown = list.length > 0;
   rackRailEl.hidden = !shown;
@@ -371,6 +424,12 @@ export function renderRackRail() {
   for (const [n, el] of chips) {
     if (!list.some((rack) => rack.n === n)) el.remove();
   }
+  const queueButtons = new Map(
+    [...rackRailEl.querySelectorAll('.rack-queue-btn')].map((el) => [Number(el.dataset.n), el])
+  );
+  for (const [n, el] of queueButtons) {
+    if (!list.some((rack) => rack.n === n && isQueueKind(rack.kind))) el.remove();
+  }
   let after = sign;
   for (const rack of list) {
     let chip = chips.get(rack.n);
@@ -382,7 +441,38 @@ export function renderRackRail() {
     }
     fillRackChip(chip, rack, { target, compact, stop });
     after = chip;
+    // A queue's values, all of them, behind a button of its own (3.2).
+    if (isQueueKind(rack.kind)) {
+      let queueButton = queueButtons.get(rack.n);
+      if (!queueButton) queueButton = buildQueueButton(rack.n);
+      if (chip.nextElementSibling !== queueButton) chip.after(queueButton);
+      fillQueueButton(queueButton, rack);
+      after = queueButton;
+    }
   }
+}
+
+/** The small button beside a queue's folder that opens its values. */
+export function buildQueueButton(n) {
+  ensureRackStyles();
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'rack-queue-btn';
+  btn.dataset.n = String(n);
+  btn.setAttribute('aria-haspopup', 'dialog');
+  const glyph = document.createElement('span');
+  glyph.className = 'rack-queue-glyph';
+  glyph.setAttribute('aria-hidden', 'true');
+  glyph.textContent = '≡';
+  btn.append(glyph);
+  return btn;
+}
+
+export function fillQueueButton(btn, rack) {
+  const label = t('racks.chip.showQueue', { rack: rackName(rack.n) });
+  if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+  if (btn.title !== label) btn.title = label;
+  btn.classList.toggle('is-looping', rack.looping === true);
 }
 
 /** The chip a put reached, lit for a moment. A second glint restarts the
@@ -690,6 +780,10 @@ export function handleRackKey(action, n) {
 }
 
 export function installRackRail() {
+  // 3.2: the queue's sheet follows what Rust announces, and «split into a
+  // queue» joins the actions menu.
+  installQueue();
+  registerSplitAction();
   if (rackRailEl) {
     // A press on a chip leaves the focus in search, as a row's buttons do.
     rackRailEl.addEventListener('mousedown', (e) => {
@@ -698,6 +792,11 @@ export function installRackRail() {
     rackRailEl.addEventListener('click', (e) => {
       if (e.target.closest?.('.rack-access')) {
         grantAccessibility();
+        return;
+      }
+      const queueButton = e.target.closest?.('.rack-queue-btn');
+      if (queueButton) {
+        void openQueue(Number(queueButton.dataset.n));
         return;
       }
       const chip = e.target.closest?.('.rack-chip');

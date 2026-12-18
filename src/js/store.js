@@ -115,6 +115,15 @@ export const api = {
   // with no app to paste into; refusals by code (raff/racks-off,
   // raff/no-such-rack, raff/rack-empty, raff/needs-accessibility).
   pasteFromRack: (n, plain = false) => invoke('paste_from_rack', { n, plain }),
+  // A queue's values (3.2): all of them as previews; their texts in the order
+  // they paste, for «الصقها معًا»; one edit (`{ op: 'move', id, to }`,
+  // `remove`, `reverse`, `firstToEnd`, `restoreLast`, `rewind`, `loop`); and
+  // the values «قسّم إلى طابور» made, added all together or not at all
+  // (raff/queue-room). Each answers the queue as it now stands.
+  getQueue: (n) => invoke('get_queue', { n }),
+  getQueueText: (n) => invoke('get_queue_text', { n }),
+  editQueue: (n, edit) => invoke('edit_queue', { n, edit }),
+  addToQueue: (n, values, id = null) => invoke('add_to_queue', { n, values, id }),
   // The refusals and warnings a shortcut being recorded would meet;
   // `target` is `{ kind: 'panel' }` or `{ kind: 'copy' | 'paste', n }`.
   checkHotkey: (accel, target) => invoke('check_hotkey', { accel, target }),
