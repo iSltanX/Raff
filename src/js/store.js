@@ -52,6 +52,8 @@ export const api = {
   // file of their own; the panel runs them on the item's whole text.
   listTransforms: () => invoke('list_transforms'),
   saveTransforms: (transforms) => invoke('save_transforms', { transforms }),
+  // «استخرج النص» (feature 09): `{ text, arabic }` for one picture.
+  ocrItem: (id) => invoke('ocr_item', { id }),
   togglePin: (id, isPinned) => invoke('toggle_pin', { id, isPinned }),
   reorderPinned: (ids) => invoke('reorder_pinned', { ids }),
   // A pinned item's name (IMP-07); null or blank clears it.

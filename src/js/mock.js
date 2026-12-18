@@ -469,6 +469,8 @@ function answer(cmd, args) {
     }
     case 'paste_text':
       return Promise.resolve(true);
+    case 'ocr_item':
+      return Promise.resolve({ text: 'Invoice #80421\nTotal 165 SAR\nRef 00412', arabic: true });
     case 'copy_text':
       return Promise.resolve(null);
     // The custom transforms (3.5), held for the page's life.

@@ -123,11 +123,10 @@ test('the five areas exist and each registers through the registry it is handed'
   for (const register of Object.values(AREAS)) assert.equal(typeof register, 'function');
   resetRegistryForTests();
   registerAreas();
-  // Each area adds its own actions, under its own prefix (transforms: 3.5).
-  const filled = { transforms: ['transforms:run', 'transforms:book', 'transforms:compare'] };
-  assert.deepEqual(
-    listActions().map((action) => action.id),
-    Object.values(filled).flat(),
-    'the others stay empty until their phases fill them'
-  );
+  // Each area adds its own actions, under its own prefix (transforms: 3.5, tools: 3.4).
+  const ids = listActions().map((action) => action.id);
+  for (const id of ['transforms:run', 'transforms:book', 'transforms:compare']) {
+    assert.ok(ids.includes(id), `the transforms area registers ${id}`);
+  }
+  assert.ok(listActions({ group: 'tools' }).some((action) => action.id.startsWith('tools:')), 'the tools area registers its own');
 });

@@ -57,7 +57,10 @@ test('a link is never offered «بتصحيح التخطيط», and a picture no 
   key({ key: 'Escape' });
   await flush(10);
   await openFor('i');
-  assert.deepEqual(shown(), ['paste', 'copy', 'pin', 'delete']);
+  // The areas add their own actions (`tools:ocr`…), so presence is checked.
+  for (const id of ['paste', 'copy', 'pin', 'delete', 'tools:ocr']) assert.ok(shown().includes(id), id);
+  assert.ok(!shown().includes('paste-plain'));
+  assert.ok(!shown().some((id) => id.startsWith('transform:')));
   key({ key: 'Escape' });
   await flush(10);
 });

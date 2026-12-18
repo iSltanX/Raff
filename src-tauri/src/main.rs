@@ -324,6 +324,7 @@ fn main() {
             commands::copy_text,
             transforms_store::list_transforms,
             transforms_store::save_transforms,
+            ocr::ocr_item,
             commands::toggle_pin,
             commands::reorder_pinned,
             commands::set_label,

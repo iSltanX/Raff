@@ -40,6 +40,8 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // The custom transforms (3.5): the panel runs them, Settings edits them.
     ("list_transforms", &["panel", "settings"]),
     ("save_transforms", &["settings"]),
+    // «استخرج النص» (feature 09): one picture, read on request.
+    ("ocr_item", &["panel"]),
     // Preferences and what they reach.
     ("get_settings", &["settings", "firstrun", "about"]),
     ("update_settings", &["panel", "settings", "firstrun"]),
@@ -252,6 +254,7 @@ mod tests {
             include_str!("switcher.rs"),
             include_str!("consent.rs"),
             include_str!("rack_queue.rs"),
+            include_str!("ocr.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {
