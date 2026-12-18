@@ -94,6 +94,9 @@ pub struct UsageView {
 pub struct UsageState {
     dir: PathBuf,
     file: Mutex<File>,
+    /// Ignored suggestions of rows kept in memory alone (4.1): held here and
+    /// never written, so `usage.json` names no such row.
+    in_memory: Mutex<HashSet<String>>,
 }
 
 impl UsageState {
@@ -106,6 +109,7 @@ impl UsageState {
         Self {
             dir: dir.to_path_buf(),
             file: Mutex::new(file),
+            in_memory: Mutex::new(HashSet::new()),
         }
     }
 
@@ -125,7 +129,14 @@ impl UsageState {
         self.change(|file| file.enabled = enabled)
     }
 
-    pub fn dismiss(&self, id: &str) -> Result<(), String> {
+    /// `memory_only`: the row is kept in memory alone by its app's policy
+    /// (4.1), so its id stays in memory too.
+    pub fn dismiss(&self, id: &str, memory_only: bool) -> Result<(), String> {
+        if memory_only {
+            let mut held = self.in_memory.lock().unwrap_or_else(|e| e.into_inner());
+            held.insert(id.to_owned());
+            return Ok(());
+        }
         self.change(|file| {
             if !file.dismissed.iter().any(|held| held == id) {
                 file.dismissed.push(id.to_owned());
@@ -137,6 +148,10 @@ impl UsageState {
 
     /// Forgets what was ignored, as «مسح بيانات التعلّم» clears the counts.
     pub fn forget(&self) -> Result<(), String> {
+        self.in_memory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.change(|file| file.dismissed.clear())
     }
 
@@ -144,7 +159,13 @@ impl UsageState {
         let file = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let learning = store.settings.learning_enabled;
         let ids = if file.enabled && learning {
-            let dismissed = file.dismissed.iter().map(String::as_str).collect();
+            let in_memory = self.in_memory.lock().unwrap_or_else(|e| e.into_inner());
+            let dismissed = file
+                .dismissed
+                .iter()
+                .chain(in_memory.iter())
+                .map(String::as_str)
+                .collect();
             rank(
                 store.pinned.iter().chain(store.history.iter()),
                 &dismissed,
@@ -192,10 +213,14 @@ pub fn dismiss_suggestion(
     window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, UsageState>,
+    app_state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
     crate::access::require(&window, "dismiss_suggestion")?;
-    state.dismiss(&id)?;
+    let memory_only = crate::lock_store(&app_state.store)
+        .find(&id)
+        .is_some_and(|item| item.memory_only);
+    state.dismiss(&id, memory_only)?;
     let _ = app.emit(CHANGED_EVENT, ());
     Ok(())
 }
@@ -237,6 +262,9 @@ mod tests {
             last_used_at,
             label: None,
             ocr_text: None,
+            memory_only: false,
+            expires_at: None,
+            ends_on_lock: false,
         }
     }
 
@@ -308,12 +336,51 @@ mod tests {
         store.history.push(row("note", 1, 3, 5));
         let state = UsageState::open(&dir);
         state.set_enabled(true).unwrap();
-        state.dismiss("note").unwrap();
+        state.dismiss("note", false).unwrap();
         assert_eq!(state.view(&store, 10).ids, ["sig"]);
         store.clear_learning();
         state.forget().unwrap();
         assert!(state.view(&store, 10).ids.is_empty());
         store.history[1].paste_count = 3;
         assert_eq!(state.view(&store, 10).ids, ["note"], "no longer ignored");
+    }
+
+    /// Wave 4: a row kept in memory alone until the screen locks is
+    /// suggested while it lives, and never once the lock has ended it.
+    #[test]
+    fn a_row_kept_until_the_lock_leaves_the_section_with_it() {
+        let dir = temp_dir("lock");
+        let mut store = Store::load(dir.join("shelf"));
+        store.history.push(row("sig", 1, 30, 5));
+        let mut chat = row("chat", 1, 40, 5);
+        chat.memory_only = true;
+        chat.ends_on_lock = true;
+        store.history.push(chat);
+        let state = UsageState::open(&dir);
+        state.set_enabled(true).unwrap();
+        assert_eq!(state.view(&store, 10).ids, ["chat", "sig"]);
+        assert!(store.end_at_lock());
+        assert_eq!(state.view(&store, 10).ids, ["sig"]);
+    }
+
+    /// 4.1: ignoring a row kept in memory alone hides it, and writes no id.
+    #[test]
+    fn ignoring_a_row_kept_in_memory_writes_nothing() {
+        let dir = temp_dir("memory");
+        let mut store = Store::load(dir.join("shelf"));
+        store.history.push(row("sig", 1, 30, 5));
+        store.history.push(row("chat", 1, 30, 5));
+        let state = UsageState::open(&dir);
+        state.set_enabled(true).unwrap();
+        state.dismiss("chat", true).unwrap();
+        assert_eq!(state.view(&store, 10).ids, ["sig"]);
+        let written = fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(!written.contains("chat"), "{written}");
+        assert!(UsageState::open(&dir)
+            .view(&store, 10)
+            .ids
+            .contains(&"chat".to_owned()));
+        state.forget().unwrap();
+        assert_eq!(state.view(&store, 10).ids.len(), 2);
     }
 }
