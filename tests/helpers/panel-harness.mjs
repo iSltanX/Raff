@@ -89,6 +89,8 @@ const ANNOUNCES = new Set([
   'seal_onto_rack',
   'set_locked_confirm',
   'answer_capture_consent',
+  'edit_queue',
+  'add_to_queue',
 ]);
 
 export function emptyState() {

@@ -96,12 +96,14 @@ test('the list read from Rust is the one this suite expects', () => {
   assert.deepEqual(
     [...ANNOUNCED].sort(),
     [
+      'add_to_queue',
       'answer_capture_consent',
       'clear_history',
       'clear_learning',
       'clear_rack',
       'copy_item',
       'delete_item',
+      'edit_queue',
       'import_backup',
       'paste_item',
       'put_on_rack',
@@ -135,6 +137,11 @@ const ARGS = {
   // المرحلة ١٣ب: rack 1 is made a locked one first (below, for the mock).
   seal_onto_rack: { n: 1, text: 'سرّ' },
   set_locked_confirm: { on: false },
+  // 3.2: rack 1 is made a queue first (below, for the mock).
+  get_queue: { n: 1 },
+  get_queue_text: { n: 1 },
+  edit_queue: { n: 1, edit: { op: 'reverse' } },
+  add_to_queue: { n: 1, values: ['سلطان', 'رفحاء'] },
   report_prepare: { kind: 'problem', category: 'other', description: 'وصف' },
 };
 
@@ -232,6 +239,12 @@ test('the browser mock announces after exactly the commands Rust does', async ()
     }
     // A paste needs something on the rack, whatever ran before (clear_rack).
     if (command === 'paste_from_rack') await mockInvoke('put_on_rack', { n: 1, id: 'r1' });
+    // A queue's commands take a queue (3.2).
+    const queueCommand = ['get_queue', 'get_queue_text', 'edit_queue', 'add_to_queue'].includes(command);
+    if (queueCommand) {
+      await mockInvoke('update_settings', { settings: { racks: { kinds: ['queue'] } } });
+      await flush();
+    }
     // The secret field seals onto a locked rack alone.
     if (command === 'seal_onto_rack') {
       await mockInvoke('update_settings', { settings: { racks: { kinds: ['locked'] } } });
@@ -242,7 +255,7 @@ test('the browser mock announces after exactly the commands Rust does', async ()
     await flush();
     const expected = ANNOUNCED.has(command) ? 1 : 0;
     if (events !== expected) wrong.push(`${command}: ${events} (Rust: ${expected})`);
-    if (command === 'seal_onto_rack') {
+    if (command === 'seal_onto_rack' || queueCommand) {
       await mockInvoke('update_settings', { settings: { racks: { kinds: ['normal'] } } });
       await flush();
     }
