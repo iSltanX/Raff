@@ -53,10 +53,9 @@ test('the generator derives every shipped icon from the one brand construction',
   assert.match(gen, /import \* as brand from '\.\/brand-geometry\.mjs';/u);
   assert.match(gen, /const MASTER = 'src\/assets\/app-icon\/raff-app-icon-1024\.png';/u);
   assert.match(gen, /execFileSync\('iconutil', \['-c', 'icns', iconset, '-o', 'src-tauri\/icons\/icon\.icns'\]\)/u);
-  // Below 64 px the 1024 drawing's gaps melt; the two smallest sizes are drawn
-  // on the pixel grid.
-  assert.match(gen, /\['icon_16x16\.png', brand\.microAppIconSvg\(16\), 16\]/u);
-  assert.match(gen, /\['icon_32x32\.png', brand\.microAppIconSvg\(32\), 32\]/u);
+  // Every size is the one approved drawing, 16 px included.
+  assert.match(gen, /\['icon_16x16\.png', 16\]/u);
+  assert.match(gen, /writeFileSync\(join\(iconset, name\), png\(master, width\)\)/u);
   assert.doesNotMatch(gen, /dark-1024|icon-dark/u, 'appearances live in Icon Composer, never in a second .icns');
   // The README shows the icon that ships, from the same master, so it can
   // never lag behind the identity again (it kept «نجدي» after م-هـ١).

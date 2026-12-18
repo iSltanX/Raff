@@ -202,6 +202,74 @@
   --knob: #f8fafa;
 }
 
+/* The ramps «المدّ», every step of docs/brand/tokens.json (tests/brand/ keeps
+   the two equal). macOS 12's WebKit has no oklch(), so each step is written
+   in hex first and restated in OKLCH where it is understood. The roles below
+   stay in hex, the same values. */
+:root {
+  --teal-50: #edfafa;
+  --teal-75: #e2f6f7;
+  --teal-100: #d8f3f4;
+  --teal-200: #b6e7e9;
+  --teal-300: #90d8db;
+  --teal-400: #62bfc4;
+  --teal-500: #3fa0a5;
+  --teal-600: #158186;
+  --teal-700: #04666b;
+  --teal-800: #044e51;
+  --teal-900: #00383b;
+  --teal-950: #032729;
+  --neutral-0: #ffffff;
+  --neutral-50: #f8fafa;
+  --neutral-100: #eff3f3;
+  --neutral-150: #e2e7e8;
+  --neutral-200: #ced5d5;
+  --neutral-300: #acb4b5;
+  --neutral-400: #99a2a2;
+  --neutral-500: #879090;
+  --neutral-550: #767f80;
+  --neutral-600: #666f70;
+  --neutral-700: #4d5656;
+  --neutral-800: #3b4445;
+  --neutral-850: #2a3333;
+  --neutral-900: #1f2828;
+  --neutral-925: #182021;
+  --neutral-950: #111919;
+}
+
+@supports (color: oklch(0% 0 0)) {
+  :root {
+    --teal-50: oklch(0.9755 0.0137 196.9);
+    --teal-75: oklch(0.9588 0.0211 200.4);
+    --teal-100: oklch(0.9449 0.0283 199.4);
+    --teal-200: oklch(0.895 0.05 200);
+    --teal-300: oklch(0.836 0.0718 199.2);
+    --teal-400: oklch(0.75 0.089 200);
+    --teal-500: oklch(0.65 0.089 200);
+    --teal-600: oklch(0.55 0.089 200);
+    --teal-700: oklch(0.4645 0.078 200.8);
+    --teal-800: oklch(0.385 0.064 200);
+    --teal-900: oklch(0.3098 0.0527 200.7);
+    --teal-950: oklch(0.25 0.04 200);
+    --neutral-0: oklch(1 0 0);
+    --neutral-50: oklch(0.9836 0.0021 197.1);
+    --neutral-100: oklch(0.9611 0.0043 197.1);
+    --neutral-150: oklch(0.9244 0.0056 211);
+    --neutral-200: oklch(0.8676 0.0076 197);
+    --neutral-300: oklch(0.7639 0.0091 205.9);
+    --neutral-400: oklch(0.705 0.01 200);
+    --neutral-500: oklch(0.646 0.0105 196.9);
+    --neutral-550: oklch(0.5893 0.0108 204.9);
+    --neutral-600: oklch(0.5344 0.0111 204.8);
+    --neutral-700: oklch(0.4452 0.0114 196.7);
+    --neutral-800: oklch(0.38 0.012 200);
+    --neutral-850: oklch(0.3127 0.0123 196.5);
+    --neutral-900: oklch(0.2682 0.0126 196.4);
+    --neutral-925: oklch(0.2361 0.0117 205.7);
+    --neutral-950: oklch(0.2054 0.0118 196.3);
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -313,9 +381,9 @@ bdi,
   background: var(--line-strong) padding-box;
 }
 
-/* The mark «المدّ»: two masks sharing one 26 × 16.12 frame, the word in ink
+/* The word «رفّ»: two masks sharing one 454 × 283.62 frame, the word in ink
    and its shadda in teal. Its box sets the size; the drawing keeps its
-   proportions (26 : 16, a golden rectangle). */
+   proportions (1.601 : 1). */
 .mark-base,
 .mark-card {
   display: block;
@@ -333,6 +401,41 @@ bdi,
   background: var(--brand-accent);
   -webkit-mask-image: url('assets/brand/mark-card.svg');
   mask-image: url('assets/brand/mark-card.svg');
+}
+
+/* The word in the interface language, drawn inline in the page (About, the
+   welcome): Arabic in ink with its shadda in teal, English in ink alone. The
+   `lang` of the document picks one, so a live language change swaps it. */
+.wordmark {
+  display: block;
+  flex: none;
+}
+
+.wordmark svg {
+  display: block;
+  height: 100%;
+  width: auto;
+  fill: var(--brand-ink);
+  fill-rule: evenodd;
+}
+
+/* The same two halves as the masks above, drawn as paths: no mask on them. */
+.wordmark path {
+  -webkit-mask: none;
+  mask: none;
+}
+
+.wordmark .mark-card {
+  fill: var(--brand-accent);
+}
+
+.wordmark .wordmark-en,
+:root[lang='en'] .wordmark .wordmark-ar {
+  display: none;
+}
+
+:root[lang='en'] .wordmark .wordmark-en {
+  display: block;
 }
 
 @media (prefers-reduced-motion: reduce) {
