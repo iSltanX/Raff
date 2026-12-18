@@ -48,6 +48,15 @@ const RECENT = [
 // `?settings=unreadable` shows a settings.json that did not parse.
 const params = new URLSearchParams(globalThis.location?.search ?? '');
 let MOCK_PAUSE = params.get('pause') ?? 'off';
+// One saved custom transform (3.5), «للنشر», written as escapes.
+let MOCK_TRANSFORMS = [
+  {
+    id: 'publish',
+    name: '\u0644\u0644\u0646\u0634\u0631',
+    shortcut: 1,
+    steps: [{ step: 'tashkeel', enabled: true }, { step: 'tatweel', enabled: true }, { step: 'collapse-spaces', enabled: true }],
+  },
+];
 let MOCK_UNREADABLE_SETTINGS = params.get('settings') === 'unreadable';
 // Design review (review of RA-002): `?racks-settings=unreadable` says the
 // racks' own settings did not read, as Rust does in `unreadableRacks`.
@@ -462,6 +471,12 @@ function answer(cmd, args) {
       return Promise.resolve(true);
     case 'copy_text':
       return Promise.resolve(null);
+    // The custom transforms (3.5), held for the page's life.
+    case 'list_transforms':
+      return Promise.resolve(structuredClone(MOCK_TRANSFORMS));
+    case 'save_transforms':
+      MOCK_TRANSFORMS = structuredClone(args.transforms ?? []);
+      return Promise.resolve(structuredClone(MOCK_TRANSFORMS));
     // The full text, folded and trimmed the way the panel's own filter does.
     case 'search_items': {
       const needle = normalizeArabic(String(args.query ?? '').trim());
