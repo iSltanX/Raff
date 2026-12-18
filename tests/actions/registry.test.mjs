@@ -123,5 +123,5 @@ test('the five areas exist and each registers through the registry it is handed'
   for (const register of Object.values(AREAS)) assert.equal(typeof register, 'function');
   resetRegistryForTests();
   registerAreas();
-  assert.deepEqual(listActions(), [], 'empty until their phases fill them');
+  assert.ok(listActions({ group: 'tools' }).some((action) => action.id.startsWith('tools:')), 'the tools area registers its own');
 });
