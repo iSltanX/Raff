@@ -390,8 +390,10 @@ async function unlock(file) {
   }
 }
 
-/** Forgets an opened encrypted file the import did not take. */
-const forget = (file) => (file.encrypted === true ? api.discardBackup(file.token).catch(() => {}) : null);
+/** Forgets a file Rust holds that the import did not take: an opened
+ *  encrypted one, or an older plain one (Rust says which, `encrypted`). */
+const forget = (file) =>
+  typeof file.encrypted === 'boolean' ? api.discardBackup(file.token).catch(() => {}) : null;
 
 /**
  * «استيراد…»: reads the file, opens it if it is sealed, asks, and applies

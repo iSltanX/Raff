@@ -44,8 +44,10 @@ pub const MAX_PASSWORD_CHARS: usize = 1024;
 /// The password did not open the file — or the file changed after it was
 /// written: authenticated encryption cannot tell the two apart.
 pub const WRONG_PASSWORD: &str = "raff/backup-wrong-password";
-/// A password shorter than `MIN_PASSWORD_CHARS` (or longer than the cap).
+/// A password shorter than `MIN_PASSWORD_CHARS`.
 pub const PASSWORD_SHORT: &str = "raff/backup-password-short";
+/// A password longer than `MAX_PASSWORD_CHARS`.
+pub const PASSWORD_LONG: &str = "raff/backup-password-long";
 /// The key could not be derived or the payload not sealed.
 pub const SEAL_FAILED: &str = "raff/backup-write-failed";
 
@@ -64,12 +66,13 @@ pub const WRITE_PARAMS: KdfParams = KdfParams {
     parallelism: 4,
 };
 
-/// What a file may ask for. Below: OWASP's floor. Above: a file that asks for
-/// more memory or time than this cannot make رفّ spend it.
+/// What a file may ask for. Below: OWASP's floor. Above: twice the memory
+/// and twice the passes an export writes — room for a later رفّ to raise
+/// them, and no more: a file made to cost seconds per try is refused.
 pub const MIN_MEMORY_KIB: u32 = 19 * 1024;
-pub const MAX_MEMORY_KIB: u32 = 256 * 1024;
+pub const MAX_MEMORY_KIB: u32 = 128 * 1024;
 pub const MIN_ITERATIONS: u32 = 2;
-pub const MAX_ITERATIONS: u32 = 10;
+pub const MAX_ITERATIONS: u32 = 6;
 pub const MIN_PARALLELISM: u32 = 1;
 pub const MAX_PARALLELISM: u32 = 8;
 
@@ -151,19 +154,23 @@ fn associated_data(kdf: &Kdf, cipher: &Cipher) -> Vec<u8> {
 /// characters, not bytes, so an Arabic password is held to the same length.
 pub fn check_password(password: &str) -> Result<(), String> {
     let chars = password.chars().count();
-    if (MIN_PASSWORD_CHARS..=MAX_PASSWORD_CHARS).contains(&chars) {
-        Ok(())
-    } else {
+    if chars < MIN_PASSWORD_CHARS {
         Err(PASSWORD_SHORT.into())
+    } else if chars > MAX_PASSWORD_CHARS {
+        Err(PASSWORD_LONG.into())
+    } else {
+        Ok(())
     }
 }
 
-/// Argon2id over the password's UTF-8 bytes (the page sends it NFC).
+/// Argon2id over the password's UTF-8 bytes (the page sends it NFC), into
+/// `key`, which the caller owns: no copy of it is moved out of here.
 fn derive_key(
     password: &str,
     salt: &[u8],
     params: KdfParams,
-) -> Result<Zeroizing<[u8; KEY_LEN]>, ()> {
+    key: &mut [u8; KEY_LEN],
+) -> Result<(), ()> {
     let params = argon2::Params::new(
         params.memory_kib,
         params.iterations,
@@ -177,11 +184,9 @@ fn derive_key(
     let mut blocks: Zeroizing<Vec<argon2::Block>> =
         Zeroizing::new(vec![argon2::Block::default(); params.block_count()]);
     let argon = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-    let mut key = Zeroizing::new([0u8; KEY_LEN]);
     argon
-        .hash_password_into_with_memory(password.as_bytes(), salt, key.as_mut(), &mut blocks[..])
-        .map_err(|_| ())?;
-    Ok(key)
+        .hash_password_into_with_memory(password.as_bytes(), salt, key, &mut blocks[..])
+        .map_err(|_| ())
 }
 
 /// Seals `plaintext` under `password` with a fresh salt and nonce from the
@@ -215,7 +220,8 @@ pub(crate) fn seal_with(
         algorithm: CIPHER.into(),
         nonce: B64.encode(nonce),
     };
-    let key = derive_key(password, salt, params).map_err(|_| SEAL_FAILED.to_string())?;
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    derive_key(password, salt, params, &mut key).map_err(|_| SEAL_FAILED.to_string())?;
     let aead =
         XChaCha20Poly1305::new_from_slice(key.as_ref()).map_err(|_| SEAL_FAILED.to_string())?;
     let mut buffer: Vec<u8> = Vec::with_capacity(plaintext.len() + TAG_LEN);
@@ -245,6 +251,10 @@ pub(crate) fn seal_with(
 pub fn open(bytes: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     if bytes.len() > crate::backup::MAX_ENCRYPTED_BYTES {
         return Err(TOO_LARGE.into());
+    }
+    // No export writes a longer one: not worth a derivation.
+    if password.chars().count() > MAX_PASSWORD_CHARS {
+        return Err(WRONG_PASSWORD.into());
     }
     let header: Header = serde_json::from_slice(bytes).map_err(|_| INVALID.to_string())?;
     if header.format.as_deref() != Some(FORMAT) {
@@ -285,10 +295,12 @@ pub fn open(bytes: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>, String> 
         .try_into()
         .map_err(|_| INVALID.to_string())?;
     let mut buffer = Zeroizing::new(B64.decode(&ciphertext).map_err(|_| INVALID.to_string())?);
+    drop(ciphertext);
     if buffer.len() < TAG_LEN {
         return Err(INVALID.into());
     }
-    let key = derive_key(password, &salt, params).map_err(|_| INVALID.to_string())?;
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    derive_key(password, &salt, params, &mut key).map_err(|_| INVALID.to_string())?;
     let aead = XChaCha20Poly1305::new_from_slice(key.as_ref()).map_err(|_| INVALID.to_string())?;
     aead.decrypt_in_place(
         &XNonce::from(nonce),
@@ -544,9 +556,40 @@ mod tests {
         assert!(check_password(&"x".repeat(MAX_PASSWORD_CHARS)).is_ok());
         assert_eq!(
             check_password(&"x".repeat(MAX_PASSWORD_CHARS + 1)).unwrap_err(),
-            PASSWORD_SHORT
+            PASSWORD_LONG,
+            "too long is said as such, not as short"
         );
         assert_eq!(seal(b"x", "short").unwrap_err(), PASSWORD_SHORT);
+    }
+
+    /// Review of 5.3: a file asking for more than the bounds is refused before
+    /// any key is derived — a wrong password still answers `INVALID`, which
+    /// it could not if the derivation and the tag had run. And a password no
+    /// export could have written is not derived either.
+    #[test]
+    fn a_costly_file_is_refused_before_any_derivation() {
+        let file = quick(b"x", "password-1");
+        for (field, value) in [("memoryKib", 128 * 1024 + 1), ("iterations", 7)] {
+            let costly = edited(&file, |v| v["kdf"][field] = value.into());
+            assert_eq!(
+                open(&costly, "a wrong password").unwrap_err(),
+                INVALID,
+                "{field}"
+            );
+        }
+        let at_the_edge = edited(&file, |v| v["kdf"]["iterations"] = MAX_ITERATIONS.into());
+        assert_eq!(
+            open(&at_the_edge, "a wrong password").unwrap_err(),
+            WRONG_PASSWORD,
+            "within the bounds: derived, and the tag says no"
+        );
+        let long = "x".repeat(MAX_PASSWORD_CHARS + 1);
+        let started = std::time::Instant::now();
+        assert_eq!(open(&file, &long).unwrap_err(), WRONG_PASSWORD);
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(5),
+            "no derivation"
+        );
     }
 
     /// Two exports of the same content never share a salt or a nonce.

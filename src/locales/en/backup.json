@@ -56,5 +56,7 @@
   "backup.error.wrongPassword": "The password is wrong, or the file changed after it was exported. Nothing was imported.",
   "backup.error.locked": "The file was not opened with its password yet. Choose it again; nothing was imported.",
   "backup.error.passwordShort": "The password is shorter than eight characters. Nothing was exported.",
-  "backup.error.nothingChosen": "You chose nothing to put in the file. Nothing was exported."
+  "backup.error.nothingChosen": "You chose nothing to put in the file. Nothing was exported.",
+  "backup.password.long": "The password is longer than the limit.",
+  "backup.error.passwordLong": "The password is longer than the limit. Nothing was exported."
 }

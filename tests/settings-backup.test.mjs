@@ -451,4 +451,35 @@ test('settings: backup and restore say what they did', async (t) => {
     assert.deepEqual(of('import_backup').at(-1).args, { token: 'plain-1', pinned: true });
     assert.match(status.textContent, /أُضيف عنصر واحد/u);
   });
+
+  await t.test('review (5, 6): a password over the limit says so; «صدّر…» is checked again, not only by its button', async () => {
+    const before = exports().length;
+    await click('export-backup');
+    await type('backup-password', 'x'.repeat(1025));
+    assert.equal(doc.getElementById('backup-password-hint').textContent, 'كلمة المرور أطول من الحد.');
+    assert.equal(doc.getElementById('backup-export-accept').disabled, true);
+    // Two that differ, the button forced on: still nothing goes to Rust.
+    await type('backup-password', 'كلمة سرّ طويلة');
+    await type('backup-password-again', 'كلمة أخرى طويلة');
+    doc.getElementById('backup-export-accept').disabled = false;
+    await click('backup-export-accept');
+    assert.equal(doc.getElementById('backup-export-overlay').hidden, true);
+    assert.equal(exports().length, before, 'not exported');
+    assert.equal(doc.getElementById('backup-password').value, '', 'and the fields are emptied');
+    const invoke = dom.window.__TAURI__.core.invoke;
+    dom.window.__TAURI__.core.invoke = (command, args) =>
+      command === 'export_backup' ? Promise.reject('raff/backup-password-long') : invoke(command, args);
+    await exportWith(null);
+    assert.equal(status.textContent, 'كلمة المرور أطول من الحد. لم يُصدَّر شيء.');
+    dom.window.__TAURI__.core.invoke = invoke;
+  });
+
+  await t.test('review (10): an older plain file cancelled is forgotten too', async () => {
+    nextInspect = { chosen: true, token: 'plain-2', encrypted: false, locked: false, racksInFile: true, pinned: 1, newPinned: 1, settings: current() };
+    const discards = of('discard_backup').length;
+    await click('import-backup');
+    await click('import-cancel');
+    assert.equal(of('discard_backup').length, discards + 1);
+    assert.deepEqual(of('discard_backup').at(-1).args, { token: 'plain-2' });
+  });
 });

@@ -9,9 +9,11 @@
 //! `docs/security/backup-encryption.md`.
 //!
 //! Reading one back is strict: a file that is not exactly this shape is
-//! refused whole, never half-applied; what is here already is not added
-//! twice, and every added item gets a new id. Merging never removes or
-//! replaces anything here.
+//! refused whole before anything is applied; what is here already is not
+//! added twice, and every added item gets a new id. Merging never removes or
+//! replaces anything here. (Applying is not one transaction on disk: a write
+//! that fails late leaves the parts written before it — the design
+//! document's «حدود معروفة».)
 //!
 //! Importing is in steps (fix 1), and cancelling between any two changes
 //! nothing: `inspect_backup` reads the file the user picks and writes nothing
@@ -19,8 +21,9 @@
 //! with the password and says what is in it, sorted; Settings shows that and
 //! lets the user choose; `import_backup` then adds what was chosen of that
 //! same file, by its token, and hands its settings back for Settings to save
-//! only what was chosen. `discard_backup` forgets an opened file the user
-//! did not import.
+//! only what was chosen. `discard_backup` forgets a file the user did not
+//! import; closing Settings or `HELD_FOR` forgets it too, and an opened one
+//! is wiped as it goes (`Payload::drop`).
 //!
 //! An older file — version 1, plain JSON — is still read (`parse`), and the
 //! page says it was not encrypted. رفّ no longer writes one.
@@ -163,6 +166,68 @@ impl Payload {
 
     fn transforms(&self) -> &[Definition] {
         self.transforms.as_deref().unwrap_or_default()
+    }
+}
+
+/// Overwrites a settings object's words: shortcuts, app ids and names, the
+/// racks' names and symbols. Its numbers and switches say nothing.
+fn wipe_settings(settings: &mut Settings) {
+    use zeroize::Zeroize;
+    settings.hotkey.zeroize();
+    settings.excluded_apps.zeroize();
+    for policy in settings.app_policies.iter_mut() {
+        policy.bundle_id.zeroize();
+        policy.name.zeroize();
+    }
+    let racks = &mut settings.racks;
+    for keys in racks.shortcuts.iter_mut() {
+        keys.copy.zeroize();
+        keys.paste.zeroize();
+    }
+    racks.no_restore_apps.zeroize();
+    racks.names.zeroize();
+    racks.symbols.zeroize();
+}
+
+impl Payload {
+    /// Overwrites everything the file brought: the pinned texts and their
+    /// formats and names, the templates, the pictures, the transforms and
+    /// the settings' words. An opened file leaves nothing behind it in
+    /// memory when it goes (B1, review of 5.3).
+    pub fn wipe(&mut self) {
+        use zeroize::Zeroize;
+        for item in self.pinned.iter_mut().flatten() {
+            item.text.zeroize();
+            item.html.zeroize();
+            item.rtf.zeroize();
+            item.label.zeroize();
+        }
+        for entry in self.templates.iter_mut() {
+            entry.body.zeroize();
+            for field in entry.fields.iter_mut() {
+                field.name.zeroize();
+            }
+        }
+        for picture in self.pictures.iter_mut().flatten() {
+            picture.png.zeroize();
+            picture.label.zeroize();
+        }
+        for def in self.transforms.iter_mut().flatten() {
+            def.id.zeroize();
+            def.name.zeroize();
+            for step in def.steps.iter_mut() {
+                step.step.zeroize();
+            }
+        }
+        if let Some(settings) = self.settings.as_mut() {
+            wipe_settings(settings);
+        }
+    }
+}
+
+impl Drop for Payload {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -649,7 +714,8 @@ pub struct InspectDto {
 /// The file `inspect_backup` read last, until it is imported, forgotten or
 /// replaced: still sealed, or opened.
 enum Held {
-    Sealed(Vec<u8>),
+    /// Shared with an attempt to open it, not copied for each.
+    Sealed(std::sync::Arc<Vec<u8>>),
     Opened {
         payload: Box<Payload>,
         racks_in_file: bool,
@@ -659,7 +725,12 @@ enum Held {
 struct Pending {
     token: String,
     held: Held,
+    since: std::time::Instant,
 }
+
+/// How long a file waits between the steps: past this, neither imported nor
+/// cancelled, it is forgotten (and an opened one wiped, `Payload::drop`).
+pub const HELD_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 
@@ -797,14 +868,52 @@ pub fn inspect(
     }
 }
 
-/// Keeps a file for the next step, replacing any file inspected before.
-fn hold(held: Held) -> String {
-    let token = uuid::Uuid::new_v4().to_string();
+fn new_token() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Keeps a file for the next step under `token`, replacing any file
+/// inspected before, and forgets it after `HELD_FOR` if it is still there.
+fn put(token: &str, held: Held) {
     *pending() = Some(Pending {
-        token: token.clone(),
+        token: token.to_owned(),
         held,
+        since: std::time::Instant::now(),
     });
+    let token = token.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("raff-backup-expiry".into())
+        .spawn(move || {
+            std::thread::sleep(HELD_FOR);
+            expire(&token, HELD_FOR);
+        });
+}
+
+/// `put` under a new token.
+fn hold(held: Held) -> String {
+    let token = new_token();
+    put(&token, held);
     token
+}
+
+/// Forgets the file `token` names if it has waited `age` or longer.
+fn expire(token: &str, age: std::time::Duration) -> bool {
+    let mut slot = pending();
+    if slot
+        .as_ref()
+        .is_some_and(|p| p.token == token && p.since.elapsed() >= age)
+    {
+        *slot = None;
+        return true;
+    }
+    false
+}
+
+/// Forgets whatever file is waiting: Settings closed with it open
+/// (`main.rs`, the window's `Destroyed`).
+pub fn forget_pending() {
+    let gone = pending().take();
+    drop(gone);
 }
 
 /// The file `token` names, taken out of waiting; `STALE` when it is not the
@@ -819,11 +928,12 @@ fn take(token: &str) -> Result<Pending, String> {
 }
 
 /// The sealed bytes `token` names, left waiting for another try.
-fn sealed(token: &str) -> Result<Vec<u8>, String> {
+fn sealed(token: &str) -> Result<std::sync::Arc<Vec<u8>>, String> {
     match pending().as_ref() {
         Some(Pending {
             token: held,
             held: Held::Sealed(bytes),
+            ..
         }) if held == token => Ok(bytes.clone()),
         _ => Err(STALE.into()),
     }
@@ -861,7 +971,7 @@ pub async fn inspect_backup(
         .await
         .map_err(|_| INVALID.to_string())??;
     if crate::backup_crypto::is_encrypted(&bytes) {
-        let token = hold(Held::Sealed(bytes));
+        let token = hold(Held::Sealed(std::sync::Arc::new(bytes)));
         return Ok(InspectDto {
             chosen: true,
             token: Some(token),
@@ -873,23 +983,31 @@ pub async fn inspect_backup(
     let file = parse(&bytes, crate::commands::check_settings)?;
     let racks_in_file = racks_in(&bytes);
     let payload = Payload::from(file);
-    let templates = app.state::<TemplatesState>().list();
-    let transforms = app.state::<TransformsState>().list();
-    let state = app.state::<AppState>();
-    let store = crate::lock_store(&state.store);
-    let token = hold(Held::Opened {
-        payload: Box::new(payload.clone()),
-        racks_in_file,
-    });
-    Ok(inspect(
-        &store,
-        &templates,
-        &transforms,
-        &payload,
-        racks_in_file,
-        false,
-        token,
-    ))
+    let token = new_token();
+    let dto = {
+        let templates = app.state::<TemplatesState>().list();
+        let transforms = app.state::<TransformsState>().list();
+        let state = app.state::<AppState>();
+        let store = crate::lock_store(&state.store);
+        inspect(
+            &store,
+            &templates,
+            &transforms,
+            &payload,
+            racks_in_file,
+            false,
+            token.clone(),
+        )
+    };
+    // Read where it is, then held: no second copy of it.
+    put(
+        &token,
+        Held::Opened {
+            payload: Box::new(payload),
+            racks_in_file,
+        },
+    );
+    Ok(dto)
 }
 
 /// «استيراد…», second step for an encrypted file: opened with `password`
@@ -910,20 +1028,25 @@ pub async fn unlock_backup(
     })
     .await
     .map_err(|_| INVALID.to_string())??;
-    opened(&token, payload.clone(), racks_in_file)?;
-    let templates = app.state::<TemplatesState>().list();
-    let transforms = app.state::<TransformsState>().list();
-    let state = app.state::<AppState>();
-    let store = crate::lock_store(&state.store);
-    Ok(inspect(
-        &store,
-        &templates,
-        &transforms,
-        &payload,
-        racks_in_file,
-        true,
-        token,
-    ))
+    let dto = {
+        let templates = app.state::<TemplatesState>().list();
+        let transforms = app.state::<TransformsState>().list();
+        let state = app.state::<AppState>();
+        let store = crate::lock_store(&state.store);
+        inspect(
+            &store,
+            &templates,
+            &transforms,
+            &payload,
+            racks_in_file,
+            true,
+            token.clone(),
+        )
+    };
+    // Moved into waiting, not copied: one opened file in memory, wiped when
+    // it goes. A file chosen meanwhile wins, and this one is wiped here.
+    opened(&token, payload, racks_in_file)?;
+    Ok(dto)
 }
 
 /// Forgets the file `token` names: the user did not import it. Writes
@@ -946,11 +1069,11 @@ pub struct Choice {
 
 /// A picture decoded and made ready outside the store's lock.
 pub struct Prepared {
-    png: Vec<u8>,
-    thumb: Option<Vec<u8>>,
+    png: Zeroizing<Vec<u8>>,
+    thumb: Option<Zeroizing<Vec<u8>>>,
     hash: String,
     text: String,
-    label: Option<String>,
+    label: Zeroizing<Option<String>>,
     created_at: u64,
 }
 
@@ -972,9 +1095,9 @@ pub fn prepare_pictures(pictures: &[Picture]) -> Vec<Option<Prepared>> {
             Some(Prepared {
                 hash: crate::storage::content_hash(&png),
                 text: crate::i18n::image_label(decoded.width(), decoded.height()),
-                png,
-                thumb,
-                label: p.label.clone(),
+                png: Zeroizing::new(png),
+                thumb: thumb.map(Zeroizing::new),
+                label: Zeroizing::new(p.label.clone()),
                 created_at: p.created_at,
             })
         })
@@ -982,9 +1105,11 @@ pub fn prepare_pictures(pictures: &[Picture]) -> Vec<Option<Prepared>> {
 }
 
 /// The pictures onto the shelf: one pinned here already is skipped, one in
-/// the history is pinned from there, the rest are written into `images/`
-/// and pinned at the end of the shelf with new ids, in one write. When that
-/// write fails the shelf is as it was and the files written are taken back.
+/// the history is pinned from there (and named from the file only if it has
+/// no name here), the rest are written into `images/` and pinned at the end
+/// of the shelf with new ids, in one write. When a write fails the rows this
+/// call placed and the files it wrote are taken back; a picture already
+/// pinned from the history before the failure stays pinned.
 pub fn import_pictures(
     store: &mut Store,
     prepared: Vec<Option<Prepared>>,
@@ -1012,8 +1137,20 @@ pub fn import_pictures(
         }
         let in_history = picture_here(store, &store.history, &p.hash).map(|row| row.id.clone());
         if let Some(id) = in_history {
-            store.set_pin_persisted(&id, true)?;
-            if let Some(label) = p.label.as_deref().filter(|l| !l.trim().is_empty()) {
+            let named = store
+                .history
+                .iter()
+                .any(|row| row.id == id && row.label.is_some());
+            if let Err(err) = store.set_pin_persisted(&id, true) {
+                take_back(store, &placed, &written);
+                return Err(err);
+            }
+            // A name the user gave it here stays.
+            if let Some(label) = p
+                .label
+                .as_deref()
+                .filter(|l| !l.trim().is_empty() && !named)
+            {
                 let _ = store.set_label_persisted(&id, Some(label));
             }
             added += 1;
@@ -1021,14 +1158,14 @@ pub fn import_pictures(
         }
         let base = uuid::Uuid::new_v4().to_string();
         let image = format!("{base}.png");
-        if std::fs::write(images.join(&image), &p.png).is_err() {
+        if std::fs::write(images.join(&image), p.png.as_slice()).is_err() {
             skipped += 1;
             continue;
         }
         written.push(images.join(&image));
         let thumb = p.thumb.as_ref().and_then(|bytes| {
             let name = format!("{base}.thumb.png");
-            std::fs::write(images.join(&name), bytes).ok()?;
+            std::fs::write(images.join(&name), bytes.as_slice()).ok()?;
             written.push(images.join(&name));
             Some(name)
         });
@@ -1054,6 +1191,7 @@ pub fn import_pictures(
             last_used_at: stamp,
             label: p
                 .label
+                .as_deref()
                 .map(|l| l.trim().to_owned())
                 .filter(|l| !l.is_empty()),
             ocr_text: None,
@@ -1071,14 +1209,19 @@ pub fn import_pictures(
         shelf.sort_by_key(|i| i.pinned_order.unwrap_or(u32::MAX));
         let ids: Vec<String> = shelf.into_iter().map(|i| i.id.clone()).collect();
         if let Err(err) = store.reorder_pinned_persisted(&ids) {
-            store.pinned.retain(|i| !placed.contains(&i.id));
-            for file in written {
-                let _ = std::fs::remove_file(file);
-            }
+            take_back(store, &placed, &written);
             return Err(err);
         }
     }
     Ok((added, skipped))
+}
+
+/// The rows `import_pictures` placed and the files it wrote, taken back.
+fn take_back(store: &mut Store, placed: &[String], written: &[std::path::PathBuf]) {
+    store.pinned.retain(|i| !placed.contains(&i.id));
+    for file in written {
+        let _ = std::fs::remove_file(file);
+    }
 }
 
 /// The file's templates onto the items they were made from, as they stand
@@ -1131,11 +1274,12 @@ pub fn import_into(
         (dto.pictures_added, dto.pictures_skipped) = import_pictures(store, prepared)?;
     }
     if choice.transforms && !payload.transforms().is_empty() {
-        let (list, added, skipped) = merge_transforms(&transforms.list(), payload.transforms());
-        if added > 0 {
-            transforms.replace(list)?;
-        }
-        (dto.transforms_added, dto.transforms_skipped) = (added, skipped);
+        // Read and written under the list's one lock: a save from the editor
+        // in between cannot be lost to the merge.
+        (dto.transforms_added, dto.transforms_skipped) = transforms.update(|local| {
+            let (list, added, skipped) = merge_transforms(local, payload.transforms());
+            (list, (added, skipped))
+        })?;
     }
     Ok(dto)
 }
@@ -1305,7 +1449,7 @@ mod tests {
 
     /// The plain file of 7.x and 8.0, as they wrote it.
     fn legacy(store: &Store, now: u64) -> BackupFile {
-        let (payload, _) = build(
+        let (mut payload, _) = build(
             store,
             &[],
             &[],
@@ -1320,8 +1464,8 @@ mod tests {
             format: FORMAT.into(),
             version: VERSION,
             exported_at: now,
-            settings: payload.settings.unwrap(),
-            pinned: payload.pinned.unwrap(),
+            settings: payload.settings.take().unwrap(),
+            pinned: payload.pinned.take().unwrap(),
         }
     }
 
@@ -1833,7 +1977,7 @@ mod tests {
         let pinned_before = store.pinned.len();
 
         // A wrong password: the file waits for another try.
-        let token = hold(Held::Sealed(bytes.clone()));
+        let token = hold(Held::Sealed(std::sync::Arc::new(bytes.clone())));
         let waiting = sealed(&token).unwrap();
         assert_eq!(
             open_payload(&waiting, "كلمة خاطئة تمامًا", |_| Ok(())).unwrap_err(),
@@ -1858,7 +2002,7 @@ mod tests {
         );
 
         // Opened, inspected, then cancelled: forgotten, nothing applied.
-        let token = hold(Held::Sealed(bytes.clone()));
+        let token = hold(Held::Sealed(std::sync::Arc::new(bytes.clone())));
         let (payload, racks) =
             open_payload(&sealed(&token).unwrap(), PASSWORD, |_| Ok(())).unwrap();
         opened(&token, payload.clone(), racks).unwrap();
@@ -1906,11 +2050,11 @@ mod tests {
         let _turn = slot();
         let store = store_with_pins(&["مثبّت"]);
         let payload = Payload::from(legacy(&store, 1));
-        let token = hold(Held::Sealed(b"sealed".to_vec()));
+        let token = hold(Held::Sealed(std::sync::Arc::new(b"sealed".to_vec())));
         assert_eq!(sealed("another").err().as_deref(), Some(STALE));
         assert!(matches!(take(&token).map(|p| p.held), Ok(Held::Sealed(_))));
-        let first = hold(Held::Sealed(b"one".to_vec()));
-        let second = hold(Held::Sealed(b"two".to_vec()));
+        let first = hold(Held::Sealed(std::sync::Arc::new(b"one".to_vec())));
+        let second = hold(Held::Sealed(std::sync::Arc::new(b"two".to_vec())));
         assert_eq!(
             opened(&first, payload.clone(), true).err().as_deref(),
             Some(STALE)
@@ -2345,6 +2489,239 @@ mod tests {
             read_capped(dir.to_str().unwrap()).unwrap_err(),
             INVALID,
             "a folder"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// B1 (review of 5.3): an opened file is wiped when it goes — every part
+    /// and the settings' words; `Payload::drop` calls this.
+    #[test]
+    fn an_opened_payload_is_wiped_whole() {
+        let mut store = store_with_pins(&["أهلًا {الاسم}، WIPE-PINNED"]);
+        pin_picture(&mut store, &png(2, 2, 9), Some("WIPE-PICTURE"));
+        store.settings.hotkey = "alt+super+F12".into();
+        store.settings.excluded_apps = vec!["com.wipe.excluded".into()];
+        store.settings.racks.names = vec!["WIPE-RACK".into()];
+        store.settings.racks.no_restore_apps = vec!["com.wipe.norestore".into()];
+        store.settings.app_policies = vec![crate::capture_policy::AppPolicy {
+            bundle_id: "com.wipe.policy".into(),
+            name: "WIPE-POLICY".into(),
+            ..Default::default()
+        }];
+        let templates = [template_on(&store.pinned[0].id)];
+        let (mut payload, sources) = build(
+            &store,
+            &templates,
+            &[transform("wipe-id", "WIPE-TRANSFORM", None)],
+            all(),
+            1,
+        );
+        attach_pictures(&mut payload, sources);
+        let before = serde_json::to_string(&payload).unwrap();
+        for word in [
+            "WIPE-PINNED",
+            "WIPE-PICTURE",
+            "F12",
+            "com.wipe",
+            "WIPE-RACK",
+            "WIPE-POLICY",
+            "WIPE-TRANSFORM",
+            "الاسم",
+        ] {
+            assert!(before.contains(word), "{word} is in the payload first");
+        }
+        payload.wipe();
+        assert!(payload.pictures().iter().all(|p| p.png.is_empty()));
+        let after = serde_json::to_string(&payload).unwrap();
+        for word in [
+            "WIPE-PINNED",
+            "WIPE-PICTURE",
+            "F12",
+            "com.wipe",
+            "WIPE-RACK",
+            "WIPE-POLICY",
+            "WIPE-TRANSFORM",
+            "الاسم",
+            "wipe-id",
+        ] {
+            assert!(!after.contains(word), "{word} is wiped");
+        }
+    }
+
+    /// B1: an opened file does not wait forever — forgotten when Settings
+    /// closes (`forget_pending`, from `main.rs`), after `HELD_FOR`, or by
+    /// `discard_backup`; and a file opened meanwhile replaces it.
+    #[test]
+    fn an_opened_file_is_forgotten_on_close_on_time_and_on_discard() {
+        let _turn = slot();
+        let store = store_with_pins(&["مثبّت"]);
+        let opened_file = || Held::Opened {
+            payload: Box::new(Payload::from(legacy(&store, 1))),
+            racks_in_file: true,
+        };
+        // Settings closed.
+        let token = hold(opened_file());
+        forget_pending();
+        assert_eq!(take(&token).err().as_deref(), Some(STALE));
+        // The time it may wait.
+        let token = hold(opened_file());
+        assert!(!expire(&token, HELD_FOR), "not yet");
+        assert!(
+            !expire("another", std::time::Duration::ZERO),
+            "only its own token"
+        );
+        assert!(
+            expire(&token, std::time::Duration::ZERO),
+            "past it: forgotten"
+        );
+        assert_eq!(take(&token).err().as_deref(), Some(STALE));
+        // Discarded.
+        let token = hold(opened_file());
+        let _ = take(&token); // `discard_backup`
+        assert!(pending().is_none());
+        assert!(HELD_FOR <= std::time::Duration::from_secs(10 * 60));
+    }
+
+    /// Review of 5.3 (3): a picture found in the history keeps the name the
+    /// user gave it here; one with no name takes the file's.
+    #[test]
+    fn a_picture_from_the_history_keeps_its_own_name() {
+        let dir = temp();
+        let mut ours = store_in(&dir, &[]);
+        let images = ours.images_dir();
+        let mut ids = Vec::new();
+        for (n, name) in [(1u8, "a.png"), (2, "b.png")] {
+            let bytes = png(2, 2, n);
+            std::fs::write(images.join(name), &bytes).unwrap();
+            ours.capture(
+                ItemKind::Image,
+                "صورة 2×2".into(),
+                None,
+                None,
+                Some(name.into()),
+                None,
+                Some(crate::storage::content_hash(&bytes)),
+                ("Preview".into(), "com.apple.Preview".into()),
+            );
+            ids.push(ours.history[0].id.clone());
+        }
+        ours.history
+            .iter_mut()
+            .find(|r| r.id == ids[0])
+            .unwrap()
+            .label = Some("اسمي هنا".into());
+        ours.save_history();
+        let pictures: Vec<Picture> = [1u8, 2]
+            .iter()
+            .map(|n| Picture {
+                png: png(2, 2, *n),
+                label: Some("من الملف".into()),
+                created_at: 1,
+            })
+            .collect();
+        assert_eq!(
+            import_pictures(&mut ours, prepare_pictures(&pictures)).unwrap(),
+            (2, 0)
+        );
+        let label = |id: &str| {
+            ours.pinned
+                .iter()
+                .find(|i| i.id == id)
+                .unwrap()
+                .label
+                .clone()
+        };
+        assert_eq!(label(&ids[0]).as_deref(), Some("اسمي هنا"), "kept");
+        assert_eq!(label(&ids[1]).as_deref(), Some("من الملف"), "had none");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review of 5.3 (2): a pin from the history that cannot be written
+    /// takes back what this import placed before it — the row and its files.
+    #[test]
+    fn a_failed_pin_takes_back_the_pictures_placed_before_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp();
+        let mut ours = store_in(&dir, &["مثبّت"]);
+        let images = ours.images_dir();
+        let seen = png(3, 3, 5);
+        std::fs::write(images.join("seen.png"), &seen).unwrap();
+        ours.capture(
+            ItemKind::Image,
+            "صورة 3×3".into(),
+            None,
+            None,
+            Some("seen.png".into()),
+            None,
+            Some(crate::storage::content_hash(&seen)),
+            ("Preview".into(), "com.apple.Preview".into()),
+        );
+        ours.save_history();
+        let pinned_before: Vec<String> = ours.pinned.iter().map(|i| i.id.clone()).collect();
+        let files_before = std::fs::read_dir(&images).unwrap().count();
+        let pictures = [
+            Picture {
+                png: png(4, 4, 6),
+                label: None,
+                created_at: 1,
+            },
+            Picture {
+                png: seen,
+                label: None,
+                created_at: 1,
+            },
+        ];
+        // The folder's own files cannot be written; `images/` still can.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = import_pictures(&mut ours, prepare_pictures(&pictures));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        let pinned_after: Vec<String> = ours.pinned.iter().map(|i| i.id.clone()).collect();
+        assert_eq!(
+            pinned_after, pinned_before,
+            "the new picture's row is taken back"
+        );
+        assert_eq!(
+            std::fs::read_dir(&images).unwrap().count(),
+            files_before,
+            "and its files"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review of 5.3 (4): the merge reads and writes the transforms under
+    /// one lock (`TransformsState::update`), and writes nothing when nothing
+    /// is new.
+    #[test]
+    fn transforms_merge_under_one_lock() {
+        let dir = temp();
+        let state = TransformsState::open(&dir);
+        state
+            .replace(vec![transform("a", "أرقام", Some(1))])
+            .unwrap();
+        let incoming = [
+            transform("b", "تشكيل", Some(1)),
+            transform("c", "أرقام", None),
+        ];
+        let counts = state
+            .update(|local| {
+                let (list, added, skipped) = merge_transforms(local, &incoming);
+                (list, (added, skipped))
+            })
+            .unwrap();
+        assert_eq!(counts, (1, 1));
+        let saved = TransformsState::open(&dir).list();
+        assert_eq!(saved.len(), 2, "written");
+        assert_eq!(saved[1].shortcut, None);
+        let file = dir.join(crate::transforms_store::FILE);
+        let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let again = state.update(|local| (local.to_vec(), ())).map(|_| ());
+        assert!(again.is_ok());
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().modified().unwrap(),
+            stamp,
+            "unchanged: not written"
         );
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -425,6 +425,10 @@ fn main() {
                 // A report is forgotten with its window: the frozen payload, its
                 // key and the image never outlive what the user was looking at.
                 tauri::WindowEvent::Destroyed if window.label() == "report" => report::reset(),
+                // An opened backup goes, wiped, with the Settings that showed it (5.3).
+                tauri::WindowEvent::Destroyed if window.label() == "settings" => {
+                    backup::forget_pending()
+                }
                 // Closing the welcome is an answer too: it does not come back on
                 // every launch. «تم» marks it the same way, before closing.
                 tauri::WindowEvent::Destroyed if window.label() == "firstrun" => {

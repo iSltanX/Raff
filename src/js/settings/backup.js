@@ -25,6 +25,7 @@ const BACKUP_ERRORS = {
   'raff/backup-wrong-password': 'backup.error.wrongPassword',
   'raff/backup-locked': 'backup.error.locked',
   'raff/backup-password-short': 'backup.error.passwordShort',
+  'raff/backup-password-long': 'backup.error.passwordLong',
   'raff/backup-nothing-chosen': 'backup.error.nothingChosen',
 };
 const backupError = (err) => t(BACKUP_ERRORS[String(err)] ?? 'settings.backup.error.other');
@@ -34,6 +35,7 @@ export const PARTS = ['pinned', 'pictures', 'transforms', 'settings'];
 /** What starts chosen: everything but the pictures, which make it large. */
 const START = { pinned: true, pictures: false, transforms: true, settings: true };
 export const MIN_PASSWORD_CHARS = 8;
+export const MAX_PASSWORD_CHARS = 1024;
 
 /** Characters, not bytes: the count Rust holds the password to. */
 export const passwordLength = (text) => [...String(text ?? '').normalize('NFC')].length;
@@ -113,6 +115,7 @@ export function exportReadiness(parts, password, again) {
   if (!Object.values(parts).some(Boolean)) return { ready: false, key: 'backup.password.nothing' };
   if (password === '') return { ready: false, key: 'backup.password.hint' };
   if (passwordLength(password) < MIN_PASSWORD_CHARS) return { ready: false, key: 'backup.password.short' };
+  if (passwordLength(password) > MAX_PASSWORD_CHARS) return { ready: false, key: 'backup.password.long' };
   if (again !== '' && again.normalize('NFC') !== password.normalize('NFC')) {
     return { ready: false, key: 'backup.password.mismatch' };
   }
@@ -154,10 +157,15 @@ async function exportToFile() {
   clearPasswords();
   drawReadiness();
   const answer = await openDialog(el('backup-export-overlay'), { focus: partBox(PARTS[0]) });
-  const password = el('backup-password').value.normalize('NFC');
+  const parts = chosenParts();
+  const typed = el('backup-password').value;
+  // Checked again here, not only by the button: Rust knows the length but
+  // not whether the two fields agreed.
+  const { ready } = exportReadiness(parts, typed, el('backup-password-again').value);
+  const password = typed.normalize('NFC');
   clearPasswords();
-  if (answer !== 'accept') return null;
-  const result = await api.exportBackup({ parts: chosenParts(), password });
+  if (answer !== 'accept' || !ready) return null;
+  const result = await api.exportBackup({ parts, password });
   if (!result?.saved) return null; // the save panel was cancelled
   return exportLine(result);
 }

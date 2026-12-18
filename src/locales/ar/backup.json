@@ -56,5 +56,7 @@
   "backup.error.wrongPassword": "كلمة المرور غير صحيحة، أو أن الملف تغيّر بعد تصديره. لم يُستورد شيء.",
   "backup.error.locked": "لم يُفتح الملف بكلمة مروره بعد. اختره من جديد؛ لم يُستورد شيء.",
   "backup.error.passwordShort": "كلمة المرور أقصر من ثمانية محارف. لم يُصدَّر شيء.",
-  "backup.error.nothingChosen": "لم تختر شيئًا يدخل الملف. لم يُصدَّر شيء."
+  "backup.error.nothingChosen": "لم تختر شيئًا يدخل الملف. لم يُصدَّر شيء.",
+  "backup.password.long": "كلمة المرور أطول من الحد.",
+  "backup.error.passwordLong": "كلمة المرور أطول من الحد. لم يُصدَّر شيء."
 }
