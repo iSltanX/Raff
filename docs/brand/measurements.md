@@ -50,7 +50,7 @@ The English is set beside the Arabic by a uniform scale and a shift only, on the
 
 - **A** makes the stems equal (×1.0655 = 36.27 ÷ 34.04). Because the English is denser (ink ratio 0.497 against 0.293), it then carries 24.5% more ink and is 12.5% wider: it outweighs the Arabic.
 - **B** makes the ink equal (×0.9549 = √(37697 ÷ 41342)). The widths then agree to 0.8%, so one scale serves the horizontal and the vertical lockup. The cost: the English stem is 32.5 against 36.27, 10.4% lighter.
-- **Recommended: B.** Alignment by baseline: the faa's plank stands on Raff's baseline; the cap height (163.25) falls between the Arabic body (143.43) and the dot (199.78).
+- **Approved: B** (Sultan, 18 December 2026). Alignment by baseline: the faa's plank stands on Raff's baseline; the cap height (163.25) falls between the Arabic body (143.43) and the dot (199.78).
 
 ## 3. التكوينات والمساحة والأحجام · Lockups, clear space, sizes
 

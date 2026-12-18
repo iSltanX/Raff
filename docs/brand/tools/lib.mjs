@@ -536,7 +536,7 @@ export const unitOf = (M) => round((M.ar.dot.w + M.ar.dot.h) / 2, 2);
 
 /* ───────────────────────── lockups and rules ───────────────────────── */
 
-/** The chosen balance (the board shows both; B is recommended). */
+/** The approved balance (Sultan, 18 December 2026); the board still shows both. */
 export const RECOMMENDED = 'B';
 
 /**

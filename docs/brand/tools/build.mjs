@@ -633,10 +633,10 @@ const sec = {
     <p class="lead">${bi('الحروف لا تُمسّ: الإنجليزي يُحجَّم ويُزاح فقط، على قاعدة العربي نفسها. بديلان:', 'The letters are never redrawn: the English is only scaled and shifted, onto the Arabic baseline. Two ways:')}</p>
     <div class="grid g2">
       <div class="card"><h3>${ALT.label.ar}</h3><p class="en" lang="en">${ALT.label.en}</p><div class="stage">${inline(guided(ALT.scale, 'A'))}</div><div class="cap">${bi(`الإنجليزي ×${n2(ALT.scale, 4)}: الجذعان ${n2(M.ar.stem)}، لكنه أعرض ${pct(ALT.widthRatio - 1)} وأثقل حبرًا ${pct(ALT.inkRatio - 1)}.`, `English ×${n2(ALT.scale, 4)}: equal stems, but ${pct(ALT.widthRatio - 1)} wider and ${pct(ALT.inkRatio - 1)} more ink.`)}</div></div>
-      <div class="card rec"><h3>${REC.label.ar}<span class="badge">موصى به · recommended</span></h3><p class="en" lang="en">${REC.label.en}</p><div class="stage">${inline(guided(REC.scale, 'B'))}</div><div class="cap">${bi(`الإنجليزي ×${n2(REC.scale, 4)}: حبر متساوٍ (${n2(REC.inkRatio, 3)})، وعرض متساوٍ تقريبًا (${n2(REC.widthRatio, 3)})، وجذع أخف ${pct(1 - REC.stemRatio)} فقط.`, `English ×${n2(REC.scale, 4)}: equal ink (${n2(REC.inkRatio, 3)}), near-equal width (${n2(REC.widthRatio, 3)}), stem only ${pct(1 - REC.stemRatio)} lighter.`)}</div></div>
+      <div class="card rec"><h3>${REC.label.ar}<span class="badge">معتمد · approved</span></h3><p class="en" lang="en">${REC.label.en}</p><div class="stage">${inline(guided(REC.scale, 'B'))}</div><div class="cap">${bi(`الإنجليزي ×${n2(REC.scale, 4)}: حبر متساوٍ (${n2(REC.inkRatio, 3)})، وعرض متساوٍ تقريبًا (${n2(REC.widthRatio, 3)})، وجذع أخف ${pct(1 - REC.stemRatio)} فقط.`, `English ×${n2(REC.scale, 4)}: equal ink (${n2(REC.inkRatio, 3)}), near-equal width (${n2(REC.widthRatio, 3)}), stem only ${pct(1 - REC.stemRatio)} lighter.`)}</div></div>
     </div>
     ${table(['', ALT.label.en, `${REC.label.en} ✓`], balanceRows, 'ltr')}
-    <h3 style="margin-top:18px">${bi('لماذا (ب)؟', 'Why B?')}</h3>
+    <h3 style="margin-top:18px">${bi('لماذا (ب)؟ (المعتمدة)', 'Why B? (approved)')}</h3>
     <ul class="rules">
       <li>${bi(`الإنجليزي أكثف حبرًا بطبعه (نسبة حبره ${n2(M.en.inkRatio, 3)} مقابل ${n2(M.ar.inkRatio, 3)} للعربي)، فتسوية الجذع وحدها (أ) تجعله يسبق العربي في العين.`, `The English is denser by nature (ink ratio ${n2(M.en.inkRatio, 3)} vs ${n2(M.ar.inkRatio, 3)}), so equal stems alone (A) let it outweigh the Arabic.`)}</li>
       <li>${bi(`في (ب) يتساوى الحبر والعرض معًا، فيصلح المقياس نفسه للتكوين الأفقي والعمودي، وكلاهما كتلة واحدة.`, `In B, ink and width agree at once, so one scale serves both the horizontal and the vertical lockup.`)}</li>
@@ -729,7 +729,7 @@ const sec = {
     <div class="ladder" style="margin-block:14px 26px">${iconLadder}</div>
     <h3>${bi('شريط القوائم', 'Menu bar')}</h3>
     <div class="grid g2" style="margin-block:12px 6px">${menubar('light')}${menubar('dark')}</div>
-    <p class="mb-note">${bi(`المحدد: الشدة قالبًا بعرض ${R.menuBar.shaddaWidthPt} pt (موصى به). وإلى جانبها الكلمة بارتفاع 16 pt للمقارنة: شدتها ${R.menuBar.wordAt16ptShaddaStrokePt} pt فتذوب.`, `Outlined: the shadda as a template, ${R.menuBar.shaddaWidthPt} pt wide (recommended). Beside it the word at 16 pt for comparison: its shadda is ${R.menuBar.wordAt16ptShaddaStrokePt} pt and dissolves.`)}</p>
+    <p class="mb-note">${bi(`المحدد: الشدة قالبًا بعرض ${R.menuBar.shaddaWidthPt} pt (معتمد). وإلى جانبها الكلمة بارتفاع 16 pt للمقارنة: شدتها ${R.menuBar.wordAt16ptShaddaStrokePt} pt فتذوب.`, `Outlined: the shadda as a template, ${R.menuBar.shaddaWidthPt} pt wide (approved). Beside it the word at 16 pt for comparison: its shadda is ${R.menuBar.wordAt16ptShaddaStrokePt} pt and dissolves.`)}</p>
     <div class="grid g2" style="margin-top:22px">
       <div><h3 style="margin-bottom:10px">${bi('نافذة «حول»', 'About')}</h3><div class="grid g2">${about('ar')}${about('en')}</div></div>
       <div><h3 style="margin-bottom:10px">${bi('نافذة الترحيب', 'Welcome')}</h3><div class="grid" style="gap:12px">${welcome('ar')}${welcome('en')}</div></div>
@@ -743,12 +743,13 @@ const sec = {
     <p class="note">${bi('رأسان لكل لغة: فاتح وداكن، عبر <code>&lt;picture&gt;</code> و<code>prefers-color-scheme</code>. بدّل المظهر أعلاه لرؤية الآخر.', 'Two per language, light and dark, through &lt;picture&gt; and prefers-color-scheme. Switch the appearance above to see the other.')}</p>
   </section>`,
 
-  decisions: `<section id="decisions" class="decisions">${H('09', 'ما يحتاج قرارًا', 'Decisions needed')}
+  decisions: `<section id="decisions" class="decisions">${H('09', 'القرارات المعتمدة', 'Approved decisions')}
+    <p class="lead">${bi('اعتمدها سلطان في 18 ديسمبر 2026.', 'Approved by Sultan on 18 December 2026.')}</p>
     <ol>
-      <li>${bi(`الموازنة: (ب) كتلة واحدة ×${n2(REC.scale, 4)} — موصى بها — أم (أ) قلم واحد ×${n2(ALT.scale, 4)}؟`, `Balance: B, one mass ×${n2(REC.scale, 4)} (recommended), or A, one pen ×${n2(ALT.scale, 4)}?`)}</li>
-      <li>${bi('أيقونة شريط القوائم: الشدة وحدها (موصى بها) أم إبقاء «الطائر الحائم» الحالي؟ التطبيق في المرحلة 3.3.', 'Menu-bar icon: the shadda alone (recommended), or keep today’s «hovering bird»? Applied in phase 3.3.')}</li>
-      <li>${bi('الإنجليزي بالحبر وحده في النسخة الملونة (موصى به)، بلا لمسة فيروزية.', 'The English in ink only in the colour version (recommended), no teal touch.')}</li>
-      <li>${bi('الدرجات الجديدة (فيروزي 200 و500 و800 و950، ومحايد 400 و800): تُعتمد وتُضاف إلى tokens.css في 3.3، أم تبقى للهوية وحدها؟', 'New steps (teal 200, 500, 800, 950; neutral 400, 800): adopt into tokens.css in 3.3, or keep for the identity only?')}</li>
+      <li>${bi(`الموازنة (ب) كتلة واحدة: الإنجليزي ×${n2(REC.scale, 4)}.`, `Balance B, one mass: the English at ×${n2(REC.scale, 4)}.`)}</li>
+      <li>${bi('أيقونة شريط القوائم: الشدة وحدها قالبًا، بدل «الطائر الحائم». التطبيق في المرحلة 3.3.', 'Menu-bar icon: the shadda alone, as a template, replacing the «hovering bird». Applied in phase 3.3.')}</li>
+      <li>${bi('الإنجليزي بالحبر وحده في النسخة الملونة، بلا لمسة فيروزية.', 'The English in ink only in the colour version, with no teal touch.')}</li>
+      <li>${bi('الدرجات الست الجديدة (فيروزي 200 و500 و800 و950، ومحايد 400 و800) تُضاف إلى src/tokens.css في المرحلة 3.3، لا الآن.', 'The six new steps (teal 200, 500, 800, 950; neutral 400, 800) join src/tokens.css in phase 3.3, not now.')}</li>
     </ol>
   </section>`,
 };
@@ -769,7 +770,7 @@ var t=h==='dark'||h==='light'?h:(localStorage.getItem('raff-board-theme')||(m?'d
 <body>
 <header class="top">
   <div class="top-row">
-    <div class="top-mark">${inline(adaptive.h)}<div><h1>${bi('هوية رفّ — لوحة المراجعة', 'Raff identity — review board')}</h1><span class="status">بانتظار الاعتماد · <span lang="en">awaiting approval</span></span></div></div>
+    <div class="top-mark">${inline(adaptive.h)}<div><h1>${bi('هوية رفّ — لوحة المراجعة', 'Raff identity — review board')}</h1><span class="status">معتمد · <span lang="en">approved</span> — 18/12/2026</span></div></div>
     <div class="theme" role="group" aria-label="appearance"><button data-t="light">فاتح · Light</button><button data-t="dark">داكن · Dark</button></div>
   </div>
   <nav class="toc">${[
@@ -781,7 +782,7 @@ var t=h==='dark'||h==='light'?h:(localStorage.getItem('raff-board-theme')||(m?'d
     ['colour', 'الألوان'],
     ['space', 'المساحة والأحجام'],
     ['mockups', 'النماذج'],
-    ['decisions', 'القرارات'],
+    ['decisions', 'القرارات المعتمدة'],
   ]
     .map(([id, t]) => `<a href="#${id}">${t}</a>`)
     .join('')}</nav>

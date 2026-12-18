@@ -8,7 +8,7 @@
 //      well-formed, has a valid viewBox, and every path reads and lies inside it;
 //   2. every logo path is a source path, byte for byte, under a transform that
 //      is a uniform positive scale and a shift only (the letters are unchanged);
-//   3. the lockups use the recommended balance;
+//   3. the lockups use the approved balance (B);
 //   4. every colour step in tokens.json is the hex its OKLCH gives, inside sRGB,
 //      and the steps said to come from src/tokens.css are there;
 //   5. every proposed text/ground pair meets its WCAG minimum (and a watermark
@@ -206,7 +206,7 @@ ${md(
 
 - **A** makes the stems equal (×${n2(ALT.scale, 4)} = ${n2(M.ar.stem)} ÷ ${n2(M.en.stem)}). Because the English is denser (ink ratio ${n2(M.en.inkRatio, 3)} against ${n2(M.ar.inkRatio, 3)}), it then carries ${pct(ALT.inkRatio - 1)} more ink and is ${pct(ALT.widthRatio - 1)} wider: it outweighs the Arabic.
 - **B** makes the ink equal (×${n2(REC.scale, 4)} = √(${n2(M.ar.ink, 0)} ÷ ${n2(M.en.ink, 0)})). The widths then agree to ${pct(Math.abs(REC.widthRatio - 1))}, so one scale serves the horizontal and the vertical lockup. The cost: the English stem is ${n2(M.en.stem * REC.scale)} against ${n2(M.ar.stem)}, ${pct(1 - REC.stemRatio)} lighter.
-- **Recommended: B.** Alignment by baseline: the faa's plank stands on Raff's baseline; the cap height (${n2(M.en.capHeight * REC.scale)}) falls between the Arabic body (${n2(M.ar.bodyHeight)}) and the dot (${n2(M.ar.ascent)}).
+- **Approved: B** (Sultan, 18 December 2026). Alignment by baseline: the faa's plank stands on Raff's baseline; the cap height (${n2(M.en.capHeight * REC.scale)}) falls between the Arabic body (${n2(M.ar.bodyHeight)}) and the dot (${n2(M.ar.ascent)}).
 
 ## 3. التكوينات والمساحة والأحجام · Lockups, clear space, sizes
 
@@ -245,7 +245,7 @@ ${failures.length ? failures.map((f) => `- ✗ ${f}`).join('\n') : `✓ All chec
 writeFileSync(at('measurements.md'), out);
 
 console.log(`measure: AR stem ${n2(M.ar.stem)} · EN stem ${n2(M.en.stem)} · shadda ${n2(M.ar.shaddaStroke)} · nuqta ${n2(N)}`);
-console.log(`balance: A ×${n2(BAL[0].scale, 4)} (ink ${BAL[0].inkRatio}) · B ×${n2(BAL[1].scale, 4)} (ink ${BAL[1].inkRatio}, width ${BAL[1].widthRatio}) · recommended ${REC.key}`);
+console.log(`balance: A ×${n2(BAL[0].scale, 4)} (ink ${BAL[0].inkRatio}) · B ×${n2(BAL[1].scale, 4)} (ink ${BAL[1].inkRatio}, width ${BAL[1].widthRatio}) · approved ${REC.key}`);
 console.log(`svg: 2 sources, ${assetFiles.length} assets, ${inlined.length} inline in board.html — viewBox, paths, scale-and-shift only`);
 console.log(`colour: ${steps} steps round-trip · ${contrastRows.length} pairs, min ${n2(Math.min(...tokens.contrast.pairs.filter((p) => p.kind !== 'decorative').map((p) => p.ratio)))}:1 (non-decorative)`);
 if (failures.length) {

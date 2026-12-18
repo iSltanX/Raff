@@ -1,13 +1,22 @@
 # هوية رفّ · Raff identity
 
-> **الحالة: مقترح بانتظار الاعتماد.** اللوحة: [`board.html`](board.html) (تُفتح من الملف مباشرة، فاتحة وداكنة). الأرقام كلها من [`measurements.md`](measurements.md) والألوان من [`tokens.json`](tokens.json).
+> **الحالة: معتمد من سلطان، 18 ديسمبر 2026.** اللوحة: [`board.html`](board.html) (تُفتح من الملف مباشرة، فاتحة وداكنة). الأرقام كلها من [`measurements.md`](measurements.md) والألوان من [`tokens.json`](tokens.json).
 >
-> **Status: proposal awaiting approval.** Board: `board.html` (opens from the file, light and dark). Every number comes from `measurements.md`, every colour from `tokens.json`.
+> **Status: approved by Sultan, 18 December 2026.** Board: `board.html` (opens from the file, light and dark). Every number comes from `measurements.md`, every colour from `tokens.json`.
 
 ```bash
 node docs/brand/tools/build.mjs     # assets/, tokens.json, board.html
 node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on a failure
 ```
+
+---
+
+## القرارات المعتمدة · Approved decisions (18/12/2026)
+
+1. الموازنة (ب): الإنجليزي ×0.9549. · Balance B: the English at ×0.9549.
+2. أيقونة شريط القوائم: الشدة وحدها قالبًا، بدل «الطائر الحائم»، والتطبيق في المرحلة 3.3. · Menu-bar icon: the shadda alone as a template, replacing the «hovering bird»; applied in phase 3.3.
+3. الإنجليزي بالحبر وحده في النسخة الملونة، بلا لمسة فيروزية. · The English in ink only in the colour version, with no teal touch.
+4. الدرجات الست الجديدة تُضاف إلى `src/tokens.css` في المرحلة 3.3، لا الآن. · The six new colour steps join `src/tokens.css` in phase 3.3, not now.
 
 ---
 
@@ -17,7 +26,7 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 - الأصلان في `source/`: ‏`Raff-AR.svg` (‏raa وfaa وdot وshadda) و`Raff-EN.svg` (‏R وa وf-1 وf-2).
 - **لا يُعاد رسم حرف.** كل شعار في `assets/` مسارات الأصل نفسها حرفًا بحرف، داخل تحويل تحجيم متساوٍ وإزاحة فقط. و`measure.mjs` يثبت ذلك لكل ملف ولكل SVG في اللوحة.
 
-### ٢. الموازنة (موصى بها: ب)
+### ٢. الموازنة (المعتمدة: ب)
 - الإنجليزي يُحجَّم ×**0.9549** فيتساوى حبر الكلمتين (1.000)، ويتساوى عرضاهما تقريبًا (1.008).
 - الثمن: جذع الإنجليزي 32.50 مقابل 36.27 للعربي، أي أخف 10.4%.
 - البديل (أ) ×1.0655 يسوّي الجذعين، لكن الإنجليزي يصير أعرض 12.5% وأثقل حبرًا 24.5%.
@@ -79,7 +88,7 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 - The sources are in `source/`: `Raff-AR.svg` (raa, faa, dot, shadda) and `Raff-EN.svg` (R, a, f-1, f-2).
 - **No letter is redrawn.** Every logo in `assets/` uses the source paths byte for byte, under a uniform scale and a shift only. `measure.mjs` proves this for every file and every SVG on the board.
 
-### 2. Balance (recommended: B)
+### 2. Balance (approved: B)
 - The English is scaled ×**0.9549**, so the two words carry equal ink (1.000) and nearly equal width (1.008).
 - The cost: the English stem is 32.50 against the Arabic 36.27, 10.4% lighter.
 - Alternative A (×1.0655) equalises the stems, but the English becomes 12.5% wider and carries 24.5% more ink.
