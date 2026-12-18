@@ -1,0 +1,408 @@
+/* The transforms (phase 3.5): the panel's review and picker, and the
+   editor in Settings. Loaded by src/js/transforms/index.js and
+   src/js/settings/transforms.js; tokens from tokens.css alone. */
+
+/* ── Over the panel ─────────────────────────────────────────────────── */
+
+.tf-review,
+.tf-picker {
+  position: absolute;
+  inset: var(--space-8);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--line-body);
+  overflow: hidden;
+}
+
+.tf-review[hidden],
+.tf-picker[hidden] {
+  display: none;
+}
+
+.tf-review-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+
+.tf-review-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-title);
+  line-height: var(--line-title);
+  font-weight: 700;
+}
+
+.tf-review-status {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.tf-review-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.tf-review-pick select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--ink);
+}
+
+.tf-review-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  max-height: 38%;
+  overflow: auto;
+}
+
+.tf-choice-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.tf-choice-group legend {
+  padding: 0;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.tf-choice {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.tf-choice:hover {
+  background: var(--bg-hover);
+}
+
+.tf-choice input {
+  accent-color: var(--accent);
+}
+
+.tf-choice-detail {
+  margin-inline-start: auto;
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+  unicode-bidi: isolate;
+}
+
+/* A number that may be a year is not just another page number. */
+.tf-choice.is-year .tf-choice-label {
+  color: var(--warning-ink);
+}
+
+.tf-diff {
+  flex: 1;
+  min-height: var(--space-64);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-window);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Each line reads in the direction of its own first strong letter (set
+   from review.js); a line with none, in the window's. */
+.tf-line {
+  min-height: var(--line-body);
+  text-align: start;
+  unicode-bidi: isolate;
+}
+
+.tf-diff:focus-visible,
+.tf-btn:focus-visible,
+.tf-choice input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tf-del {
+  color: var(--danger-ink);
+  background: var(--danger-soft);
+  text-decoration: line-through;
+  border-radius: var(--radius-xs);
+}
+
+.tf-ins {
+  color: var(--success-ink);
+  background: var(--success-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border-radius: var(--radius-xs);
+}
+
+.tf-del.is-current,
+.tf-ins.is-current {
+  outline: 2px solid var(--focus);
+}
+
+.tf-break,
+.tf-space {
+  color: var(--ink-3);
+}
+
+.tf-review-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.tf-spacer {
+  flex: 1;
+}
+
+.tf-btn {
+  padding: var(--space-4) var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+
+.tf-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.tf-btn:disabled {
+  color: var(--ink-disabled);
+  cursor: default;
+}
+
+.tf-btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.tf-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.tf-btn-danger {
+  color: var(--danger-ink);
+}
+
+.tf-picker-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow: auto;
+}
+
+.tf-picker-menu:focus {
+  outline: none;
+}
+
+.tf-picker-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border-inline-start: 3px solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.tf-picker-item.is-active {
+  border-inline-start-color: var(--accent);
+  background: var(--bg-selected);
+}
+
+.tf-picker-key {
+  min-width: var(--space-16);
+  color: var(--ink-3);
+  font-family: var(--font-latin);
+}
+
+.tf-picker-steps,
+.tf-picker-hint {
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+}
+
+.tf-picker-steps {
+  margin-inline-start: auto;
+}
+
+/* ── Settings: «Transforms» ─────────────────────────────────────────── */
+
+/* The tab's icon: two arrows, one text turned into another. */
+#settings-tab-transforms {
+  --tab-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><path d='M3 5h9M9.5 2.5 12 5 9.5 7.5M13 11H4M6.5 8.5 4 11l2.5 2.5'/></svg>");
+}
+
+.tf-settings > .tf-btn {
+  align-self: flex-start;
+}
+
+.tf-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.tf-settings-intro {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.tf-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tf-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+}
+
+.tf-list-name {
+  font-weight: 700;
+}
+
+.tf-list-steps {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: var(--text-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tf-list-key {
+  font-family: var(--font-latin);
+  color: var(--ink-2);
+  unicode-bidi: isolate;
+}
+
+.tf-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.tf-editor[hidden] {
+  display: none;
+}
+
+.tf-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.tf-field-label {
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+
+.tf-field input[type='text'],
+.tf-field select,
+.tf-field textarea {
+  font: inherit;
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line-input);
+  border-radius: var(--radius-md);
+  background: var(--bg-window);
+  color: var(--ink);
+}
+
+.tf-field textarea {
+  min-height: var(--space-64);
+  resize: vertical;
+  unicode-bidi: plaintext;
+}
+
+.tf-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+
+.tf-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tf-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.tf-step.is-off .tf-step-name {
+  color: var(--ink-disabled);
+  text-decoration: line-through;
+}
+
+.tf-step-name {
+  flex: 1;
+}
+
+.tf-error {
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: var(--text-small);
+}
+
+.tf-error:empty {
+  display: none;
+}
+
+.tf-editor .tf-diff {
+  min-height: var(--space-48);
+  max-height: 160px;
+}

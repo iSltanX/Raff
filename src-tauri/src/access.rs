@@ -35,6 +35,9 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("get_item_text", &["panel"]),
     ("paste_text", &["panel"]),
     ("copy_text", &["panel"]),
+    // The custom transforms (3.5): the panel runs them, Settings edits them.
+    ("list_transforms", &["panel", "settings"]),
+    ("save_transforms", &["settings"]),
     // Preferences and what they reach.
     ("get_settings", &["settings", "firstrun", "about"]),
     ("update_settings", &["panel", "settings", "firstrun"]),
@@ -229,8 +232,9 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 9] = [
+        const SOURCES: [&str; 10] = [
             include_str!("commands.rs"),
+            include_str!("transforms_store.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
             include_str!("backup.rs"),

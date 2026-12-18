@@ -123,5 +123,11 @@ test('the five areas exist and each registers through the registry it is handed'
   for (const register of Object.values(AREAS)) assert.equal(typeof register, 'function');
   resetRegistryForTests();
   registerAreas();
-  assert.deepEqual(listActions(), [], 'empty until their phases fill them');
+  // Each area adds its own actions, under its own prefix (transforms: 3.5).
+  const filled = { transforms: ['transforms:run', 'transforms:book', 'transforms:compare'] };
+  assert.deepEqual(
+    listActions().map((action) => action.id),
+    Object.values(filled).flat(),
+    'the others stay empty until their phases fill them'
+  );
 });

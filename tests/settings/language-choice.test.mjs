@@ -121,7 +121,7 @@ test('choosing English saves `language` and switches the window live', async () 
   assert.equal(doc.title, 'Raff Settings');
   assert.deepEqual(
     [...doc.querySelectorAll('#settings-tabs [role="tab"]')].filter((tab) => !tab.hidden).map(text),
-    ['General', 'Capture', 'Privacy', 'Racks', 'About']
+    ['General', 'Capture', 'Privacy', 'Racks', 'Transforms', 'About']
   );
   assert.equal(text(byId('language-label')), 'Language / اللغة');
   assert.equal(en.getAttribute('aria-checked'), 'true');

@@ -1,7 +1,7 @@
 // Settings, a module per tab (conventions §3): the names are a contract later
 // phases build on (3.2, 3.5, 4.1, 4.2, 5.3). `settings.js` stays the entry
 // that loads and redraws; each module wires its own controls (`mount`) and
-// draws from the settings (`render`); `transforms.js` registers a tab hidden
+// draws from the settings (`render`); `transforms.js` registers a tab, hidden
 // until 3.5 fills it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,7 +36,7 @@ test('each tab module wires itself and draws from the settings', () => {
   }
 });
 
-test('«التحويلات» is registered and hidden: not drawn, not in the tab order', async () => {
+test('«التحويلات» is shown (3.5): drawn, named, in the tab order before «حول»', async () => {
   const html = read('src/settings.html');
   const dom = new JSDOM(html, { url: 'http://localhost/settings.html' });
   dom.window.Element.prototype.scrollIntoView = () => {};
@@ -54,16 +54,16 @@ test('«التحويلات» is registered and hidden: not drawn, not in the tab
   };
   const transforms = await import('../../src/js/settings/transforms.js');
   assert.equal(transforms.TAB.name, 'transforms');
-  assert.equal(transforms.TAB.hidden, true);
+  assert.equal(transforms.TAB.hidden, false);
   await import('../../src/js/settings.js?modules');
   for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   const doc = dom.window.document;
   const tab = doc.getElementById('settings-tab-transforms');
   const panel = doc.getElementById('settings-panel-transforms');
   assert.ok(tab && panel, 'the tab and its page exist');
-  assert.equal(tab.hidden, true);
-  assert.equal(tab.tabIndex, -1);
-  assert.equal(panel.hidden, true);
+  assert.equal(tab.hidden, false);
+  assert.ok(tab.textContent.trim(), 'the tab has its name');
+  assert.equal(panel.hidden, true, 'not the page shown first');
   assert.equal(tab.getAttribute('aria-controls'), panel.id);
   assert.equal(tab.nextElementSibling, doc.getElementById('settings-tab-about'), 'before «حول»');
 });

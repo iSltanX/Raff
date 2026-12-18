@@ -193,11 +193,11 @@ test('settings: the «الرفوف» tab', async (t) => {
   const cards = () => [...byId('rack-list').querySelectorAll('.rack-card')];
 
   await t.test('«الرفوف» takes «التعلّم»’s place: still five tabs (ت١٠٨)', () => {
-    // «التحويلات» is registered hidden for a later phase: not one of them.
+    // «التحويلات» (3.5) comes after «الرفوف», before «حول».
     const tabs = [...doc.querySelectorAll('#settings-tabs [role="tab"]')].filter((tab) => !tab.hidden);
     assert.deepEqual(
       tabs.map((tab) => tab.textContent.trim()),
-      ['عام', 'الالتقاط', 'الخصوصية', 'الرفوف', 'حول']
+      ['عام', 'الالتقاط', 'الخصوصية', 'الرفوف', 'التحويلات', 'حول']
     );
     const tab = byId('settings-tab-racks');
     assert.equal(tab.getAttribute('aria-controls'), 'settings-panel-racks');

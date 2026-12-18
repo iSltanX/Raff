@@ -33,6 +33,7 @@ mod secrets;
 mod startup_trace;
 mod storage;
 mod switcher;
+mod transforms_store;
 mod tray;
 mod updater;
 
@@ -318,6 +319,8 @@ fn main() {
             commands::get_item_text,
             commands::paste_text,
             commands::copy_text,
+            transforms_store::list_transforms,
+            transforms_store::save_transforms,
             commands::toggle_pin,
             commands::reorder_pinned,
             commands::set_label,
@@ -458,6 +461,8 @@ fn main() {
                 racks,
             });
             app.manage(updater::UpdaterState::new());
+            // The custom transforms (3.5), in a file of their own.
+            app.manage(transforms_store::TransformsState::open(&data_dir));
             startup_trace::mark("state_managed");
 
             let handle = app.handle().clone();
