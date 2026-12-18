@@ -1,9 +1,11 @@
 // «الخصوصية»: the optional paste permission, what is never saved, the
-// excluded apps, and reading the text in pictures (IMP-09/IMP-10, both
-// experimental and off by default).
+// excluded apps, each app's own policy (4.1, `privacy/policies-ui.js`), and
+// reading the text in pictures (IMP-09/IMP-10, both experimental and off by
+// default).
 
 import { t } from '../i18n.js';
 import { appListManager } from './apps.js';
+import { mountPolicies, render as renderPolicies } from '../privacy/policies-ui.js';
 import { askForAccessibility, el, save, setChecked, setText } from './core.js';
 
 /** The permission is a state worth showing either way: granted is the answer
@@ -53,6 +55,7 @@ export function mount() {
       example: 'com.apple.Notes',
     },
   });
+  mountPolicies();
 }
 
 /** Redraws «الخصوصية» from the settings just read. */
@@ -63,4 +66,5 @@ export function render(answer) {
   setChecked('secrets-toggle', settings.skipSecrets === true);
   setChecked('ocr-toggle', settings.ocrEnabled === true);
   excludedApps.render();
+  renderPolicies();
 }

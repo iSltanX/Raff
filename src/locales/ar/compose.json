@@ -60,5 +60,21 @@
   "compose.find.pasteParagraph": "الصق الفقرة",
   "compose.find.sentenceCopied": "نُسخت الجملة",
   "compose.find.inLabel": "المطابقة في اسم المثبّت:",
-  "compose.find.inPicture": "المطابقة في نص الصورة:"
+  "compose.find.inPicture": "المطابقة في نص الصورة:",
+  "compose.source.collected": "قصاصة مجمّعة",
+  "compose.source.collectedFrom": "قصاصة مجمّعة من {app}",
+  "compose.collect.counting": {"zero": "التجميع جارٍ: انسخ ما تريد من أي تطبيق", "one": "التجميع جارٍ: قصاصة واحدة", "two": "التجميع جارٍ: قصاصتان", "few": "التجميع جارٍ: {n} قصاصات", "many": "التجميع جارٍ: {n} قصاصة", "other": "التجميع جارٍ: {n} قصاصة"},
+  "compose.collect.full": "اكتمل التجميع عند {count} قصاصة: أنهِه لتراجعه",
+  "compose.collect.finish": "أنهِ التجميع",
+  "compose.collect.cancel": "ألغِ",
+  "compose.collect.started": "بدأ التجميع: كل ما تنسخه يُجمع بالترتيب، والعدّاد بجوار رمز رفّ في شريط القوائم",
+  "compose.collect.nothing": "انتهى التجميع ولم يُجمع شيء",
+  "compose.collect.cancelled": "أُلغي التجميع، وبقي السجل كما هو",
+  "compose.action.collectStart": "ابدأ التجميع",
+  "compose.action.collectFinish": "أنهِ التجميع وراجعه…",
+  "compose.action.collectCancel": "ألغِ التجميع",
+  "compose.queue.choose": "الطابور الذي تُرسل إليه",
+  "compose.queue.send": "أرسل إلى الطابور",
+  "compose.queue.sent": {"zero": "لم يُرسل شيء", "one": "أُرسلت قصاصة واحدة إلى {rack}", "two": "أُرسلت قصاصتان إلى {rack}", "few": "أُرسلت {n} قصاصات إلى {rack}", "many": "أُرسلت {n} قصاصة إلى {rack}", "other": "أُرسلت {n} قصاصة إلى {rack}"},
+  "compose.queue.noRoom": "لا يتسع {rack} لـ {count} قصاصة: فرّغ بعضه أو اختر طابورًا آخر"
 }

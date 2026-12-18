@@ -785,6 +785,29 @@ fn tooltip_for(
     tooltip
 }
 
+/// «التجميع أثناء النسخ» (06, 4.1): the count beside the icon while a
+/// collection is under way, so it is seen from any app; gone when it ends.
+/// In 123 digits, as every number رفّ writes.
+pub fn note_collecting(count: Option<usize>) {
+    macos::dispatch_to_main(move || {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        NATIVE.with(|cell| {
+            let Some(native) = cell.get() else { return };
+            let Some(button) = native.item.button(mtm) else {
+                return;
+            };
+            button.setTitle(&NSString::from_str(&collecting_title(count)));
+        });
+    });
+}
+
+/// The words beside the icon: a thin space, then the count.
+fn collecting_title(count: Option<usize>) -> String {
+    count.map_or_else(String::new, |n| format!("\u{2009}{n}"))
+}
+
 /// The language changed (`i18n::language_changed`): every title, the header
 /// and the tooltip are worded again. The menu keeps its items.
 pub fn relocalize() {

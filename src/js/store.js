@@ -134,6 +134,20 @@ export const api = {
   getQueueText: (n) => invoke('get_queue_text', { n }),
   editQueue: (n, edit) => invoke('edit_queue', { n, edit }),
   addToQueue: (n, values, id = null) => invoke('add_to_queue', { n, values, id }),
+  // «سياسة كل تطبيق» (4.1): what is held from one app — `{ onDisk, inMemory,
+  // pinned }` — and every history row from it forgotten (the count gone).
+  savedFromApp: (bundleId) => invoke('saved_from_app', { bundleId }),
+  forgetFromApp: (bundleId) => invoke('forget_from_app', { bundleId }),
+  // «استبعد هذا التطبيق» from an item (22): `{ added, saved }`; its Undo
+  // takes back the panel's own last exclusion alone.
+  excludeApp: (bundleId) => invoke('exclude_app', { bundleId }),
+  undoExcludeApp: (bundleId) => invoke('undo_exclude_app', { bundleId }),
+  // «التجميع أثناء النسخ» (06): `{ active, count, full }`, and its pieces in
+  // the order copied — `{ text, type, sourceApp }` — when it ends.
+  collectStart: () => invoke('collect_start'),
+  collectState: () => invoke('collect_state'),
+  collectCancel: () => invoke('collect_cancel'),
+  collectFinish: () => invoke('collect_finish'),
   // The refusals and warnings a shortcut being recorded would meet;
   // `target` is `{ kind: 'panel' }` or `{ kind: 'copy' | 'paste', n }`.
   checkHotkey: (accel, target) => invoke('check_hotkey', { accel, target }),

@@ -60,5 +60,21 @@
   "compose.find.pasteParagraph": "Paste Paragraph",
   "compose.find.sentenceCopied": "Sentence copied",
   "compose.find.inLabel": "Matched in the pinned name:",
-  "compose.find.inPicture": "Matched in the image’s text:"
+  "compose.find.inPicture": "Matched in the image’s text:",
+  "compose.source.collected": "Collected copy",
+  "compose.source.collectedFrom": "Collected copy from {app}",
+  "compose.collect.counting": {"one": "Collecting: 1 copy", "other": "Collecting: {n} copies"},
+  "compose.collect.full": "Collection full at {count} copies: finish it to review",
+  "compose.collect.finish": "Finish Collecting",
+  "compose.collect.cancel": "Cancel",
+  "compose.collect.started": "Collecting: everything you copy is gathered in order, counted beside Raff’s menu bar icon",
+  "compose.collect.nothing": "Collecting finished with nothing collected",
+  "compose.collect.cancelled": "Collecting cancelled; history is unchanged",
+  "compose.action.collectStart": "Start Collecting",
+  "compose.action.collectFinish": "Finish Collecting and Review…",
+  "compose.action.collectCancel": "Cancel Collecting",
+  "compose.queue.choose": "Queue to send to",
+  "compose.queue.send": "Send to Queue",
+  "compose.queue.sent": {"one": "Sent 1 copy to {rack}", "other": "Sent {n} copies to {rack}"},
+  "compose.queue.noRoom": "{rack} has no room for {count} copies: empty some or choose another queue"
 }

@@ -287,7 +287,8 @@ impl Rules {
                 store.settings.capture_enabled,
                 store.settings.respect_concealed,
                 store.settings.skip_secrets,
-                store.settings.excluded_apps.clone(),
+                // The excluded apps, and those whose policy refuses capture (4.1).
+                crate::capture_policy::blocked_apps(&store.settings),
             )
         };
         // Exclusion is decided before the pasteboard is read, and over the
@@ -551,10 +552,37 @@ fn settle(app: &AppHandle, watch: &mut Watch, looked: Looked, late: bool) {
         if late && !still_capturing(&state.store, &state.pause) {
             return;
         }
+        // Collected (06) as the capture decided it, before history merges
+        // a repeat into an earlier row.
+        let noted = collect_reading(&crate::collect::COLLECTION, &reading);
         if capture_reading(&state.store, reading) {
             let _ = app.emit("raff://changed", ());
         }
+        if let Some((text, kind, source)) = noted {
+            crate::collect::note_copy(app, &text, kind, &source);
+        }
     }
+}
+
+/// What of a reading a collection under way takes: its text, its kind and
+/// its app. Nothing when none is under way, or the reading is unstable.
+fn collect_reading(
+    collection: &crate::collect::Collection,
+    reading: &ClipReading,
+) -> Option<(String, ItemKind, String)> {
+    if !collection.state().active || !reading.is_stable() {
+        return None;
+    }
+    let text = reading
+        .clip
+        .text
+        .as_deref()
+        .filter(|t| !t.trim().is_empty())?;
+    Some((
+        text.to_string(),
+        detect_kind(text),
+        reading.source.name.clone(),
+    ))
 }
 
 /// Looks at the pasteboard once, with the gate held from the change count to
@@ -705,6 +733,11 @@ fn capture_reading(store_lock: &Mutex<Store>, reading: ClipReading) -> bool {
         .is_ok();
     }
 
+    // A picture is only ever kept as a file: from an app kept in memory
+    // alone it is not captured (4.1).
+    if crate::capture_policy::in_memory(&crate::lock_store(store_lock).settings, &front.bundle_id) {
+        return false;
+    }
     let Some((png, decoded)) = decode_capture(raw.png, raw.tiff) else {
         return false;
     };
@@ -1108,6 +1141,164 @@ mod tests {
         let looked = look(board, own, pause, rules(), glance);
         watch.last = looked.last;
         (outcome(looked.found, store), Some(window))
+    }
+
+    /// One copy by `app`, looked at under the rules the settings give it
+    /// (4.1): excluded by `blocked_apps`, collected as `settle` collects.
+    fn copy_from(
+        board: &FakeBoard,
+        store: &Mutex<Store>,
+        collection: &crate::collect::Collection,
+        text: &str,
+        app: (&str, &str),
+    ) -> &'static str {
+        let glance = board.write(text, None);
+        let (enabled, blocked) = {
+            let s = crate::lock_store(store);
+            (
+                s.settings.capture_enabled,
+                crate::capture_policy::blocked_apps(&s.settings),
+            )
+        };
+        let source = macos::FrontApp {
+            name: app.0.into(),
+            bundle_id: app.1.into(),
+            ..Default::default()
+        };
+        let found = look(
+            board,
+            &OwnWrites::new(),
+            &Mutex::new(Pause::Off),
+            Rules {
+                enabled,
+                excluded: blocked.contains(&source.bundle_id),
+                source,
+                ..rules()
+            },
+            glance,
+        )
+        .found;
+        if let Look::Read(reading) = &found {
+            if let Some((text, kind, app)) = collect_reading(collection, reading) {
+                collection.offer(&text, kind, &app);
+            }
+        }
+        outcome(found, store)
+    }
+
+    const MAIL: (&str, &str) = ("Mail Example", "com.example.mail");
+    const BROWSER: (&str, &str) = ("Browser Example", "com.example.browser");
+
+    /// 22: after «استبعد هذا التطبيق», a copy from it then one from the
+    /// browser — the browser's alone is new. Undo, and the app is captured
+    /// again.
+    #[test]
+    fn an_excluded_app_then_the_browser_and_undo() {
+        let board = FakeBoard::new(1, "");
+        let (_dir, store) = empty_store();
+        let none = crate::collect::Collection::new();
+        crate::lock_store(&store)
+            .settings
+            .excluded_apps
+            .push(MAIL.1.into());
+        assert_eq!(
+            copy_from(&board, &store, &none, "رسالة عمل", MAIL),
+            "skipped"
+        );
+        assert_eq!(
+            copy_from(&board, &store, &none, "رابط بحث", BROWSER),
+            "captured"
+        );
+        let texts: Vec<_> = crate::lock_store(&store)
+            .history
+            .iter()
+            .map(|i| i.text.clone())
+            .collect();
+        assert_eq!(texts, ["رابط بحث"]);
+        crate::lock_store(&store)
+            .settings
+            .excluded_apps
+            .retain(|id| id != MAIL.1);
+        assert_eq!(
+            copy_from(&board, &store, &none, "رسالة عمل", MAIL),
+            "captured"
+        );
+    }
+
+    /// 06: «أ، ب، أ» collects three pieces in order though history keeps two
+    /// rows; capture turned off collects nothing, and an excluded app (by
+    /// its policy) stays out.
+    #[test]
+    fn collecting_follows_the_capture_decision() {
+        let board = FakeBoard::new(1, "");
+        let (_dir, store) = empty_store();
+        crate::lock_store(&store).settings.app_policies =
+            crate::capture_policy::normalize(vec![crate::capture_policy::AppPolicy {
+                bundle_id: MAIL.1.into(),
+                capture: false,
+                ..Default::default()
+            }]);
+        let c = crate::collect::Collection::new();
+        c.start();
+        copy_from(&board, &store, &c, "أ", BROWSER);
+        copy_from(&board, &store, &c, "ب", BROWSER);
+        copy_from(&board, &store, &c, "أ", BROWSER);
+        assert_eq!(crate::lock_store(&store).history.len(), 2, "history merges");
+        assert_eq!(copy_from(&board, &store, &c, "من البريد", MAIL), "skipped");
+        crate::lock_store(&store).settings.capture_enabled = false;
+        assert_eq!(
+            copy_from(&board, &store, &c, "والالتقاط متوقف", BROWSER),
+            "skipped"
+        );
+        crate::lock_store(&store).settings.capture_enabled = true;
+        copy_from(&board, &store, &c, "د", BROWSER);
+        let texts: Vec<_> = c.finish().unwrap().into_iter().map(|p| p.text).collect();
+        assert_eq!(texts, ["أ", "ب", "أ", "د"]);
+    }
+
+    /// 4.1: a picture from an app kept in memory alone is not captured — it
+    /// would only ever be kept as a file.
+    #[test]
+    fn a_picture_from_a_memory_app_is_not_kept() {
+        let (dir, store) = empty_store();
+        crate::lock_store(&store).settings.app_policies =
+            crate::capture_policy::normalize(vec![crate::capture_policy::AppPolicy {
+                bundle_id: MAIL.1.into(),
+                storage: crate::capture_policy::Storage::Memory,
+                ..Default::default()
+            }]);
+        let png = {
+            let mut bytes = Vec::new();
+            image::DynamicImage::new_rgba8(4, 4)
+                .write_to(
+                    &mut std::io::Cursor::new(&mut bytes),
+                    image::ImageFormat::Png,
+                )
+                .unwrap();
+            bytes
+        };
+        let reading = ClipReading {
+            before: 1,
+            after: 1,
+            clip: macos::RawClip {
+                png: Some(png),
+                ..Default::default()
+            },
+            source: macos::FrontApp {
+                name: MAIL.0.into(),
+                bundle_id: MAIL.1.into(),
+                ..Default::default()
+            },
+        };
+        assert!(!capture_reading(&store, reading));
+        assert!(crate::lock_store(&store).history.is_empty());
+        assert!(
+            !dir.join("images").exists()
+                || std::fs::read_dir(dir.join("images"))
+                    .unwrap()
+                    .next()
+                    .is_none()
+        );
     }
 
     /// IMP-10: with «لا تحفظ ما يشبه مفتاحًا سريًا» on, a copy shaped like a
