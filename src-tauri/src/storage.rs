@@ -203,7 +203,7 @@ impl RackSettings {
     /// Why these cannot be the racks' settings, or `Ok`. Whether two
     /// shortcuts clash is `hotkeys`' to say, weighing only what changed.
     pub fn check(&self) -> Result<(), &'static str> {
-        const INVALID: &str = "إعدادات الرفوف غير صالحة";
+        let invalid = crate::i18n::t("racks.settings_invalid");
         // A key the recorder writes: one the plugin would refuse must not wait
         // in the file for the engine to find it.
         let reads = |accel: &str| {
@@ -222,7 +222,7 @@ impl RackSettings {
         if sound {
             Ok(())
         } else {
-            Err(INVALID)
+            Err(invalid)
         }
     }
 }
@@ -358,6 +358,9 @@ pub struct Settings {
     /// «الرفوف» (م-ر١).
     #[serde(deserialize_with = "lenient_racks")]
     pub racks: RackSettings,
+    /// «اللغة / Language»: what رفّ's own words are written in.
+    #[serde(deserialize_with = "crate::i18n::lenient_language")]
+    pub language: crate::i18n::Language,
     /// These are the defaults standing in for a `settings.json` that could not
     /// be read. Written down, so the notice outlives a restart and any other
     /// save; only turning capture back on — the user's confirmation — clears it.
@@ -392,6 +395,7 @@ pub struct SettingsPatch {
     pub skip_secrets: Option<bool>,
     pub ocr_enabled: Option<bool>,
     pub racks: Option<RackPatch>,
+    pub language: Option<crate::i18n::Language>,
 }
 
 impl SettingsPatch {
@@ -440,6 +444,9 @@ impl SettingsPatch {
         if let Some(patch) = self.racks {
             next.racks = patch.applied_to(&current.racks);
         }
+        if let Some(value) = self.language {
+            next.language = value;
+        }
         next
     }
 }
@@ -461,6 +468,7 @@ impl Default for Settings {
             skip_secrets: false,
             ocr_enabled: false,
             racks: RackSettings::default(),
+            language: Default::default(),
             settings_recovered: false,
         }
     }
@@ -1174,6 +1182,22 @@ fn try_save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     stage_json(path, value)?.commit()
 }
 
+/// What a layer that could not be serialized says.
+fn prepare_failed(path: &Path, err: &dyn std::fmt::Display) -> String {
+    crate::i18n::tf(
+        "errors.prepare_failed",
+        &[("path", &path.display()), ("error", err)],
+    )
+}
+
+/// What a layer that could not be written says.
+fn write_failed(path: &Path, err: &dyn std::fmt::Display) -> String {
+    crate::i18n::tf(
+        "errors.save_failed",
+        &[("path", &path.display()), ("error", err)],
+    )
+}
+
 /// Serializes `value` for `path` and takes the ticket that orders its write.
 ///
 /// Compact, not pretty: nothing but the machine reads these files, and at the
@@ -1184,8 +1208,7 @@ fn try_save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 /// same order as the states they describe — which is what lets a write that
 /// happens after the lock was released still be placed correctly.
 fn stage_json<T: Serialize>(path: &Path, value: &T) -> Result<LayerWrite, String> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|err| format!("تعذّر تجهيز {} للحفظ: {err}", path.display()))?;
+    let bytes = serde_json::to_vec(value).map_err(|err| prepare_failed(path, &err))?;
     let ticket = next_write_ticket();
     staged_tickets()
         .lock()
@@ -1232,7 +1255,7 @@ fn write_layer_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     };
     written
         .and_then(|_| fs::rename(&tmp, path))
-        .map_err(|err| format!("تعذّر حفظ {}: {err}", path.display()))?;
+        .map_err(|err| write_failed(path, &err))?;
     if durable {
         sync_parent_dir(path);
     }
@@ -1998,11 +2021,11 @@ impl Store {
     /// opened or dragged.
     pub(crate) fn stage_capture(&mut self, result: CaptureResult) -> Result<StagedCapture, String> {
         if result.outcome == CaptureOutcome::Failed {
-            return Err("لم يُلتقط شيء".into());
+            return Err(crate::i18n::t("errors.nothing_captured").into());
         }
         let layer = result
             .layer
-            .ok_or_else(|| "تعذّر تحديد طبقة الالتقاط".to_string())?;
+            .ok_or_else(|| crate::i18n::t("errors.capture_layer").to_string())?;
         let write = match layer {
             DeletedLayer::Pinned => stage_json(&self.dir.join(PINNED_FILE), &self.pinned),
             DeletedLayer::History => stage_json(&self.dir.join(HISTORY_FILE), &self.history),
@@ -2291,7 +2314,10 @@ impl Store {
                     Ok(())
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(err) => Err(format!("تعذّر إغلاق سجل الحذف المؤقت: {err}")),
+                Err(err) => Err(crate::i18n::tf(
+                    "errors.close_delete_journal",
+                    &[("error", &err)],
+                )),
             }
         }
     }
@@ -2312,7 +2338,10 @@ impl Store {
                     Ok(())
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(err) => Err(format!("تعذّر إغلاق سجل التثبيت المؤقت: {err}")),
+                Err(err) => Err(crate::i18n::tf(
+                    "errors.close_pin_journal",
+                    &[("error", &err)],
+                )),
             }
         }
     }
@@ -2593,7 +2622,7 @@ impl Store {
                 thumb_file: None,
                 hash: None,
                 source_app_bundle_id: String::new(),
-                source_app: "نسخة احتياطية".into(),
+                source_app: crate::i18n::t("content.backup_source").into(),
                 created_at: stamp,
                 is_pinned: true,
                 pinned_order: Some(next_order),
@@ -2656,7 +2685,7 @@ impl Store {
                 seen.insert(id.as_str()) && self.pinned.iter().any(|item| item.id == *id)
             });
         if !matches_shelf {
-            return Err("ترتيب المثبتات لا يطابق المحفوظ".into());
+            return Err(crate::i18n::t("errors.pinned_order").into());
         }
 
         let previous = self.pinned.clone();
@@ -2806,14 +2835,14 @@ impl Store {
         let was_pinned = self
             .find(id)
             .map(|item| item.is_pinned)
-            .ok_or_else(|| "العنصر غير موجود".to_string())?;
+            .ok_or_else(|| crate::i18n::t("errors.item_missing").to_string())?;
         if was_pinned == desired {
             return Ok(desired);
         }
         let old_history = self.history.clone();
         let old_pinned = self.pinned.clone();
         let Some(pending) = self.move_pin(id) else {
-            return Err("تعذّر تغيير حالة التثبيت".into());
+            return Err(crate::i18n::t("errors.pin_failed").into());
         };
 
         // From here on every early return puts both layers back first.
@@ -2868,7 +2897,7 @@ impl Store {
                     .position(|item| item.id == id)
                     .map(|index| (DeletedLayer::Pinned, index))
             })
-            .ok_or_else(|| "العنصر غير موجود".to_string())?;
+            .ok_or_else(|| crate::i18n::t("errors.item_missing").to_string())?;
 
         self.commit_any_pending_delete()?;
         let source = match location.0 {
@@ -3196,7 +3225,7 @@ impl Store {
     /// caller proves it owns the current receipt.
     pub fn commit_delete(&mut self, token: &str) -> Result<(), String> {
         if self.pending_delete.as_ref().map(|p| p.token.as_str()) != Some(token) {
-            return Err("انتهت مهلة التراجع عن الحذف".into());
+            return Err(crate::i18n::t("errors.undo_expired").into());
         }
         self.commit_any_pending_delete()
     }
@@ -5303,6 +5332,7 @@ mod tests {
                 // patch below carries it, and it stays on.
                 locked_confirm: true,
             },
+            language: crate::i18n::Language::En,
             settings_recovered: false,
         };
         let json = serde_json::to_value(&wanted).unwrap();
@@ -5323,6 +5353,7 @@ mod tests {
                 "followSystem",
                 "historyLimit",
                 "hotkey",
+                "language",
                 "launchAtLogin",
                 "learningEnabled",
                 "ocrEnabled",

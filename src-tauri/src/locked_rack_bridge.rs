@@ -231,8 +231,9 @@ impl Enclave for SecureEnclave {
         Context(NonNull::new(p).expect("lr_context_new returns a retained LAContext"))
     }
 
-    fn confirm(&self, ctx: &Context, reason: &str) -> Result<(), Error> {
-        let reason = CString::new(reason).map_err(|_| Error::Bridge {
+    fn confirm(&self, ctx: &Context, reason: &'static str) -> Result<(), Error> {
+        // The system's dialog shows these words: in the interface's language.
+        let reason = CString::new(crate::i18n::t(reason)).map_err(|_| Error::Bridge {
             code: LR_OTHER,
             message: "the reason holds a NUL".into(),
         })?;

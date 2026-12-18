@@ -12,6 +12,7 @@ mod commands;
 mod diagnostics;
 mod hotkeys;
 mod hud;
+mod i18n;
 mod locked_rack;
 mod login_item;
 mod macos;
@@ -229,12 +230,17 @@ pub fn relaunch(app: &tauri::AppHandle, reopen_settings: bool) -> Result<(), Str
         // Dev mode has no packaged bundle for LaunchServices.
         return app
             .run_on_main_thread(move || handle.restart())
-            .map_err(|err| format!("تعذّر جدولة إعادة تشغيل Raff: {err}"));
+            .map_err(|err| relaunch_failed(&err));
     };
     // Do not exit unless the detached relauncher really exists.
     macos::spawn_relauncher(&bundle, std::process::id(), reopen_settings)?;
     app.run_on_main_thread(move || handle.exit(0))
-        .map_err(|err| format!("تعذّر جدولة إعادة تشغيل Raff: {err}"))
+        .map_err(|err| relaunch_failed(&err))
+}
+
+/// What a restart that could not be arranged says.
+pub fn relaunch_failed(err: &dyn std::fmt::Display) -> String {
+    i18n::tf("system.relaunch_failed", &[("error", err)])
 }
 
 /// Debug builds only: `RAFF_DATA_DIR` points the store somewhere else, so a
@@ -423,6 +429,8 @@ fn main() {
                 Some(rack_locked::system()),
             );
             startup_trace::mark("storage_loaded");
+            // Before the menu bar, a window or a notice says anything.
+            i18n::set_lang(store.settings.language);
             let shortcuts = hotkeys::wanted(&store.settings);
             let open_welcome = should_open_welcome(store.settings.first_run_shown);
             let capture_enabled = store.settings.capture_enabled;
@@ -454,6 +462,8 @@ fn main() {
             login_item::at_launch(&handle);
             startup_trace::mark("login_item_checked");
             panel::init(&handle)?;
+            // The panel is declared in tauri.conf.json, titled in Arabic.
+            i18n::retitle_windows(&handle);
             startup_trace::mark("panel_init_done");
             // So the icon is truthful from the first frame, not from whenever
             // something first happens to ask: the bird starts in the state

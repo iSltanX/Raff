@@ -207,7 +207,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|_| fs::rename(&tmp, path))
         .map_err(|err| {
             let _ = fs::remove_file(&tmp);
-            format!("تعذّر حفظ {}: {err}", path.display())
+            said("errors.save_failed", path, &err)
         })?;
     // The rename itself, best effort: the index is already whole either way.
     if let Some(parent) = path.parent() {
@@ -216,16 +216,21 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// What a file or folder that could not be written says.
+fn said(key: &'static str, path: &Path, err: &dyn std::fmt::Display) -> String {
+    crate::i18n::tf(key, &[("path", &path.display()), ("error", err)])
+}
+
 /// Writes the locked racks' key records, in a folder of their own.
 fn write_keys(dir: &Path, keys: &Keyring) -> Result<(), String> {
     let folder = dir.join(LOCKED_DIR);
-    fs::create_dir_all(&folder).map_err(|err| format!("تعذّر إنشاء {}: {err}", folder.display()))?;
+    fs::create_dir_all(&folder).map_err(|err| said("errors.create_failed", &folder, &err))?;
     let bytes = serde_json::to_vec(&StoredKeys {
         version: VERSION,
         confirm: stored_key(&keys.confirm),
         silent: stored_key(&keys.silent),
     })
-    .map_err(|err| format!("تعذّر تجهيز مفاتيح الرفوف المقفلة للحفظ: {err}"))?;
+    .map_err(|err| crate::i18n::tf("errors.locked_keys_prepare", &[("error", &err)]))?;
     write_atomic(&folder.join(KEYS_FILE), &bytes)
 }
 
@@ -240,7 +245,7 @@ pub fn write(
     racks: &[SnapRack],
     keys: Option<&Keyring>,
 ) -> Result<HashSet<String>, String> {
-    fs::create_dir_all(dir).map_err(|err| format!("تعذّر إنشاء {}: {err}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|err| said("errors.create_failed", dir, &err))?;
     if let Some(keys) = keys {
         write_keys(dir, keys)?;
     }
@@ -295,7 +300,7 @@ pub fn write(
         version: VERSION,
         racks: stored,
     })
-    .map_err(|err| format!("تعذّر تجهيز {} للحفظ: {err}", dir.join(FILE).display()))?;
+    .map_err(|err| said("errors.prepare_failed", &dir.join(FILE), &err))?;
     let written = write_atomic(&dir.join(FILE), &bytes);
     crate::racks::zero(&mut bytes);
     written?;

@@ -115,7 +115,7 @@ impl RackContent {
             data(PNG).map(<[u8]>::to_vec),
             data(TIFF).map(<[u8]>::to_vec),
         )?;
-        let label = format!("صورة {}×{}", decoded.width(), decoded.height());
+        let label = crate::i18n::image_label(decoded.width(), decoded.height());
         let mut content = base(ItemKind::Image, label);
         content.png = Some(png);
         Some(content)
@@ -245,7 +245,7 @@ impl RackContent {
     /// text, on one line, or that it is a picture.
     pub fn glimpse(&self, max: usize) -> String {
         if self.png.is_some() {
-            return "صورة".into();
+            return crate::i18n::t("hud.image").into();
         }
         let line: String = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut out: String = line.chars().take(max).collect();
@@ -285,7 +285,9 @@ impl Drop for RackContent {
 /// What a page shows of a locked rack's content: never a character of it.
 pub const LOCKED_GLIMPSE: &str = "••••";
 /// What VoiceOver says in its place.
-pub const LOCKED_SAID: &str = "رفّ مقفل";
+pub fn locked_said() -> &'static str {
+    crate::i18n::t("hud.locked_rack")
+}
 /// The first bytes of what a locked rack seals.
 const SEALED_MAGIC: &[u8] = b"RFL1";
 /// The rack asked for is not a locked one (the secret field).
@@ -1238,8 +1240,14 @@ impl RackStore {
             seal_state: None,
             item: slot.items.front().map(|entry| RackItemView {
                 kind: entry.content.kind,
-                text: preview(&entry.content.text),
-                source_app: entry.content.source_app.clone(),
+                text: match entry.content.kind {
+                    ItemKind::Image => crate::i18n::shown_image_label(&entry.content.text),
+                    _ => preview(&entry.content.text),
+                },
+                source_app: crate::i18n::shown_source(
+                    &entry.content.source_app,
+                    &entry.content.source_app_bundle_id,
+                ),
                 placed_at: entry.content.placed_at,
                 has_image: entry.content.png.is_some(),
             }),

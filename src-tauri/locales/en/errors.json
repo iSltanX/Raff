@@ -1,0 +1,18 @@
+{
+  "errors.history_limit": "Invalid history limit",
+  "errors.retention": "Invalid retention period",
+  "errors.hotkey": "Invalid keyboard shortcut",
+  "errors.excluded_apps": "Invalid list of excluded apps",
+  "errors.prepare_failed": "Couldn’t prepare {path} for saving: {error}",
+  "errors.save_failed": "Couldn’t save {path}: {error}",
+  "errors.create_failed": "Couldn’t create {path}: {error}",
+  "errors.locked_keys_prepare": "Couldn’t prepare the locked racks’ keys for saving: {error}",
+  "errors.nothing_captured": "Nothing was captured",
+  "errors.capture_layer": "Couldn’t tell where to save the capture",
+  "errors.close_delete_journal": "Couldn’t close the delete journal: {error}",
+  "errors.close_pin_journal": "Couldn’t close the pin journal: {error}",
+  "errors.pinned_order": "The pinned order doesn’t match what’s saved",
+  "errors.item_missing": "The item no longer exists",
+  "errors.pin_failed": "Couldn’t change the pinned state",
+  "errors.undo_expired": "The time to undo the deletion has passed"
+}

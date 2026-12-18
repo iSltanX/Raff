@@ -107,6 +107,22 @@ pub fn racks_in(bytes: &[u8]) -> bool {
         .is_some_and(|settings| settings.racks.is_some())
 }
 
+/// Whether the file's settings carry `language`.
+fn language_in(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct File {
+        settings: Option<Of>,
+    }
+    #[derive(Deserialize)]
+    struct Of {
+        language: Option<serde::de::IgnoredAny>,
+    }
+    serde_json::from_slice::<File>(bytes)
+        .ok()
+        .and_then(|file| file.settings)
+        .is_some_and(|settings| settings.language.is_some())
+}
+
 /// Reads a backup, refusing anything that is not exactly one: another format
 /// or version, an unknown field, a picture, an empty item or one over the
 /// limits a copy is held to, a name over its cap, or settings `validate`
@@ -127,7 +143,12 @@ pub fn parse(
     if header.version.is_some_and(|version| version > VERSION) {
         return Err(NEWER.into());
     }
-    let file: BackupFile = serde_json::from_slice(bytes).map_err(|_| INVALID.to_string())?;
+    let mut file: BackupFile = serde_json::from_slice(bytes).map_err(|_| INVALID.to_string())?;
+    // A file from before the language keeps the one in use: the default
+    // standing in for it must not switch the interface on import.
+    if !language_in(bytes) {
+        file.settings.language = crate::i18n::lang();
+    }
     let label_ok = |l: &Option<String>| {
         l.as_deref()
             .is_none_or(|l| l.chars().count() <= crate::storage::LABEL_MAX_CHARS)
@@ -209,8 +230,10 @@ pub async fn export_backup(
         let store = crate::lock_store(&state.store);
         build(&store, crate::storage::now_ms())
     };
-    let Some(path) =
-        on_main_panel(|| crate::macos::choose_backup_destination("رف — نسخة احتياطية.json")).await
+    let Some(path) = on_main_panel(|| {
+        crate::macos::choose_backup_destination(crate::i18n::t("system.backup.file_name"))
+    })
+    .await
     else {
         return Ok(ExportDto {
             saved: false,

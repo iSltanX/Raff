@@ -47,6 +47,7 @@ use objc2_foundation::{
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::bird::{plan, render_image, Cue, Mode, Pose, Timeline};
+use crate::i18n::{t, tf};
 use crate::{commands, macos, panel, Pause};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -87,28 +88,21 @@ pub fn mode_for(glyph: Glyph) -> Mode {
 /// The status sentence — one wording for the menu header, the tooltip, the
 /// panel strip and Settings (Figma «STATES • One status system» 279:651).
 pub fn status_text(glyph: Glyph, pause: &crate::PauseView) -> String {
-    match glyph {
-        Glyph::Fault => "توقّف الالتقاط — أعد تشغيل رفّ".into(),
-        Glyph::Off => "الالتقاط معطّل من الإعدادات".into(),
+    let key = match glyph {
+        Glyph::Fault => "tray.status.fault",
+        Glyph::Off => "tray.status.off",
         Glyph::Paused => match pause.kind {
-            "skipNext" => "سيتجاهل رفّ النسخة التالية".into(),
+            "skipNext" => "tray.status.skip_next",
             "timed" => match pause.minutes_left {
-                Some(n) => format!("الالتقاط موقوف — يُستأنف بعد {} د", arabic_digits(n)),
-                None => "الالتقاط موقوف مؤقتًا".into(),
+                Some(n) => return tf("tray.status.paused_minutes", &[("n", &n)]),
+                None => "tray.status.paused",
             },
-            "untilRestart" => "الالتقاط موقوف حتى إعادة التشغيل".into(),
-            _ => "الالتقاط موقوف مؤقتًا".into(),
+            "untilRestart" => "tray.status.paused_until_restart",
+            _ => "tray.status.paused",
         },
-        Glyph::Capturing => "رفّ يحفظ ما تنسخه".into(),
-    }
-}
-
-/// Western digits → Arabic-Indic, as the interface writes numbers.
-fn arabic_digits(n: u64) -> String {
-    n.to_string()
-        .chars()
-        .map(|c| char::from_u32(0x0660 + c.to_digit(10).unwrap_or(0)).unwrap_or(c))
-        .collect()
+        Glyph::Capturing => "tray.status.capturing",
+    };
+    t(key).into()
 }
 
 define_class!(
@@ -261,12 +255,12 @@ const COPY_TAG: isize = 100;
 
 /// A rack item's title: «الصق من الرفّ ن» or «انسخ إلى الرفّ ن».
 fn rack_title(paste: bool, n: u8) -> String {
-    let n = arabic_digits(u64::from(n));
-    if paste {
-        format!("الصق من الرفّ {n}")
+    let key = if paste {
+        "tray.rack.paste"
     } else {
-        format!("انسخ إلى الرفّ {n}")
-    }
+        "tray.rack.copy"
+    };
+    tf(key, &[("n", &n)])
 }
 
 /// A rack item's tag, as `rack_of_tag` reads it back.
@@ -327,6 +321,8 @@ struct Native {
     item: Retained<NSStatusItem>,
     menu: Retained<NSMenu>,
     items: MenuItems,
+    /// The items with a fixed title, each with its catalog key.
+    titled: Vec<(Retained<NSMenuItem>, &'static str)>,
     rests: [Retained<NSImage>; 4],
     bird: RefCell<Bird>,
     _capture_menu: Retained<NSMenu>,
@@ -553,7 +549,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     if let Some(button) = item.button(mtm) {
         let first = frame(mtm, &pose);
         button.setImage(Some(first.as_deref().unwrap_or(&rests[rest_index(mode)])));
-        button.setToolTip(Some(&NSString::from_str("رفّ")));
+        button.setToolTip(Some(&NSString::from_str(t("app.name"))));
         unsafe {
             button.setTarget(Some(&target));
             button.setAction(Some(sel!(statusItemClicked:)));
@@ -576,18 +572,27 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         item
     };
 
+    // An item whose title is fixed: named by its catalog key, and kept to
+    // be worded again when the language changes (`relocalize`).
+    let titled = RefCell::new(Vec::new());
+    let fixed = |key: &'static str, action: Option<Sel>, shortcut: &str| {
+        let item = new_item(t(key), action, shortcut);
+        titled.borrow_mut().push((item.clone(), key));
+        item
+    };
+
     // Pausing lives one level down: four choices and the way back.
     let capture_menu = NSMenu::new(mtm);
     capture_menu.setAutoenablesItems(false);
-    let skip_next = new_item("تجاهل النسخة التالية", Some(sel!(skipNextCopy:)), "");
-    let fifteen = new_item("إيقاف ١٥ دقيقة", Some(sel!(pauseFifteen:)), "");
-    let hour = new_item("إيقاف ساعة", Some(sel!(pauseHour:)), "");
-    let until_restart = new_item(
-        "إيقاف حتى إعادة التشغيل",
+    let skip_next = fixed("tray.menu.skip_next", Some(sel!(skipNextCopy:)), "");
+    let fifteen = fixed("tray.menu.pause_15", Some(sel!(pauseFifteen:)), "");
+    let hour = fixed("tray.menu.pause_hour", Some(sel!(pauseHour:)), "");
+    let until_restart = fixed(
+        "tray.menu.pause_until_restart",
         Some(sel!(pauseUntilRestart:)),
         "",
     );
-    let resume = new_item("استئناف الالتقاط", Some(sel!(resumeCapture:)), "");
+    let resume = fixed("tray.menu.resume", Some(sel!(resumeCapture:)), "");
     for entry in [&skip_next, &fifteen, &hour, &until_restart] {
         capture_menu.addItem(entry);
     }
@@ -611,18 +616,26 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let rack_copy: Vec<_> = (1..=crate::storage::MAX_RACKS)
         .map(|n| rack_item(rack_title(false, n), rack_tag(false, n)))
         .collect();
-    let racks = new_item("الرفوف", None, "");
+    let racks = fixed("tray.menu.racks", None, "");
     racks.setSubmenu(Some(&racks_menu));
 
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
     // A line that says what رفّ is doing right now; it is not a command.
-    let header = new_item("رفّ يحفظ ما تنسخه", None, "");
+    let header = new_item(
+        &status_text(Glyph::Capturing, &Default::default()),
+        None,
+        "",
+    );
     header.setEnabled(false);
-    let enable_capture = new_item("تفعيل الالتقاط", Some(sel!(enableCapture:)), "");
-    let restart = new_item("إعادة تشغيل رفّ", Some(sel!(restartApp:)), "");
-    let grant = new_item("تفعيل اللصق التلقائي…", Some(sel!(grantAccessibility:)), "");
-    let capture = new_item("الالتقاط", None, "");
+    let enable_capture = fixed("tray.menu.enable_capture", Some(sel!(enableCapture:)), "");
+    let restart = fixed("tray.menu.restart", Some(sel!(restartApp:)), "");
+    let grant = fixed(
+        "tray.menu.enable_auto_paste",
+        Some(sel!(grantAccessibility:)),
+        "",
+    );
+    let capture = fixed("tray.menu.capture", None, "");
     capture.setSubmenu(Some(&capture_menu));
 
     menu.addItem(&header);
@@ -630,21 +643,21 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     menu.addItem(&restart);
     menu.addItem(&grant);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&new_item("فتح رفّ", Some(sel!(openPanel:)), ""));
+    menu.addItem(&fixed("tray.menu.open", Some(sel!(openPanel:)), ""));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&capture);
     menu.addItem(&racks);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&new_item("الإعدادات…", Some(sel!(openSettings:)), ","));
-    menu.addItem(&new_item(
-        "التحقق من التحديثات…",
+    menu.addItem(&fixed("tray.menu.settings", Some(sel!(openSettings:)), ","));
+    menu.addItem(&fixed(
+        "tray.menu.check_updates",
         Some(sel!(checkUpdates:)),
         "",
     ));
-    menu.addItem(&new_item("أبلغ عن مشكلة…", Some(sel!(openReport:)), ""));
-    menu.addItem(&new_item("عن رفّ", Some(sel!(openAbout:)), ""));
+    menu.addItem(&fixed("tray.menu.report", Some(sel!(openReport:)), ""));
+    menu.addItem(&fixed("tray.menu.about", Some(sel!(openAbout:)), ""));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&new_item("إنهاء رفّ", Some(sel!(quitApp:)), "q"));
+    menu.addItem(&fixed("tray.menu.quit", Some(sel!(quitApp:)), "q"));
 
     NATIVE.with(|cell| {
         let _ = cell.set(Native {
@@ -665,6 +678,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 rack_paste,
                 rack_copy,
             },
+            titled: titled.take(),
             rests,
             bird: RefCell::new(Bird::new(mode, reduce_motion())),
             _capture_menu: capture_menu,
@@ -701,18 +715,43 @@ fn tooltip_for(
     racks_on: bool,
 ) -> String {
     let mut tooltip = if paste_permission_needed && glyph == Glyph::Capturing {
-        "رفّ — يحتاج إذن اللصق".to_string()
+        t("tray.tooltip.paste_permission").to_string()
     } else {
-        format!("رفّ — {}", status_text(glyph, pause))
+        tf(
+            "tray.tooltip.status",
+            &[("status", &status_text(glyph, pause))],
+        )
     };
     if accessibility_missing {
-        tooltip.push_str(if racks_on {
-            " · اللصق التلقائي والرفوف معطّلة"
+        tooltip.push_str(t(if racks_on {
+            "tray.tooltip.auto_paste_and_racks_off"
         } else {
-            " · اللصق التلقائي معطّل"
-        });
+            "tray.tooltip.auto_paste_off"
+        }));
     }
     tooltip
+}
+
+/// The language changed (`i18n::language_changed`): every title, the header
+/// and the tooltip are worded again. The menu keeps its items.
+pub fn relocalize() {
+    macos::dispatch_to_main(|| {
+        NATIVE.with(|cell| {
+            let Some(native) = cell.get() else { return };
+            for (item, key) in &native.titled {
+                item.setTitle(&NSString::from_str(t(key)));
+            }
+            let items = &native.items;
+            for (n, (paste, copy)) in
+                (1..=crate::storage::MAX_RACKS).zip(items.rack_paste.iter().zip(&items.rack_copy))
+            {
+                paste.setTitle(&NSString::from_str(&rack_title(true, n)));
+                copy.setTitle(&NSString::from_str(&rack_title(false, n)));
+            }
+            refresh_menu(items);
+        });
+        apply_quiet_state();
+    });
 }
 
 /// «الرفوف» on, as the settings last said. Kept here, not read from the
@@ -1027,8 +1066,8 @@ mod tests {
     /// says which rack, and its tag brings back that rack and that action.
     #[test]
     fn the_racks_menu_names_each_rack_and_its_tag_finds_it_again() {
-        assert_eq!(rack_title(true, 1), "الصق من الرفّ ١");
-        assert_eq!(rack_title(false, 9), "انسخ إلى الرفّ ٩");
+        assert_eq!(rack_title(true, 1), "الصق من الرفّ 1");
+        assert_eq!(rack_title(false, 9), "انسخ إلى الرفّ 9");
         for n in 1..=crate::storage::MAX_RACKS {
             for paste in [true, false] {
                 assert_eq!(
@@ -1125,7 +1164,7 @@ mod tests {
         };
         assert_eq!(
             status_text(Glyph::Paused, &timed),
-            "الالتقاط موقوف — يُستأنف بعد ١٢ د"
+            "الالتقاط موقوف — يُستأنف بعد 12 د"
         );
         for glyph in [Glyph::Capturing, Glyph::Paused, Glyph::Off, Glyph::Fault] {
             assert!(!status_text(glyph, &timed).contains("اللصق"), "{glyph:?}");
