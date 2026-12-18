@@ -92,3 +92,10 @@ opt-level = 3
 codegen-units = 1
 lto = true
 strip = true
+
+# Keep proc macros unstripped: rustc strips them with rust-objcopy, which
+# mis-aligns the LINKEDIT string pool of macOS 12+ dylibs, and macOS 27's dyld
+# refuses to load them (surfacing as E0463 "can't find crate for `tauri_macros`").
+# Only build-time crates are affected; the shipped app stays stripped.
+[profile.release.build-override]
+strip = false
