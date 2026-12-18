@@ -72,12 +72,17 @@ export const api = {
   undoDelete: (token) => invoke('undo_delete', { token }),
   commitDelete: (token) => invoke('commit_delete', { token }),
   clearHistory: () => invoke('clear_history'),
-  // IMP-05: Rust runs the native panels and handles the file.
-  exportBackup: () => invoke('export_backup'),
+  // IMP-05: Rust runs the native panels and handles the file. 5.3: what goes
+  // in is chosen, and sealed under a password Rust neither keeps nor logs.
+  exportBackup: ({ parts, password }) => invoke('export_backup', { parts, password }),
   // Fix 1: the file is read and shown first (`inspect_backup`, read only);
-  // its pinned items are added by its token once the user chooses.
+  // its pinned items are added by its token once the user chooses. 5.3: an
+  // encrypted file is opened by its password first, and forgotten if the
+  // user does not import it. `extra` names the parts only a 5.3 file has.
   inspectBackup: () => invoke('inspect_backup'),
-  importBackup: (token, pinned = true) => invoke('import_backup', { token, pinned }),
+  unlockBackup: (token, password) => invoke('unlock_backup', { token, password }),
+  discardBackup: (token) => invoke('discard_backup', { token }),
+  importBackup: (token, pinned = true, extra = {}) => invoke('import_backup', { token, pinned, ...extra }),
   clearLearning: () => invoke('clear_learning'),
   learningSummary: () => invoke('learning_summary'),
   // Only the fields being changed; the rest stay as the store holds them.

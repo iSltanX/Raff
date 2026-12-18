@@ -60,6 +60,9 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("export_backup", &["settings"]),
     ("import_backup", &["settings"]),
     ("inspect_backup", &["settings"]),
+    // 5.3: an encrypted file, opened by its password, or forgotten.
+    ("unlock_backup", &["settings"]),
+    ("discard_backup", &["settings"]),
     ("clear_learning", &["settings"]),
     ("learning_summary", &["settings"]),
     ("list_running_apps", &["settings"]),

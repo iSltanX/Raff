@@ -1,0 +1,17 @@
+{
+  "format": "raff-backup-encrypted",
+  "version": 1,
+  "kdf": {
+    "algorithm": "argon2id",
+    "version": 19,
+    "memoryKib": 65536,
+    "iterations": 3,
+    "parallelism": 4,
+    "salt": "AAECAwQFBgcICQoLDA0ODw=="
+  },
+  "cipher": {
+    "algorithm": "xchacha20-poly1305",
+    "nonce": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYn"
+  },
+  "ciphertext": "yJcql06Ax9JrgyxgkQumtlpu2nGv3FyJV73KLuZ4d40CCnd05IRDd6eJ/uYLYb6VjoVy2Nzp5D9BLdPcKvX4vYOXQkZ4M3JQx2HV1QyxJ8suE0B+C0i9/fPbnV4m/UrGDvt+0Gvfw6h6dsqXvKB+uSFJtDtByAz3RaSIjm52otiDkUVBTF3xSYBK19XOCcZabDWxNltmTv+x"
+}

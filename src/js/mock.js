@@ -527,24 +527,59 @@ function answer(cmd, args) {
       }
       return Promise.resolve({ source: null, context: null, hits: [], total: 0 });
     }
-    // IMP-05: the browser has no save or open panel; a sample answer.
-    case 'export_backup':
-      return Promise.resolve({ saved: true, items: PINNED.length, pictures: 0 });
-    // Fix 1: what the sample file holds, read and nothing applied.
+    // IMP-05: the browser has no save or open panel; a sample answer. 5.3:
+    // as Rust, a short password is refused before the panel.
+    case 'export_backup': {
+      if (typeof args?.password === 'string' && [...args.password].length < 8) return Promise.reject('raff/backup-password-short');
+      const parts = args?.parts ?? {};
+      return Promise.resolve({
+        saved: true,
+        items: parts.pinned ? PINNED.length : 0,
+        pictures: 0,
+        picturesLeft: 0,
+        templates: 0,
+        transforms: 0,
+        settings: Boolean(parts.settings),
+      });
+    }
+    // Fix 1: the sample file is encrypted (5.3): sealed until `unlock_backup`
+    // opens it with the sample password, «12345678».
     case 'inspect_backup':
+      return Promise.resolve({ chosen: true, token: 'mock-backup', encrypted: true, locked: true });
+    case 'unlock_backup':
+      if (typeof args?.password === 'string' && args.password !== '12345678') return Promise.reject('raff/backup-wrong-password');
       return Promise.resolve({
         chosen: true,
         token: 'mock-backup',
+        encrypted: true,
+        locked: false,
+        parts: { pinned: true, pictures: true, settings: true, transforms: true },
         pinned: 2,
         newPinned: 1,
+        templates: 1,
+        newTemplates: 1,
+        pictures: 2,
+        newPictures: 2,
+        transforms: 1,
+        newTransforms: 1,
         settings: { ...SETTINGS, appearance: 'dark', followSystem: false, racks: { ...(SETTINGS.racks ?? {}), count: 2 } },
         racksInFile: true,
       });
+    case 'discard_backup':
+      return Promise.resolve(null);
     // As Rust, it announces when it added something: the sample adds one.
-    case 'import_backup':
-      if (args.pinned === false) return Promise.resolve({ imported: true, added: 0, skipped: 0, settings: { ...SETTINGS }, racksInFile: true });
+    case 'import_backup': {
+      const extra = {
+        templatesAdded: args.pinned === false ? 0 : 1,
+        picturesAdded: args.pictures ? 2 : 0,
+        picturesSkipped: 0,
+        transformsAdded: args.transforms ? 1 : 0,
+        transformsSkipped: 0,
+      };
+      if (args.pinned === false) return Promise.resolve({ imported: true, added: 0, skipped: 0, ...extra, settings: { ...SETTINGS }, racksInFile: true });
       PINNED.push({ ...PINNED[0], id: `imported-${PINNED.length}`, text: 'عنصر مستورد', label: undefined });
-      return Promise.resolve({ imported: true, added: 1, skipped: 0, settings: { ...SETTINGS }, racksInFile: true });
+      return Promise.resolve({ imported: true, added: 1, skipped: 0, ...extra, settings: { ...SETTINGS }, racksInFile: true });
+    }
     // IMP-07, as Rust: pinned items only, trimmed, capped, blank clears.
     case 'set_label': {
       const entry = PINNED.find((item) => item.id === args.id);

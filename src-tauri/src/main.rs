@@ -6,6 +6,7 @@
 
 mod access;
 mod backup;
+mod backup_crypto;
 mod capture_policy;
 mod chord;
 mod collect;
@@ -345,6 +346,8 @@ fn main() {
             backup::export_backup,
             backup::import_backup,
             backup::inspect_backup,
+            backup::unlock_backup,
+            backup::discard_backup,
             commands::clear_learning,
             commands::learning_summary,
             commands::update_settings,
