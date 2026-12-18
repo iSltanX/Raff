@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { flush, mountPanel, sampleItem, wait } from './helpers/panel-harness.mjs';
+import { flush, mountPanel, panelWords, sampleItem, wait } from './helpers/panel-harness.mjs';
 import { DWELL_MS as DWELL } from '../src/js/hover-intent.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -116,7 +116,14 @@ test('the field and its button look like Najdi in the panel', () => {
 
   const save = /<form[^>]*id="preview-label-form"[\s\S]*?<\/form>/u.exec(html)[0];
   assert.doesNotMatch(save, /btn-primary/u, 'the accent is for «لصق» alone');
-  assert.match(html, /data-action="transform"[\s\S]*?لصق محوَّلًا…/u, 'a noun like its siblings, and … for the menu it opens');
-  assert.match(html, /id="preview-label-text">تسمية</u);
-  assert.doesNotMatch(html, /id="preview-label-text">[^<]*…/u, 'opens a field in place, not a dialog');
+  // The words are keys since 2.1, in both languages.
+  assert.match(html, /data-action="transform"[\s\S]*?data-i18n="panel\.preview\.transform"/u);
+  assert.match(html, /id="preview-label-text" data-i18n="panel\.preview\.name"/u);
+  for (const lang of ['ar', 'en']) {
+    const words = panelWords(lang);
+    assert.match(words['panel.preview.transform'], /…$/u, `${lang}: a noun like its siblings, and … for the menu it opens`);
+    assert.doesNotMatch(words['panel.preview.name'], /…/u, `${lang}: opens a field in place, not a dialog`);
+  }
+  assert.equal(panelWords('ar')['panel.preview.transform'], 'لصق محوَّلًا…');
+  assert.equal(panelWords('ar')['panel.preview.name'], 'تسمية');
 });

@@ -8,7 +8,7 @@
 // pinned marked in place, so ⌘1 stays the newest copy.
 
 import { api, on } from './store.js';
-import { formatNumber, onLanguageChange, plural, syncLanguage } from './i18n.js';
+import { formatNumber, onLanguageChange, plural, syncLanguage, t } from './i18n.js';
 import {
   dayBucket,
   filterItems,
@@ -43,8 +43,17 @@ import {
   createIcon,
 } from './icons.js';
 import { diag, installGlobalTraps } from './diag.js';
+import { actionContext, registry } from './actions/registry.js';
+import { registerBuiltins } from './actions/builtin.js';
+import { registerAreas } from './actions/areas.js';
+import { createActionMenu } from './actions/menu.js';
+import { installOverlayDismissal } from './panel/overlay.js';
+import { fillStaticWords } from './panel/static-words.js';
 
 diag('module:start');
+
+// The words index.html holds as keys, before anything is drawn.
+fillStaticWords(document);
 
 const panelEl = document.getElementById('panel');
 const panelHeaderEl = document.getElementById('panel-header');
@@ -91,11 +100,15 @@ const thumbs = new Map(); // item id → data URL, for the items still in the st
 // is gone) or 'too-large' (it is there and still pastes, but has no thumbnail
 // and is too large to send to the panel).
 const missingThumbs = new Map();
-const UNAVAILABLE_NOTE = { missing: 'الملف مفقود', 'too-large': 'المعاينة غير متاحة' };
+const UNAVAILABLE_KEYS = { missing: 'panel.thumb.missing', 'too-large': 'panel.thumb.tooLarge' };
+const unavailableWords = (reason) => t(UNAVAILABLE_KEYS[reason]);
 const UNAVAILABLE_CLASS = { missing: 'is-image-missing', 'too-large': 'is-preview-unavailable' };
 /** Rust's answer for a picture that is there but too large to send. */
 const PREVIEW_TOO_LARGE = 'raff/preview-too-large';
-const unavailableNote = (id) => UNAVAILABLE_NOTE[missingThumbs.get(id) ?? 'missing'];
+/** What the preview calls an item's kind, in the interface language. */
+const KIND_WORDS = new Set(['text', 'link', 'code', 'image']);
+const kindWords = (type) => t(`panel.kind.${KIND_WORDS.has(type) ? type : 'unknown'}`);
+const unavailableNote = (id) => unavailableWords(missingThumbs.get(id) ?? 'missing');
 const optimisticDeletedIds = new Set();
 const optimisticPins = new Map(); // item id → { generation, value }
 const optimisticRestores = new Map(); // item id → deleted-row snapshot during Undo IPC
@@ -111,11 +124,9 @@ const PIN_TOAST_MS = 3000;
 const DELETE_TOAST_MS = 5000;
 
 /** Why an unpin left its row out of history, in the backend's words (ت٢٩). */
-const UNPIN_REMOVAL_WORDS = Object.freeze({
-  retention: 'أُلغي التثبيت، وحُذف العنصر لانتهاء مدة الاحتفاظ',
-  olderThanHistory: 'أُلغي التثبيت، وحُذف العنصر لأنه أقدم من سجلّك',
-  limit: 'أُلغي التثبيت، وحُذف العنصر لأن سجلّك بلغ حدّه',
-});
+const UNPIN_REMOVAL_REASONS = new Set(['retention', 'olderThanHistory', 'limit']);
+const unpinRemovalWords = (reason) =>
+  t(`panel.unpin.removed.${UNPIN_REMOVAL_REASONS.has(reason) ? reason : 'olderThanHistory'}`);
 /** Longer than PIN_TOAST_MS: this toast carries a button the user needs time
  * to read and act on, not just a status line to glance at. */
 const ACCESS_TOAST_MS = 6000;
@@ -135,10 +146,6 @@ let phase = 'loading';
 // rebuild a thousand rows for an audience of no one.
 let isShown = false;
 
-/** «لصق محوَّلًا»: the item the open menu acts on (null while it is closed),
- *  and its active transform. Up here because `render` asks about it. */
-let transformFor = null;
-let transformActive = -1;
 
 /** Hides the panel and records it, so incoming events stop costing a rebuild. */
 function hidePanel() {
@@ -161,12 +168,12 @@ function setListStructure(hasOptions) {
   listEl.removeAttribute('aria-rowcount');
   if (hasOptions) {
     listEl.setAttribute('role', 'listbox');
-    listEl.setAttribute('aria-label', 'عناصر الحافظة');
+    listEl.setAttribute('aria-label', t('panel.list.label'));
   } else {
     // Loading and empty/error views are status content, so expose the
     // container as a labelled region instead of an empty listbox.
     listEl.setAttribute('role', 'region');
-    listEl.setAttribute('aria-label', 'حالة عناصر الحافظة');
+    listEl.setAttribute('aria-label', t('panel.list.statusLabel'));
   }
 }
 
@@ -303,7 +310,7 @@ function loadingView() {
   const status = document.createElement('span');
   status.className = 'sr-only';
   status.setAttribute('role', 'status');
-  status.textContent = 'جارٍ التحميل…';
+  status.textContent = t('panel.loading');
   view.append(status);
 
   for (let index = 0; index < 4; index++) {
@@ -333,19 +340,19 @@ function loadingView() {
 function failureView() {
   const view = stateView(
     ALERT,
-    'تعذّر عرض محتوى رفّ',
-    'حدث خلل مؤقت في العرض. يمكنك إعادة تحميل الواجهة دون فقدان محتواك.',
+    t('panel.failure.title'),
+    t('panel.failure.sub'),
     'is-failure'
   );
   const action = document.createElement('button');
   action.type = 'button';
   action.className = 'btn';
   action.id = 'failure-reload';
-  action.textContent = 'إعادة تحميل الواجهة';
+  action.textContent = t('panel.failure.reload');
   action.addEventListener('click', () => hardReload('failure-view'));
   const hint = document.createElement('div');
   hint.className = 'state-hint';
-  hint.textContent = 'أو \u2066⌘R\u2069';
+  hint.textContent = t('panel.failure.or', { keys: '\u2066⌘R\u2069' });
   view.append(action, hint);
   return view;
 }
@@ -493,7 +500,7 @@ function buildRow(item, index, phrase = '', apps = []) {
   if (item.isPinned) {
     const pinned = document.createElement('span');
     pinned.className = 'sr-only';
-    pinned.textContent = 'مثبّت، ';
+    pinned.textContent = t('panel.row.pinned');
     preview.append(pinned);
   }
   const line = document.createElement('div');
@@ -543,10 +550,10 @@ function buildRow(item, index, phrase = '', apps = []) {
   pinBtn.tabIndex = -1;
   pinBtn.className = 'row-action pin-btn' + (item.isPinned ? ' is-pinned' : '');
   pinBtn.replaceChildren(createIcon(item.isPinned ? PIN_TOGGLE : PIN));
-  pinBtn.title = item.isPinned ? 'إلغاء تثبيت العنصر' : 'تثبيت العنصر';
+  pinBtn.title = t(item.isPinned ? 'panel.row.unpin' : 'panel.row.pin');
   // A toggle: one name, its state in aria-pressed (ت٤٠). The tooltip may say
   // what a click will do; the accessible name must not flip with the state.
-  pinBtn.setAttribute('aria-label', 'تثبيت العنصر');
+  pinBtn.setAttribute('aria-label', t('panel.row.pin'));
   pinBtn.setAttribute('aria-pressed', String(item.isPinned));
   pinBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -557,8 +564,8 @@ function buildRow(item, index, phrase = '', apps = []) {
   deleteBtn.type = 'button';
   deleteBtn.tabIndex = -1;
   deleteBtn.className = 'row-action delete-btn';
-  deleteBtn.title = 'حذف العنصر';
-  deleteBtn.setAttribute('aria-label', 'حذف العنصر');
+  deleteBtn.title = t('panel.row.delete');
+  deleteBtn.setAttribute('aria-label', t('panel.row.delete'));
   deleteBtn.replaceChildren(createIcon(TRASH));
   deleteBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -574,8 +581,8 @@ function buildRow(item, index, phrase = '', apps = []) {
     const shelf = pinnedShelfIds();
     const at = shelf.indexOf(item.id);
     actions.prepend(
-      moveButton(item.id, -1, MOVE_UP, 'move-up', 'نقل لأعلى', at <= 0),
-      moveButton(item.id, 1, MOVE_DOWN, 'move-down', 'نقل لأسفل', at < 0 || at >= shelf.length - 1)
+      moveButton(item.id, -1, MOVE_UP, 'move-up', t('panel.row.moveUp'), at <= 0),
+      moveButton(item.id, 1, MOVE_DOWN, 'move-down', t('panel.row.moveDown'), at < 0 || at >= shelf.length - 1)
     );
   }
 
@@ -674,7 +681,7 @@ function buildCard(row, item, index) {
     // The flag is drawn for the eye; this says it to a screen reader.
     const pinned = document.createElement('span');
     pinned.className = 'sr-only';
-    pinned.textContent = 'مثبّت، ';
+    pinned.textContent = t('panel.row.pinned');
     time.prepend(pinned);
   }
   // The card keeps its kind glyph for the eye; its option says the source.
@@ -687,7 +694,7 @@ function buildCard(row, item, index) {
   if (item.sourceApp) {
     const source = document.createElement('span');
     source.className = 'sr-only';
-    source.textContent = `، من ${item.sourceApp}`;
+    source.textContent = t('panel.row.from', { app: item.sourceApp });
     foot.append(source);
   }
 
@@ -753,7 +760,7 @@ function movePinned(id, delta) {
   });
   render();
   // Where it went, in words: the keys move it with the focus in search.
-  announce(`نُقل إلى الموضع ${formatNumber(to + 1)} من ${formatNumber(ids.length)}`);
+  announce(t('panel.row.moved', { position: to + 1, total: ids.length }));
 
   enqueueMutation(async () => {
     try {
@@ -848,14 +855,14 @@ function renderList() {
       listEl.append(
         stateView(
           SEARCH,
-          `لا نتائج تطابق «\u2068${shown}\u2069»`,
-          'جرّب كلمة أخرى، أو «من:» واسم التطبيق، أو «اليوم» أو «أمس».',
+          t('panel.empty.noMatch.title', { query: `\u2068${shown}\u2069` }),
+          t('panel.empty.noMatch.sub'),
           'is-no-results'
         )
       );
     } else if (filter !== 'all') {
       listEl.append(
-        stateView(SEARCH, 'لا نتائج', 'لا شيء في هذا التصنيف. اختر «الكل» لترى كل ما نسخته.', 'is-no-results')
+        stateView(SEARCH, t('panel.empty.filter.title'), t('panel.empty.filter.sub'), 'is-no-results')
       );
     } else if (state.unreadableLayer) {
       // The list is empty because a layer did not parse, not because nothing
@@ -864,8 +871,8 @@ function renderList() {
       listEl.append(
         stateView(
           ALERT,
-          'تعذّرت قراءة سجلّك',
-          'محتواك لم يُفقد، واحتفظ رفّ بنسخة منه جانبًا. ما تنسخه من الآن يُحفظ كالمعتاد.',
+          t('panel.empty.unreadable.title'),
+          t('panel.empty.unreadable.sub'),
           'is-unreadable'
         )
       );
@@ -877,8 +884,8 @@ function renderList() {
       listEl.append(
         stateView(
           BRAND_OFF,
-          'سجلّك فارغ',
-          'الالتقاط لا يعمل الآن، فلن يظهر هنا ما تنسخه حتى يعود.',
+          t('panel.empty.title'),
+          t('panel.empty.captureOff.sub'),
           '',
           action && { label: action.stateLabel ?? action.label, run: action.run }
         )
@@ -887,7 +894,7 @@ function renderList() {
       // Genuinely nothing saved yet — never shown for a failed fetch. «الرفّ»
       // names one of the racks now, so the history is «سجلّك» (report §7.4).
       listEl.append(
-        stateView(BRAND, 'سجلّك فارغ', 'انسخ أي نص أو رابط أو صورة، وسيظهر هنا فورًا.')
+        stateView(BRAND, t('panel.empty.title'), t('panel.empty.sub'))
       );
     }
     return;
@@ -922,7 +929,7 @@ function renderList() {
     end.className = 'results-end';
     end.setAttribute('aria-hidden', 'true');
     // Isolated: a Latin query must not reorder the Arabic around it.
-    end.textContent = `نهاية نتائج البحث عن «\u2068${query.trim()}\u2069»`;
+    end.textContent = t('panel.results.end', { query: `\u2068${query.trim()}\u2069` });
     fragment.append(end);
   }
   listEl.append(fragment);
@@ -930,7 +937,6 @@ function renderList() {
   scrollSelectedIntoView();
 }
 
-const PANEL_NAMES = Object.freeze({ today: 'اليوم', yesterday: 'أمس', older: 'أقدم' });
 
 /** A day panel: a 1px line with its name at the start, and its options in a
  *  group named by it. */
@@ -944,7 +950,7 @@ function dayPanel(key) {
   head.id = `raff-panel-${key}`;
   // The group is named by it; read on its own it would be read twice.
   head.setAttribute('aria-hidden', 'true');
-  head.textContent = PANEL_NAMES[key];
+  head.textContent = t(`panel.day.${key}`);
   group.append(head);
   return group;
 }
@@ -962,8 +968,8 @@ function captureStatus() {
     return {
       tone: 'danger',
       icon: ALERT,
-      text: 'توقّف الالتقاط — لا يُحفظ ما تنسخه',
-      action: { label: 'إعادة تشغيل رفّ', run: () => api.restartApp() },
+      text: t('panel.capture.stopped'),
+      action: { label: t('panel.capture.restart'), run: () => api.restartApp() },
       blocking: true,
     };
   }
@@ -974,8 +980,8 @@ function captureStatus() {
     return {
       tone: 'danger',
       icon: ALERT,
-      text: 'تعذّرت قراءة الإعدادات — الالتقاط معطّل حتى تراجعها',
-      action: { label: 'مراجعة', run: () => api.openSettings() },
+      text: t('panel.capture.unreadableSettings'),
+      action: { label: t('panel.capture.review'), run: () => api.openSettings() },
       blocking: true,
     };
   }
@@ -983,8 +989,8 @@ function captureStatus() {
     return {
       tone: 'info',
       icon: CAPTURE_OFF,
-      text: 'الالتقاط معطّل — لا يُحفظ ما تنسخه',
-      action: { label: 'تفعيل', stateLabel: 'تفعيل الالتقاط', run: enableCapture },
+      text: t('panel.capture.off'),
+      action: { label: t('panel.capture.enable'), stateLabel: t('panel.capture.enableCapture'), run: enableCapture },
       blocking: true,
     };
   }
@@ -995,8 +1001,8 @@ function captureStatus() {
     return {
       tone: 'warning',
       icon: ALERT,
-      text: 'يحتاج رفّ إذن اللصق — لا يُحفظ ما تنسخه',
-      action: { label: 'فتح الإعدادات', run: () => api.openSettings() },
+      text: t('panel.capture.permission'),
+      action: { label: t('panel.capture.openSettings'), run: () => api.openSettings() },
       blocking: true,
     };
   }
@@ -1004,17 +1010,17 @@ function captureStatus() {
   if (pause && pause.kind && pause.kind !== 'off') {
     const text =
       pause.kind === 'skipNext'
-        ? 'سيتجاهل رفّ النسخة التالية'
+        ? t('panel.capture.skipNext')
         : pause.kind === 'timed'
           ? pause.minutesLeft
-            ? `الالتقاط موقوف — يُستأنف بعد ${formatNumber(pause.minutesLeft)} د`
-            : 'الالتقاط موقوف مؤقتًا'
-          : 'الالتقاط موقوف حتى إعادة التشغيل';
+            ? t('panel.capture.pausedFor', { minutes: pause.minutesLeft })
+            : t('panel.capture.paused')
+          : t('panel.capture.pausedUntilRestart');
     return {
       tone: 'warning',
       icon: PAUSE,
       text,
-      action: { label: 'استئناف', run: () => api.resumeCapture().then(() => refresh()) },
+      action: { label: t('panel.capture.resume'), run: () => api.resumeCapture().then(() => refresh()) },
       blocking: pause.kind !== 'skipNext',
     };
   }
@@ -1040,9 +1046,9 @@ function hotkeyStatus() {
     icon: KEYBOARD,
     text:
       refusal === 'shared'
-        ? `اختصار رفّ ${keys} يأخذ هذا الأمر من ${SYSTEM_HOTKEYS.has(accel) ? 'macOS' : 'كل التطبيقات'}`
-        : `اختصار رفّ ${keys} يأخذ حرفًا من كل كتابة`,
-    action: { label: 'تغيير', run: () => api.openSettings() },
+        ? t(SYSTEM_HOTKEYS.has(accel) ? 'panel.hotkey.sharedSystem' : 'panel.hotkey.sharedAll', { keys })
+        : t('panel.hotkey.typing', { keys }),
+    action: { label: t('panel.hotkey.change'), run: () => api.openSettings() },
     blocking: false,
   };
 }
@@ -1169,27 +1175,27 @@ function syncShortcutBar() {
   if (query) {
     actions = selected && !independentFocus
       ? [
-          ['↑↓', 'تنقّل'],
-          ['↵', 'اختيار'],
-          ['⌘C', 'نسخ'],
-          ['⌥P', selected.isPinned ? 'إلغاء التثبيت' : 'تثبيت'],
+          ['↑↓', t('panel.keys.navigate')],
+          ['↵', t('panel.keys.choose')],
+          ['⌘C', t('panel.keys.copy')],
+          ['⌥P', t(selected.isPinned ? 'panel.keys.unpin' : 'panel.keys.pin')],
           // Shown last, kept first: the way out of a search (`fitLegend`).
-          ['Esc', 'مسح البحث', -1],
+          ['Esc', t('panel.keys.clearSearch'), -1],
         ]
-      : [['Esc', 'مسح البحث']];
+      : [['Esc', t('panel.keys.clearSearch')]];
   } else if (selected) {
     actions = [
-      ...(!independentFocus ? [['↵', 'لصق']] : []),
-      ...(!independentFocus ? [['⌘C', 'نسخ']] : []),
-      ['⌥P', selected.isPinned ? 'إلغاء التثبيت' : 'تثبيت'],
-      ['⌘⌫', 'حذف'],
-      ...(canReorderByKeys() ? [['⌥↑↓', 'نقل']] : []),
+      ...(!independentFocus ? [['↵', t('panel.keys.paste')]] : []),
+      ...(!independentFocus ? [['⌘C', t('panel.keys.copy')]] : []),
+      ['⌥P', t(selected.isPinned ? 'panel.keys.unpin' : 'panel.keys.pin')],
+      ['⌘⌫', t('panel.keys.delete')],
+      ...(canReorderByKeys() ? [['⌥↑↓', t('panel.keys.reorder')]] : []),
     ];
   } else {
     actions = [
-      ...(visible.length > 0 ? [['⌘1–9', 'لصق سريع']] : []),
-      ['⌘F', 'بحث'],
-      ['⌘,', 'الإعدادات'],
+      ...(visible.length > 0 ? [['⌘1–9', t('panel.keys.quickPaste')]] : []),
+      ['⌘F', t('panel.keys.search')],
+      ['⌘,', t('panel.keys.settings')],
     ];
   }
 
@@ -1271,7 +1277,7 @@ function racksInUse() {
   return racks?.enabled ? racks.racks.filter((rack) => Number.isInteger(rack?.n)) : [];
 }
 
-const rackName = (n) => `الرفّ ${formatNumber(n)}`;
+const rackName = (n) => t('panel.racks.name', { n });
 const clipText = (text, max) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const isolate = (keys) => `⁦${keys}⁩`;
 
@@ -1279,13 +1285,13 @@ const isolate = (keys) => `⁦${keys}⁩`;
  *  says it; anything else by its first words, on one line. */
 function rackPreview(item) {
   // His drawing's words on an empty folder: what to do with it.
-  if (!item) return { text: 'اسحب عنصرًا هنا', dir: null };
+  if (!item) return { text: t('panel.racks.dragHere'), dir: null };
   const link = item.type === 'link' ? linkParts(item.text) : null;
   if (link) return { text: link.host.replace(/^www\./iu, ''), dir: 'ltr' };
   const text = String(item.text ?? '').replace(/\s+/gu, ' ').trim();
   // A picture's text is its size, as Rust writes it («صورة 1440×900»);
   // one without says what it is all the same.
-  if (!text && item.type === 'image') return { text: 'صورة', dir: 'auto' };
+  if (!text && item.type === 'image') return { text: t('panel.racks.image'), dir: 'auto' };
   return { text, dir: 'auto' };
 }
 
@@ -1299,12 +1305,9 @@ function rackCopyStop() {
   return null;
 }
 
-const RACK_COPY_STOPS = Object.freeze({
-  off: 'الالتقاط معطّل، فلا يُنسخ إليه شيء من التطبيقات.',
-  paused: 'الالتقاط موقوف، فلا يُنسخ إليه شيء من التطبيقات.',
-  // Not «لرفّ» here: beside a rack's chip the app's name reads as the rack.
-  permission: 'لا يسمح macOS بقراءة ما تنسخه، فلا يُنسخ إليه شيء من التطبيقات.',
-});
+// Not «لرفّ» in `permission`: beside a rack's chip the app's name reads as
+// the rack.
+const rackCopyStopWords = (stop) => t(`panel.racks.stop.${stop}`);
 
 const ARIA_MODIFIERS = Object.freeze({
   ctrl: 'Control',
@@ -1372,7 +1375,7 @@ function compactPutHint() {
   const family = copies[0].replace(/\+[^+]*$/u, '');
   const oneFamily = copies.every((accel, i) => accel === `${family}+${list[i].n}`);
   if (!oneFamily) return null;
-  return [`${hotkeyDisplay(`${family}+${list[0].n}`)}–${list.at(-1).n}`, 'إلى رفّ'];
+  return [`${hotkeyDisplay(`${family}+${list[0].n}`)}–${list.at(-1).n}`, t('panel.keys.toRack')];
 }
 
 function setText(el, text) {
@@ -1437,21 +1440,21 @@ function rackKindWords({ kind, queued }, compact) {
   if (kind === 'queue') {
     const count = Number.isInteger(queued) && queued > 0 ? formatNumber(queued) : '';
     return {
-      face: compact ? count : `طابور${count ? ` ${count}` : ''}`,
-      said: count ? `طابور فيه ${count}` : 'طابور',
+      face: compact ? count : count ? t('panel.racks.kind.queueCount', { count }) : t('panel.racks.kind.queue'),
+      said: count ? t('panel.racks.kind.queueSaid', { count }) : t('panel.racks.kind.queue'),
     };
   }
-  if (kind === 'temporary') return { face: compact ? '' : 'مؤقت', said: 'مؤقت' };
-  if (kind === 'locked') return { face: compact ? '' : 'مقفل', said: 'رفّ مقفل' };
+  if (kind === 'temporary') {
+    return { face: compact ? '' : t('panel.racks.kind.temporary'), said: t('panel.racks.kind.temporary') };
+  }
+  if (kind === 'locked') return { face: compact ? '' : t('panel.racks.kind.locked'), said: t('panel.racks.kind.lockedSaid') };
   return null;
 }
 
 /** A locked rack that cannot open here (المرحلة ١٣ب): why, in its words.
  *  Decided by Rust without the Secure Enclave (`sealState`). */
-const LOCKED_AWAY = Object.freeze({
-  otherDevice: 'قُفل هذا الرفّ على جهاز آخر، فلا يُفتح هنا.',
-  damaged: 'تلف ما على هذا الرفّ المقفل، فلا يُفتح.',
-});
+const LOCKED_AWAY = new Set(['otherDevice', 'damaged']);
+const lockedAwayWords = (sealState) => (LOCKED_AWAY.has(sealState) ? t(`panel.racks.away.${sealState}`) : null);
 
 function fillRackChip(chip, rack, { target, compact, stop }) {
   const { n, item } = rack;
@@ -1469,9 +1472,9 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   const locked = rack.kind === 'locked' && Boolean(item);
   // Only what Rust knows is said: «unchecked» (this Mac's id did not read)
   // is not «another Mac».
-  const away = locked ? (LOCKED_AWAY[rack.sealState] ?? null) : null;
+  const away = locked ? lockedAwayWords(rack.sealState) : null;
   const held = item && !locked ? clipText(preview.text, RACK_NAME_CHARS) : '';
-  const note = !item && stop ? RACK_COPY_STOPS[stop] : null;
+  const note = !item && stop ? rackCopyStopWords(stop) : null;
 
   chip.classList.toggle('is-empty', !item);
   chip.classList.toggle('is-target', target);
@@ -1491,27 +1494,42 @@ function fillRackChip(chip, rack, { target, compact, stop }) {
   else textEl.removeAttribute('dir');
   // With a row selected, the name says what its shortcut does too: the
   // tooltip that says it is not reliably read.
-  const putLine = target ? `. ${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'} بـ ${copyKeys}` : '';
+  const putAction = t(item ? 'panel.racks.putReplace' : 'panel.racks.putOn');
+  const rackLabel = rackName(n);
+  const withNote = (said) => (note ? t('panel.racks.said.note', { said, note }) : said);
+  const said = locked
+    ? away
+      ? t('panel.racks.said.lockedAway', { rack: rackLabel, kind: named.said, away })
+      : t('panel.racks.said.lockedOpen', { rack: rackLabel, kind: named.said })
+    : named
+      ? item
+        ? t('panel.racks.said.namedHeld', { rack: rackLabel, kind: named.said, held })
+        : withNote(t('panel.racks.said.namedEmpty', { rack: rackLabel, kind: named.said }))
+      : item
+        ? t('panel.racks.said.held', { rack: rackLabel, held })
+        : withNote(t('panel.racks.said.empty', { rack: rackLabel }));
   setText(
     chip.querySelector('.sr-only'),
-    (locked
-      ? `${rackName(n)}، ${named.said}${away ? `. ${away}` : '، الصق منه'}`
-      : named
-        ? `${rackName(n)}، ${named.said}، ${item ? `الصق: ${held}` : `فارغ${note ? `. ${note}` : ''}`}`
-        : item
-          ? `الصق من ${rackName(n)}: ${held}`
-          : `${rackName(n)} فارغ${note ? `. ${note}` : ''}`) + putLine
+    target
+      ? t('panel.racks.said.note', { said, note: t('panel.racks.putWith', { action: putAction, keys: copyKeys }) })
+      : said
   );
   chip.setAttribute('aria-keyshortcuts', ariaKeys(keys.paste));
 
-  const lines = [item ? `${rackName(n)}: ${locked ? preview.text : held}` : `${rackName(n)} فارغ`];
+  const lines = [
+    item
+      ? t('panel.racks.tip.held', { rack: rackLabel, held: locked ? preview.text : held })
+      : t('panel.racks.said.empty', { rack: rackLabel }),
+  ];
   if (named) lines.push(named.said);
   if (away) lines.push(away);
   if (note) lines.push(note);
-  if (item) lines.push(`الصق: ${pasteKeys}`);
-  if (target) lines.push(`${item ? 'ضع المحدَّد مكانه' : 'ضع المحدَّد عليه'}: ${copyKeys}`);
-  else if (!item) lines.push(`${note ? 'ضع عليه صفًّا من السجل' : 'انسخ إليه'}: ${copyKeys}`);
-  if (!item && !target) lines.push('أو اسحب إليه عنصرًا من السجل');
+  if (item) lines.push(t('panel.racks.tip.paste', { keys: pasteKeys }));
+  if (target) lines.push(t('panel.racks.tip.keys', { action: putAction, keys: copyKeys }));
+  else if (!item) {
+    lines.push(t('panel.racks.tip.keys', { action: t(note ? 'panel.racks.tip.putRow' : 'panel.racks.tip.copyTo'), keys: copyKeys }));
+  }
+  if (!item && !target) lines.push(t('panel.racks.tip.drag'));
   const title = lines.join('\n');
   if (chip.title !== title) chip.title = title;
 }
@@ -1522,9 +1540,9 @@ function buildRackAccessSign() {
   const sign = document.createElement('button');
   sign.type = 'button';
   sign.className = 'rack-access';
-  const label = 'اللصق من الرفوف يحتاج إذن تسهيل الوصول';
+  const label = t('panel.racks.access');
   sign.setAttribute('aria-label', label);
-  sign.title = `${label}\nانقر لمنحه`;
+  sign.title = `${label}\n${t('panel.racks.accessClick')}`;
   sign.append(createIcon(ALERT));
   return sign;
 }
@@ -1601,12 +1619,12 @@ function glintRack(n) {
 }
 
 function emptyRackMessage(n) {
-  return `${rackName(n)} فارغ. انسخ إليه بـ ${isolate(hotkeyDisplay(rackShortcuts(n).copy))} من أي تطبيق، أو اسحب إليه عنصرًا من هنا.`;
+  return t('panel.racks.emptyMessage', { rack: rackName(n), keys: isolate(hotkeyDisplay(rackShortcuts(n).copy)) });
 }
 
 function offerRackAccess() {
-  showToast('اللصق من الرفوف يحتاج إذن تسهيل الوصول.', ACCESS_TOAST_MS, 'error', {
-    label: 'منح الإذن',
+  showToast(t('panel.racks.accessToast'), ACCESS_TOAST_MS, 'error', {
+    label: t('panel.action.grant'),
     onClick: grantAccessibility,
   });
 }
@@ -1619,7 +1637,7 @@ function rackFailure(err, n) {
   } else if (String(err) === 'raff/queue-full') {
     // The queue's limit is Rust's (`MAX_QUEUE`, 20); the rack is named here.
     showToast(
-      `طابور ${rackName(n)} ممتلئ (${formatNumber(20)} عنصرًا). الصق منه أو أفرغه، ثم أعد المحاولة.`,
+      t('panel.racks.queueFull', { rack: rackName(n), max: 20 }),
       PIN_TOAST_MS,
       'error'
     );
@@ -1629,7 +1647,7 @@ function rackFailure(err, n) {
     // A locked rack that cannot open here (المرحلة ١٣ب): said before the
     // panel moves, with «أفرغ», the one way out.
     showToast(LOCKED_REFUSALS[String(err)](n), ACCESS_TOAST_MS, 'error', {
-      label: 'أفرغ',
+      label: t('panel.action.emptyRack'),
       onClick: () => {
         api
           .clearRack(n)
@@ -1638,9 +1656,9 @@ function rackFailure(err, n) {
       },
     });
   } else if (String(err) === 'raff/locked-unavailable') {
-    showToast('لا يدعم هذا الجهاز الرفّ المقفل، فلم يوضع عليه شيء.', PIN_TOAST_MS, 'error');
+    showToast(t('panel.racks.lockedUnavailable'), PIN_TOAST_MS, 'error');
   } else if (String(err) === 'raff/lock-failed') {
-    showToast(`تعذّر قفل ما وضعته على ${rackName(n)}. أعد المحاولة.`, PIN_TOAST_MS, 'error');
+    showToast(t('panel.racks.lockFailed', { rack: rackName(n) }), PIN_TOAST_MS, 'error');
   } else if (RACK_FAILURES_AFTER_HIDING.has(String(err))) {
     // Failed after the panel went: the HUD says it (phase 11). Said here
     // too, it would be said twice — the second time by a hidden panel, and
@@ -1662,8 +1680,8 @@ const RACK_FAILURES_AFTER_HIDING = new Set([
 
 /** A locked rack refused before the panel moves, in words with its name. */
 const LOCKED_REFUSALS = Object.freeze({
-  'raff/locked-elsewhere': (n) => `قُفل ${rackName(n)} على جهاز آخر، فلا يُفتح هنا.`,
-  'raff/locked-damaged': (n) => `تلف ما على ${rackName(n)} المقفل، فلا يُفتح.`,
+  'raff/locked-elsewhere': (n) => t('panel.racks.lockedElsewhere', { rack: rackName(n) }),
+  'raff/locked-damaged': (n) => t('panel.racks.lockedDamaged', { rack: rackName(n) }),
 });
 
 /** «الصق من الرفّ ن»: a chip's click or the paste shortcut, through the
@@ -1690,7 +1708,7 @@ function pasteFromRack(n, plain) {
       // to paste into — the panel was over رفّ itself, or the app in front
       // changed. Not «on the clipboard»: the engine puts the clipboard back.
       if (pasted === true) return;
-      showToast(`لم يُلصق من ${rackName(n)}: لا تطبيق يُلصق فيه الآن.`, ACCESS_TOAST_MS, 'error');
+      showToast(t('panel.racks.notPasted', { rack: rackName(n) }), ACCESS_TOAST_MS, 'error');
     })
     .catch((err) => rackFailure(err, n));
 }
@@ -1701,7 +1719,7 @@ function putSelectedOnRack(n) {
   const id = visible.some((item) => item.id === selectedId) ? selectedId : null;
   if (!id) {
     showToast(
-      `اختر صفًّا بالأسهم أولًا، ثم اضغط ${isolate(hotkeyDisplay(rackShortcuts(n).copy))} ليوضع على ${rackName(n)}.`,
+      t('panel.racks.chooseFirst', { keys: isolate(hotkeyDisplay(rackShortcuts(n).copy)), rack: rackName(n) }),
       ACCESS_TOAST_MS
     );
     return;
@@ -1714,7 +1732,7 @@ function putRowOnRack(n, id) {
   api
     .putOnRack(n, id)
     .then(() => {
-      showToast(`على ${rackName(n)}`);
+      showToast(t('panel.racks.put', { rack: rackName(n) }));
       glintRack(n);
     })
     .catch((err) => rackFailure(err, n));
@@ -1968,7 +1986,7 @@ function render() {
   try {
     renderCaptureStrip();
     renderList();
-    syncTransformMenu();
+    actionMenu.sync((id) => visible.some((entry) => entry.id === id));
     // The preview shows what is listed: refilled, or closed if it is gone.
     if (previewWant) requestPreview(previewWant);
     restoreListFocus(held);
@@ -1982,7 +2000,7 @@ function render() {
       syncActiveOption();
     } catch {
       // Last resort: the failure view itself could not be built.
-      listEl.textContent = 'تعذّر عرض محتوى رفّ';
+      listEl.textContent = t('panel.failure.title');
       listEl.setAttribute('role', 'alert');
       listEl.setAttribute('aria-live', 'assertive');
       listEl.setAttribute('aria-atomic', 'true');
@@ -2065,7 +2083,7 @@ function markThumbUnavailable(thumb, reason) {
   const row = thumb.closest('.row');
   row?.classList.add(UNAVAILABLE_CLASS[reason]);
   const note = row?.querySelector('.preview-missing');
-  if (note) note.textContent = UNAVAILABLE_NOTE[reason];
+  if (note) note.textContent = unavailableWords(reason);
   if (row?.dataset.id) missingThumbs.set(row.dataset.id, reason);
 }
 
@@ -2368,13 +2386,13 @@ function togglePinItem(id, { restoreFocus = false } = {}) {
         }) || movedFocus;
       if (result?.removed === true) {
         // History did not take it back, and the backend says why (ت٢٩).
-        deliverFeedback(UNPIN_REMOVAL_WORDS[result.reason] ?? UNPIN_REMOVAL_WORDS.olderThanHistory, {
+        deliverFeedback(unpinRemovalWords(result.reason), {
           duration: DELETE_TOAST_MS,
           kind: 'delete',
         });
         return;
       }
-      deliverFeedback(isPinned ? 'تم تثبيت العنصر' : 'تم إلغاء تثبيت العنصر', {
+      deliverFeedback(t(isPinned ? 'panel.pin.done' : 'panel.unpin.done'), {
         duration: PIN_TOAST_MS,
         kind: isPinned ? 'pin' : 'unpin',
       });
@@ -2395,19 +2413,22 @@ function togglePinItem(id, { restoreFocus = false } = {}) {
 // What the backend can say, and what رفّ says about it. Anything else gets
 // the last line: a sentence the user can act on beats a string they cannot.
 const ERROR_MESSAGES = {
-  'raff/not-found': 'لم يعد هذا العنصر موجودًا.',
-  'raff/save-failed': 'تعذّر حفظ التغيير. حاول مرة أخرى.',
-  'raff/paste-failed': 'تعذّر اللصق. المحتوى على الحافظة، الصقه بـ \u2066⌘V\u2069.',
-  'raff/undo-no-room': 'لم يعد في سجلّك متّسع لهذا العنصر، فلم يُستعد.',
-  'raff/undo-retention': 'انتهت مدة الاحتفاظ بهذا العنصر، فلم يُستعد.',
-  'raff/undo-expired': 'انتهت مهلة التراجع، وحُذف العنصر نهائيًا.',
-  'raff/label-too-long': 'الاسم أطول من 40 حرفًا.',
-  'raff/label-not-pinned': 'التسمية للمثبّتات فقط. ثبّته أولًا بـ⁦⌥P⁩.',
-  'raff/clipboard-off': 'هذه نسخة تجربة من رفّ، فلا تصل إلى الحافظة.',
+  'raff/not-found': () => t('panel.error.notFound'),
+  'raff/save-failed': () => t('panel.error.saveFailed'),
+  'raff/paste-failed': () => t('panel.error.pasteFailed', { keys: '\u2066⌘V\u2069' }),
+  'raff/undo-no-room': () => t('panel.error.undoNoRoom'),
+  'raff/undo-retention': () => t('panel.error.undoRetention'),
+  'raff/undo-expired': () => t('panel.error.undoExpired'),
+  'raff/label-too-long': () => t('panel.error.labelTooLong', { max: 40 }),
+  'raff/label-not-pinned': () => t('panel.error.labelNotPinned', { keys: '⁦⌥P⁩' }),
+  'raff/clipboard-off': () => t('panel.error.clipboardOff'),
   // The racks (phase 9 codes; `raff/rack-empty` names its rack, so it is
   // worded where it is met).
-  'raff/racks-off': 'الرفوف معطّلة. فعّلها من الإعدادات.',
-  'raff/no-such-rack': 'لا رفّ بهذا الرقم. غيّر عدد الرفوف من الإعدادات.',
+  'raff/racks-off': () => t('panel.error.racksOff'),
+  'raff/no-such-rack': () => t('panel.error.noSuchRack'),
+  // The content commands (2.1).
+  'raff/text-too-long': () => t('panel.error.textTooLong'),
+  'raff/no-text': () => t('panel.error.noText'),
 };
 
 /**
@@ -2418,7 +2439,7 @@ const ERROR_MESSAGES = {
  * backend names a kind; the wording lives here.
  */
 function errorMessage(err) {
-  return ERROR_MESSAGES[String(err)] ?? 'تعذّر إتمام العملية. حاول مرة أخرى.';
+  return ERROR_MESSAGES[String(err)]?.() ?? t('panel.error.generic');
 }
 
 function deleteItem(id, { restoreFocus = false } = {}) {
@@ -2438,7 +2459,7 @@ function deleteItem(id, { restoreFocus = false } = {}) {
     await finalizeActiveDelete();
     try {
       const receipt = await api.deleteItem(id);
-      if (!receipt?.token) throw new Error('تعذّر إنشاء مهلة التراجع');
+      if (!receipt?.token) throw new Error('no undo receipt');
       // The row stays marked deleted through its own refresh (Rust no longer
       // lists it either) and becomes the undo receipt in the same step, so no
       // refresh ever finds it neither — and drops its picture before «تراجع».
@@ -2446,7 +2467,7 @@ function deleteItem(id, { restoreFocus = false } = {}) {
       optimisticDeletedIds.delete(id);
       // `after`: refreshes begun from here on know of this receipt.
       activeDelete = { token: receipt.token, snapshot, after: refreshToken };
-      presentToast('تم حذف العنصر', {
+      presentToast(t('panel.delete.done'), {
         duration: DELETE_TOAST_MS,
         undo: true,
         kind: 'delete',
@@ -2550,7 +2571,7 @@ function paste(id, plain, transform = null) {
       // one arrive anyway, the one true thing to say is where the item is,
       // and Accessibility is not the reason.
       if (pasted === 'targetTaken') {
-        showToast('نُسخ إلى الحافظة — الصقه بـ ⁦⌘V⁩');
+        showToast(t('panel.paste.copied', { keys: '⁦⌘V⁩' }));
         return;
       }
       // Copied only because رفّ itself was in front — Settings, or the
@@ -2558,7 +2579,7 @@ function paste(id, plain, transform = null) {
       if (pasted === 'copiedOverRaff') {
         // A reason and an instruction: the reading time of the longer toasts.
         showToast(
-          'نُسخ إلى الحافظة — لم يُلصق لأن رفّ كان في المقدمة. الصقه بـ \u2066⌘V\u2069.',
+          t('panel.paste.copiedOverRaff', { keys: '\u2066⌘V\u2069' }),
           ACCESS_TOAST_MS
         );
         return;
@@ -2581,11 +2602,11 @@ function paste(id, plain, transform = null) {
       if (!trusted && !offeredAccessibility) {
         offeredAccessibility = true;
         showToast(
-          'نُسخ إلى الحافظة — الصقه بـ \u2066⌘V\u2069. للصق التلقائي، فعّل إذن تسهيل الوصول.',
+          t('panel.paste.copiedNeedsAccess', { keys: '\u2066⌘V\u2069' }),
           ACCESS_TOAST_MS,
           'success',
           {
-            label: 'منح الإذن',
+            label: t('panel.action.grant'),
             onClick: () => {
               api.requestAccessibility().catch(() => {});
               api.openAccessibilitySettings().catch(() => {});
@@ -2593,7 +2614,7 @@ function paste(id, plain, transform = null) {
           }
         );
       } else {
-        showToast('نُسخ إلى الحافظة — الصقه بـ \u2066⌘V\u2069');
+        showToast(t('panel.paste.copied', { keys: '\u2066⌘V\u2069' }));
       }
     })
     .catch((err) => showToast(errorMessage(err), PIN_TOAST_MS, 'error'));
@@ -2608,7 +2629,7 @@ function caretAtEnd() {
 function copyItem(id) {
   api
     .copyItem(id)
-    .then(() => showToast('نُسخ إلى الحافظة'))
+    .then(() => showToast(t('panel.copy.done')))
     .catch((err) => showToast(errorMessage(err), PIN_TOAST_MS, 'error'));
 }
 
@@ -2939,6 +2960,7 @@ filtersEl.addEventListener('keydown', (e) => {
 const previewEl = document.getElementById('preview');
 const previewKindEl = document.getElementById('preview-kind');
 const previewTransformEl = previewEl.querySelector('[data-action="transform"]');
+const previewActionsEl = previewEl.querySelector('[data-action="actions"]');
 const previewLabelBtn = previewEl.querySelector('[data-action="label"]');
 const previewBareLabelRow = document.getElementById('preview-bare-label');
 
@@ -2988,7 +3010,7 @@ async function applyPreview() {
     if (side !== 'left' && side !== 'right') {
       previewWant = null; // no room beside the panel on this screen
       // Asked for by a key or a right-click: say why nothing happened.
-      if (want.mode === 'held') showToast('لا متّسع للمعاينة بجانب اللوحة على هذه الشاشة');
+      if (want.mode === 'held') showToast(t('panel.preview.noRoom'));
       return;
     }
     // The panel is pinned to its edge before the window widens away from it.
@@ -2997,7 +3019,7 @@ async function applyPreview() {
     fillPreview(item);
     previewEl.hidden = false;
     // Keys keep the focus in the search, so a screen reader hears it opened.
-    if (want.mode === 'held') announcePreview(`معاينة ${previewKindEl.textContent} — Esc يغلقها`);
+    if (want.mode === 'held') announcePreview(t('panel.preview.opened', { kind: previewKindEl.textContent }));
     await api.setPanelPreview(side);
     return;
   }
@@ -3046,7 +3068,7 @@ async function labelFromKeys(id) {
   const item = visible.find((entry) => entry.id === id);
   if (!item) return;
   if (!item.isPinned) {
-    showToast(ERROR_MESSAGES['raff/label-not-pinned'], PIN_TOAST_MS, 'error');
+    showToast(errorMessage('raff/label-not-pinned'), PIN_TOAST_MS, 'error');
     return;
   }
   if (previewWant?.id !== id || previewEl.hidden) await requestPreview({ id, mode: 'held' });
@@ -3091,12 +3113,12 @@ function fillPreview(item) {
   // So does the same item no longer pinned (unpinned with the field open).
   if (!sameItem || !item.isPinned) dropLabelField();
   previewLabelBtn.hidden = !item.isPinned || !labelForm.hidden;
-  previewLabelText.textContent = item.label ? 'تغيير الاسم' : 'تسمية';
+  previewLabelText.textContent = t(item.label ? 'panel.preview.rename' : 'panel.preview.name');
   syncBareLabelRow();
-  previewKindEl.textContent = item.type === 'code' ? 'شفرة' : contentTypeIcon(item.type).label;
+  previewKindEl.textContent = kindWords(item.type);
   previewWhenEl.textContent = [
     timeAgo(item.createdAt),
-    item.sourceApp ? `من \u2068${item.sourceApp}\u2069` : null,
+    item.sourceApp ? t('panel.preview.from', { app: `\u2068${item.sourceApp}\u2069` }) : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -3105,7 +3127,7 @@ function fillPreview(item) {
   previewSizeEl.hidden = item.type === 'image';
   previewSizeEl.textContent =
     chars > PREVIEW_TEXT_LIMIT
-      ? `أكثر من ${formatNumber(PREVIEW_TEXT_LIMIT)} حرف`
+      ? t('panel.preview.moreThan', { limit: PREVIEW_TEXT_LIMIT })
       : plural('core.count.chars', chars);
 
   // Re-rendering the list refills the preview; rebuild only what changed.
@@ -3117,17 +3139,17 @@ function fillPreview(item) {
 
   const notes = [];
   const counts = [
-    item.copyCount > 0 ? `نُسخ ${plural('core.count.times', item.copyCount)}` : null,
-    item.pasteCount > 0 ? `لُصق ${plural('core.count.times', item.pasteCount)}` : null,
+    item.copyCount > 0 ? t('panel.preview.copied', { times: plural('core.count.times', item.copyCount) }) : null,
+    item.pasteCount > 0 ? t('panel.preview.pasted', { times: plural('core.count.times', item.pasteCount) }) : null,
   ].filter(Boolean);
   // Said on their own: the «التعلّم» tab they pointed to is gone (ت١٠٨).
   if (counts.length > 0) notes.push(counts.join(' · '));
   const retentionDays = state.settings?.retentionDays ?? 0;
   if (item.isPinned) {
-    notes.push('مثبّت: لا يُحذف بمرور الوقت');
+    notes.push(t('panel.preview.pinnedKept'));
   } else if (retentionDays > 0) {
     const left = Math.ceil((item.createdAt + retentionDays * 86_400_000 - Date.now()) / 86_400_000);
-    notes.push(left < 1 ? 'يُحذف اليوم ما لم يُثبَّت' : `يُحذف بعد ${plural('core.count.days', left)} ما لم يُثبَّت`);
+    notes.push(left < 1 ? t('panel.preview.goesToday') : t('panel.preview.goesIn', { days: plural('core.count.days', left) }));
   }
   previewNotesEl.replaceChildren(
     ...notes.map((line) => {
@@ -3136,7 +3158,7 @@ function fillPreview(item) {
       return p;
     })
   );
-  previewPinLabelEl.textContent = item.isPinned ? 'إلغاء التثبيت' : 'تثبيت';
+  previewPinLabelEl.textContent = t(item.isPinned ? 'panel.preview.unpin' : 'panel.preview.pin');
 }
 
 /** Originals already fetched for the preview, the latest few. */
@@ -3164,7 +3186,7 @@ function previewContent(item) {
       if (previewEl.dataset.id !== item.id) return;
       const missing = document.createElement('p');
       missing.className = 'preview-missing-note';
-      missing.textContent = UNAVAILABLE_NOTE[reason];
+      missing.textContent = unavailableWords(reason);
       frame.replaceChildren(missing);
     };
     img.addEventListener('error', () => note('too-large'));
@@ -3211,49 +3233,15 @@ previewEl.addEventListener('mousedown', (e) => {
   if (!isWritable(e.target)) e.preventDefault();
 });
 
-// ─── «لصق محوَّلًا» (phase 10; Sultan's decisions of 2026-12-02) ──────────
-// ⌃⏎ (it was «لصق بلا تشكيل») opens seven transforms by the selected row. The
-// numbers are fixed, by the key's place so they work on the Arabic layout
+// ─── The actions menu (2.1; it was «لصق محوَّلًا», phase 10) ───────────────
+// ⌃⏎ (it was «لصق بلا تشكيل») opens the seven transforms by the selected row.
+// The numbers are fixed, by the key's place so they work on the Arabic layout
 // too; one that would not change the item stays in its place, dimmed, and
 // the first that would is where ↵ starts — ⌃⏎ ↵ on text with tashkeel is
 // what ⌃⏎ was. With nothing to change, or a picture, ⌃⏎ is ⏎. Rust turns
 // the full text; this only asks logic.js which transforms change the item.
-
-const transformPop = document.getElementById('transform-pop');
-const transformMenu = document.getElementById('transform-menu');
-const transformItems = TRANSFORMS.map((t, index) => {
-  const el = document.createElement('div');
-  el.className = 'transform-item';
-  el.id = `transform-item-${index + 1}`;
-  el.setAttribute('role', 'menuitem');
-  el.setAttribute('aria-keyshortcuts', String(index + 1));
-  el.setAttribute('aria-label', t.label);
-  el.dataset.transform = t.id;
-  const key = document.createElement('bdi');
-  key.className = 'transform-key';
-  key.setAttribute('aria-hidden', 'true');
-  key.textContent = String(index + 1);
-  const label = document.createElement('span');
-  label.className = 'transform-label';
-  label.textContent = t.label;
-  const example = document.createElement('span');
-  example.className = 'transform-example';
-  example.setAttribute('aria-hidden', 'true');
-  if (Array.isArray(t.example)) {
-    const [before, after] = t.example.map((text) => {
-      const part = document.createElement('bdi');
-      part.textContent = text;
-      return part;
-    });
-    example.append(before, ' ← ', after);
-  } else if (t.example) {
-    example.textContent = t.example;
-  }
-  el.append(key, label, example);
-  transformMenu.append(el);
-  return el;
-});
-const TRANSFORM_GAP = 4;
+// ⌘K, or «الإجراءات…» in the preview, opens the same menu on every action
+// that applies to the item (`src/js/actions/`).
 
 /** The transforms that would change this item: what the menu offers. A
  *  long text reaches the panel cut (`PREVIEW_MAX_CHARS`) while Rust turns all
@@ -3270,134 +3258,65 @@ function changingTransforms(id) {
     .map((t) => t.id);
 }
 
-const transformEnabled = (index) => transformItems[index]?.getAttribute('aria-disabled') === 'false';
-
-function setTransformActive(index) {
-  transformActive = index;
-  transformItems.forEach((el, i) => el.classList.toggle('is-active', i === index));
-  if (index >= 0) transformMenu.setAttribute('aria-activedescendant', transformItems[index].id);
-}
-
-/** The next offered transform `step` away, round the ends. */
-function moveTransformActive(step) {
-  const count = transformItems.length;
-  for (let k = 1; k <= count; k += 1) {
-    const index = (((transformActive + step * k) % count) + count) % count;
-    if (transformEnabled(index)) return setTransformActive(index);
-  }
-}
-
-/** Opens the menu for `id`; false when no transform would change it. */
-function openTransformMenu(id) {
-  const changing = new Set(changingTransforms(id));
-  if (changing.size === 0) return false;
-  transformFor = id;
-  previewTransformEl.setAttribute('aria-expanded', 'true');
-  for (const el of transformItems) {
-    el.setAttribute('aria-disabled', String(!changing.has(el.dataset.transform)));
-  }
-  transformPop.hidden = false;
-  placeTransformMenu();
-  setTransformActive(transformItems.findIndex((el) => changing.has(el.dataset.transform)));
-  transformMenu.focus({ preventScroll: true });
-  return true;
-}
-
-function closeTransformMenu({ refocus = true } = {}) {
-  if (transformFor === null) return;
-  transformFor = null;
-  previewTransformEl.setAttribute('aria-expanded', 'false');
-  setTransformActive(-1);
-  transformMenu.removeAttribute('aria-activedescendant');
-  transformPop.hidden = true;
-  if (refocus) searchEl.focus({ preventScroll: true });
-}
-
-function applyTransform(index) {
-  // A paste still answering (DS-001): the menu waits with the choice rather
-  // than closing on a press that would do nothing.
-  if (!transformEnabled(index) || pasting) return;
-  const id = transformFor;
-  const transform = transformItems[index].dataset.transform;
-  closeTransformMenu();
-  paste(id, false, transform);
-}
-
-/** Under the row it acts on, or over it where the list ends first. */
-function placeTransformMenu() {
-  const panelBox = panelEl.getBoundingClientRect();
-  const row = [...listEl.querySelectorAll('.row[data-id]')].find((el) => el.dataset.id === transformFor);
-  const bottom = listEl.getBoundingClientRect().bottom - panelBox.top;
-  const height = transformPop.offsetHeight;
-  let top = bottom - height - TRANSFORM_GAP;
-  if (row) {
-    const box = row.getBoundingClientRect();
-    const below = box.bottom - panelBox.top + TRANSFORM_GAP;
-    top = below + height <= bottom ? below : box.top - panelBox.top - TRANSFORM_GAP - height;
-  }
-  transformPop.style.top = `${Math.max(TRANSFORM_GAP, Math.round(top))}px`;
-}
-
-/** After a render: closed if its item is gone, beside its row again if not. */
-function syncTransformMenu() {
-  if (transformFor === null) return;
-  if (!visible.some((entry) => entry.id === transformFor)) closeTransformMenu();
-  else placeTransformMenu();
-}
-
-/** The menu owns the keyboard while it is open: nothing reaches the list,
- *  the search or the panel's other keys. A held key is one press. */
-function transformMenuKey(e) {
-  e.preventDefault();
-  switch (e.key) {
-    case 'Escape':
-    case 'Tab':
-      closeTransformMenu();
-      return;
-    case 'ArrowDown':
-      moveTransformActive(1);
-      return;
-    case 'ArrowUp':
-      moveTransformActive(-1);
-      return;
-    case 'Home':
-      setTransformActive(transformItems.findIndex((_, i) => transformEnabled(i)));
-      return;
-    case 'End':
-      setTransformActive(transformItems.findLastIndex((_, i) => transformEnabled(i)));
-      return;
-  }
-  if (e.repeat) return;
-  if (e.key === 'Enter') {
-    applyTransform(transformActive);
-    return;
-  }
-  const digit = /^(?:Digit|Numpad)([1-9])$/u.exec(e.code);
-  if (digit && !e.metaKey && !e.ctrlKey && !e.altKey) applyTransform(Number(digit[1]) - 1);
-}
-
-// The mouse: resting on an item makes it the active one, a click pastes
-// it, and pressing never takes the keyboard from the menu.
-transformMenu.addEventListener('mousedown', (e) => e.preventDefault());
-transformMenu.addEventListener('mousemove', (e) => {
-  const index = transformItems.indexOf(e.target.closest?.('.transform-item'));
-  if (index >= 0 && index !== transformActive && transformEnabled(index)) setTransformActive(index);
+registerBuiltins(registry, {
+  paste,
+  copy: copyItem,
+  togglePin: (id) => togglePinItem(id),
+  openLabel: (id) => labelFromKeys(id),
+  remove: (id) => deleteItem(id, { restoreFocus: true }),
+  changingTransforms,
 });
-transformMenu.addEventListener('click', (e) => {
-  const index = transformItems.indexOf(e.target.closest?.('.transform-item'));
-  if (index >= 0) applyTransform(index);
-});
-// A press anywhere else closes it, as a menu does — but its own button in
-// the preview toggles it, on the click.
-document.addEventListener(
-  'mousedown',
-  (e) => {
-    if (transformFor === null || transformPop.contains(e.target)) return;
-    if (previewTransformEl.contains(e.target)) return;
-    closeTransformMenu();
+registerAreas();
+
+/** The text selected in the preview of `id`, if any. */
+function previewSelection(id) {
+  if (previewEl.hidden || previewEl.dataset.id !== id) return null;
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || !previewBodyEl.contains(selection.anchorNode)) return null;
+  return selection.toString();
+}
+
+/** What an action runs on: the item `id` as listed, and the preview's
+ *  selected text. */
+function itemContext(id) {
+  const item = visible.find((entry) => entry.id === id);
+  return actionContext({ items: item ? [item] : [], selection: previewSelection(id) });
+}
+
+const transformPop = document.getElementById('transform-pop');
+const actionMenu = createActionMenu({
+  pop: transformPop,
+  menu: document.getElementById('transform-menu'),
+  title: document.getElementById('transform-title'),
+  note: document.getElementById('transform-note'),
+  foot: document.getElementById('transform-foot'),
+  host: {
+    frame: panelEl,
+    boundary: listEl,
+    anchorFor: (ctx) =>
+      ctx?.item ? [...listEl.querySelectorAll('.row[data-id]')].find((el) => el.dataset.id === ctx.item.id) : null,
+    fallbackFocus: searchEl,
+    // A paste still answering (DS-001): the menu waits with the choice.
+    busy: () => pasting,
+    // Its own buttons in the preview toggle it, on the click.
+    keepOpenOn: () => [previewTransformEl, previewActionsEl],
+    onOpenChange(mode) {
+      previewTransformEl.setAttribute('aria-expanded', String(mode === 'transform'));
+      previewActionsEl.setAttribute('aria-expanded', String(mode === 'all'));
+    },
+    onError: (err) => showToast(errorMessage(err), PIN_TOAST_MS, 'error'),
   },
-  true
-);
+});
+
+/** Opens the menu for `id` — `mode` 'transform' (⌃⏎) or 'all' (⌘K); false
+ *  when nothing in it would run. */
+function openActionMenu(id, mode) {
+  if (!id) return false;
+  return actionMenu.open(itemContext(id), mode);
+}
+
+// A press anywhere else closes it, as a menu does.
+installOverlayDismissal(document);
 
 function openLabelField(id) {
   const item = [...state.pinned, ...state.history].find((entry) => entry.id === id);
@@ -3464,8 +3383,12 @@ previewEl.addEventListener('click', (e) => {
       paste(id, true);
       return;
     case 'transform':
-      if (transformFor === null) openTransformMenu(id);
-      else closeTransformMenu();
+      if (actionMenu.mode() === 'transform') actionMenu.close();
+      else openActionMenu(id, 'transform');
+      return;
+    case 'actions':
+      if (actionMenu.mode() === 'all') actionMenu.close();
+      else openActionMenu(id, 'all');
       return;
     case 'label':
       openLabelField(id);
@@ -3573,8 +3496,8 @@ window.addEventListener('keydown', (e) => {
     if (!e.repeat) handleRackKey(rackKey.action, rackKey.n);
     return;
   }
-  if (transformFor !== null) {
-    transformMenuKey(e);
+  if (actionMenu.isOpen()) {
+    actionMenu.key(e);
     return;
   }
   if (e.key === 'Meta') {
@@ -3603,6 +3526,16 @@ window.addEventListener('keydown', (e) => {
   // item previewed by hover or a right-click becomes the selection first.
   if (previewWant && previewWant.id !== selectedId && actsOnItem(e)) {
     setSelection(previewWant.id);
+  }
+  // ⌘K: the item's actions (2.1) — the item the preview shows, else the
+  // selection, else the first row. A held key is one press.
+  if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.code === 'KeyK') {
+    e.preventDefault();
+    if (e.repeat) return;
+    const id = previewWant?.id ?? selectedId ?? visible[0]?.id ?? null;
+    if (id && id !== selectedId) setSelection(id);
+    openActionMenu(id, 'all');
+    return;
   }
   // The keys below that act on an item act once however long they are held
   // (DS-008): the repeats are still prevented, so they reach nothing else.
@@ -3747,7 +3680,7 @@ window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       // ⌥⏎ = لصق كنص عادي. ⌃⏎ = «لصق محوَّلًا» (phase 10) where a transform
       // would change the item, as the preview's button; elsewhere it is ⏎.
-      if (e.ctrlKey && !e.altKey && openTransformMenu(selectedId)) return;
+      if (e.ctrlKey && !e.altKey && openActionMenu(selectedId, 'transform')) return;
       paste(selectedId, e.altKey);
       return;
     case 'Escape':
@@ -3823,12 +3756,10 @@ window.addEventListener('focusout', () => queueMicrotask(syncShortcutBar));
 // redraw what the panel words itself — the rows' times and counts, and the
 // transforms' names. The user's text is redrawn as it was.
 onLanguageChange(() => {
-  TRANSFORMS.forEach((t, index) => {
-    const el = transformItems[index];
-    el.setAttribute('aria-label', t.label);
-    el.querySelector('.transform-label').textContent = t.label;
-    if (t.example && !Array.isArray(t.example)) el.querySelector('.transform-example').textContent = t.example;
-  });
+  fillStaticWords(document);
+  actionMenu.relabel();
+  // The legend and the strip say themselves again in the new words.
+  shownStripText = null;
   render();
 });
 
@@ -3855,7 +3786,7 @@ on('panel://shown', async () => {
   // The strip says itself again to whoever opens the panel now.
   shownStripText = null;
   resetPreview();
-  closeTransformMenu({ refocus: false });
+  actionMenu.close({ refocus: false });
   setFilter('all');
   setQuickSlotsVisible(false);
   searchEl.focus();
@@ -3890,7 +3821,7 @@ on('panel://hidden', () => {
   diag('event:panel-hidden');
   endListPress();
   cancelRowDrag();
-  closeTransformMenu({ refocus: false });
+  actionMenu.close({ refocus: false });
   isShown = false;
 }).catch((err) => diag('listen:failed', err));
 

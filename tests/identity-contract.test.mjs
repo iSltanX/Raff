@@ -259,7 +259,7 @@ test('every icon and brand asset the UI references exists', () => {
 test('icons are drawn as masks and never injected as markup', () => {
   const icons = read('src/js/icons.js');
   assert.match(icons, /icon\.style\.setProperty\('--icon', `url\(\$\{source\}\)`\)/u);
-  for (const file of readdirSync(path.join(project, 'src/js'))) {
+  for (const file of readdirSync(path.join(project, 'src/js'), { recursive: true }).filter((f) => f.endsWith('.js'))) {
     assert.doesNotMatch(read(`src/js/${file}`), /innerHTML\s*=/u, `${file} must not assign innerHTML`);
   }
   for (const file of readdirSync(path.join(project, 'src/assets/icons'))) {

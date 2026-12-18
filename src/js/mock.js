@@ -342,6 +342,18 @@ function answer(cmd, args) {
     case 'copy_item':
       countUse(args.id, 'copyCount');
       return Promise.resolve(null);
+    // The content commands (2.1), as Rust: the whole text, and a worked-out
+    // text pasted or copied with nothing added to history.
+    case 'get_item_text': {
+      const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
+      if (!entry) return Promise.reject('raff/not-found');
+      if (entry.type === 'image') return Promise.reject('raff/no-text');
+      return Promise.resolve(entry.text);
+    }
+    case 'paste_text':
+      return Promise.resolve(true);
+    case 'copy_text':
+      return Promise.resolve(null);
     // The full text, folded and trimmed the way the panel's own filter does.
     case 'search_items': {
       const needle = normalizeArabic(String(args.query ?? '').trim());

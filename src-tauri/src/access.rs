@@ -30,6 +30,11 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("hide_panel", &["panel"]),
     ("panel_preview_side", &["panel"]),
     ("set_panel_preview", &["panel"]),
+    // The content commands (2.1): an item's whole text, and a worked-out text
+    // pasted or copied without entering history.
+    ("get_item_text", &["panel"]),
+    ("paste_text", &["panel"]),
+    ("copy_text", &["panel"]),
     // Preferences and what they reach.
     ("get_settings", &["settings", "firstrun", "about"]),
     ("update_settings", &["panel", "settings", "firstrun"]),

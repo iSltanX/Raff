@@ -11,7 +11,7 @@
 // `tests/panel.test.mjs` deliberately keeps its own inline copy: it is the
 // passing regression suite for the v2.1.2 fix and is left untouched.
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { JSDOM, VirtualConsole } from 'jsdom';
@@ -19,6 +19,24 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const indexHtml = readFileSync(path.join(here, '../../src/index.html'), 'utf8');
 const panelSource = readFileSync(path.join(here, '../../src/js/panel.js'), 'utf8');
+
+/** The panel's whole source (2.1): `panel.js` and the modules it was split
+ *  into (`src/js/panel/`, `src/js/actions/`), for the suites that read it. */
+export function panelSources() {
+  const root = path.join(here, '../../src/js');
+  const modules = ['panel', 'actions'].flatMap((dir) =>
+    readdirSync(path.join(root, dir))
+      .filter((file) => file.endsWith('.js'))
+      .sort()
+      .map((file) => path.join(root, dir, file))
+  );
+  return [path.join(root, 'panel.js'), ...modules].map((file) => readFileSync(file, 'utf8')).join('\n');
+}
+
+/** The panel's words in `lang` (`src/locales/<lang>/panel.json`). */
+export function panelWords(lang = 'ar') {
+  return JSON.parse(readFileSync(path.join(here, `../../src/locales/${lang}/panel.json`), 'utf8'));
+}
 
 /** The commands the app registers (`generate_handler!` in main.rs). Tauri
  *  rejects any other name, and so does the fake. */
@@ -146,6 +164,16 @@ export function createFakeTauri(initialState, { failTimes = 0 } = {}) {
       countUse(args?.id, 'pasteCount');
       return Promise.resolve(Boolean(state.axTrusted));
     }
+    // The content commands (2.1), as Rust: the whole text (the rows carry it
+    // cut), and a worked-out text pasted or copied with no row added.
+    if (cmd === 'get_item_text') {
+      const item = [...state.pinned, ...state.history].find((row) => row.id === args?.id);
+      if (!item) return Promise.reject('raff/not-found');
+      if (item.type === 'image') return Promise.reject('raff/no-text');
+      return Promise.resolve(item.fullText ?? item.text);
+    }
+    if (cmd === 'paste_text') return Promise.resolve(Boolean(state.axTrusted));
+    if (cmd === 'copy_text') return Promise.resolve(null);
     // The panel's own fallback toast asks separately why a paste didn't
     // happen, so this must mirror `axTrusted` independently of paste_item.
     if (cmd === 'ax_status') return Promise.resolve(Boolean(state.axTrusted));

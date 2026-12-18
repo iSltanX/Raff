@@ -1,1 +1,16 @@
-{}
+{
+  "actions.menu.title": "Actions",
+  "actions.menu.label": "Item actions",
+  "actions.menu.none": "No actions for this item",
+  "actions.group.paste": "Paste",
+  "actions.group.item": "Item",
+  "actions.group.transform": "Paste Transformed",
+  "actions.paste": "Paste",
+  "actions.pastePlain": "Paste as Plain Text",
+  "actions.copy": "Copy",
+  "actions.pin": "Pin",
+  "actions.unpin": "Unpin",
+  "actions.name": "Name",
+  "actions.rename": "Rename",
+  "actions.delete": "Delete"
+}
