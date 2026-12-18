@@ -182,5 +182,6 @@
   "panel.paste.copied": "Copied to the clipboard — paste it with {keys}",
   "panel.paste.copiedOverRaff": "Copied to the clipboard — not pasted because Raff was in front. Paste it with {keys}.",
   "panel.paste.copiedNeedsAccess": "Copied to the clipboard — paste it with {keys}. To paste automatically, allow Accessibility.",
-  "panel.copy.done": "Copied to the clipboard"
+  "panel.copy.done": "Copied to the clipboard",
+  "panel.menu.becomes": "→"
 }

@@ -90,7 +90,7 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
     const shown = action.meta?.example?.();
     if (Array.isArray(shown)) {
       const [before, after] = shown.map((part) => bdi(doc, part));
-      example.replaceChildren(before, ' ← ', after);
+      example.replaceChildren(before, ` ${t('panel.menu.becomes')} `, after);
     } else if (shown) {
       example.textContent = shown;
     } else if (action.keys?.label) {

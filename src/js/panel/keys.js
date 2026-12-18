@@ -290,11 +290,11 @@ export function installKeys() {
         return;
       case 'ArrowLeft':
       case 'ArrowRight':
-        // Across the grid; RTL, so ← is the next card. A typed query keeps its
+        // Across the grid: the next card is ← in Arabic, → in English. A typed query keeps its
         // caret, except at the end of the text, where it has nowhere to go.
         if (!isGrid() || (isWritable(document.activeElement) && !caretAtEnd())) return;
         e.preventDefault();
-        moveSelection(e.key === 'ArrowLeft' ? 1 : -1);
+        moveSelection(e.key === nextArrow() ? 1 : -1);
         return;
       case 'PageDown':
         e.preventDefault();
@@ -392,4 +392,10 @@ export function installContextMenu() {
       requestPreview({ id: row.dataset.id, mode: 'held' });
     }
   });
+}
+
+/** The arrow that means «next» across a row of things: ← in Arabic, whose
+ *  lines run right to left, → in English (2.1). */
+export function nextArrow() {
+  return document.documentElement.dir === 'ltr' ? 'ArrowRight' : 'ArrowLeft';
 }

@@ -182,5 +182,6 @@
   "panel.paste.copied": "نُسخ إلى الحافظة — الصقه بـ {keys}",
   "panel.paste.copiedOverRaff": "نُسخ إلى الحافظة — لم يُلصق لأن رفّ كان في المقدمة. الصقه بـ {keys}.",
   "panel.paste.copiedNeedsAccess": "نُسخ إلى الحافظة — الصقه بـ {keys}. للصق التلقائي، فعّل إذن تسهيل الوصول.",
-  "panel.copy.done": "نُسخ إلى الحافظة"
+  "panel.copy.done": "نُسخ إلى الحافظة",
+  "panel.menu.becomes": "←"
 }

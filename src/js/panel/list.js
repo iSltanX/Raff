@@ -8,7 +8,7 @@ import { dayBucket, filterItems, highlightRanges, parseQuery, timeAgo } from '..
 import { api } from '../store.js';
 import { filtersEl, listEl, searchClearEl, searchEl } from './dom.js';
 import { announce, deliverFeedback, enqueueMutation, errorMessage } from './feedback.js';
-import { syncShortcutBar } from './keys.js';
+import { nextArrow, syncShortcutBar } from './keys.js';
 import { requestPreview } from './preview.js';
 import { deepMatches } from './search.js';
 import { PIN_TOAST_MS, S, hooks } from './state.js';
@@ -910,10 +910,13 @@ export function installFilters() {
     if (index < 0) return;
 
     let nextIndex = null;
-    // The tablist is RTL: ArrowLeft advances through the visually leftward
-    // sequence, while ArrowRight returns toward the right edge.
-    if (e.key === 'ArrowLeft') nextIndex = (index + 1) % segments.length;
-    else if (e.key === 'ArrowRight') nextIndex = (index - 1 + segments.length) % segments.length;
+    // The tablist follows the interface: in Arabic ArrowLeft advances
+    // through the visually leftward sequence and ArrowRight returns toward
+    // the right edge; in English the other way round (2.1).
+    const forward = nextArrow();
+    const back = forward === 'ArrowLeft' ? 'ArrowRight' : 'ArrowLeft';
+    if (e.key === forward) nextIndex = (index + 1) % segments.length;
+    else if (e.key === back) nextIndex = (index - 1 + segments.length) % segments.length;
     else if (e.key === 'Home') nextIndex = 0;
     else if (e.key === 'End') nextIndex = segments.length - 1;
 
