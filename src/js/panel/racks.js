@@ -317,7 +317,8 @@ export function fillRackChip(chip, rack, { target, compact, stop }) {
   const rackTitle = rackTitleOf(rack);
   const symbol = typeof rack.symbol === 'string' ? rack.symbol.trim() : '';
   const short = symbol ? `${formatNumber(n)} ${symbol}` : formatNumber(n);
-  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? short : rackTitle ? rackLabel(n, rack) : rackName(n));
+  const titled = rackTitle ? t('racks.label', { n: formatNumber(n), name: rackTitle }) : rackName(n);
+  setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? short : titled);
   chip.classList.toggle('is-named', Boolean(rackTitle));
   // The key that does what can be done now (ت١١٢): with a row selected, the
   // one that puts it here; else a full rack's paste, an empty rack's copy.
