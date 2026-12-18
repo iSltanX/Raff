@@ -76,7 +76,7 @@ test('panel: «يحتاج إذن اللصق» in the capture strip', async (t) =
     win.dispatchEvent(new win.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
     await flush(10);
     const notes = doc.getElementById('preview-notes').textContent;
-    assert.match(notes, /نُسخ ٣ مرات · لُصق مرة/u);
+    assert.match(notes, /نُسخ 3 مرات · لُصق مرة/u);
     assert.doesNotMatch(notes, /التعلّم/u);
   });
 });

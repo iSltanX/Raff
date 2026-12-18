@@ -51,6 +51,7 @@ const productionFiles = Object.freeze([
   'js/firstrun.js',
   'js/hover-intent.js',
   'js/hud.js',
+  'js/i18n.js',
   'js/icons.js',
   'js/logic.js',
   'js/panel.js',
@@ -108,6 +109,43 @@ const productionFiles = Object.freeze([
   'assets/icons/unknown.svg',
 ]);
 
+// The extension points later phases fill (conventions §3): every file under
+// these folders ships, so a new module or locale needs no edit here. Nothing
+// else under `src/` is copied wholesale.
+const productionDirectories = Object.freeze([
+  'js/panel',
+  'js/settings',
+  'js/actions',
+  'js/tools',
+  'js/transforms',
+  'js/templates',
+  'js/privacy',
+  'js/presentation',
+  'css',
+  'locales',
+]);
+
+/** Every file under `relative` in `src/`, as paths from `src/`; none when the
+ *  folder is not there yet. Hidden files (.DS_Store) never ship. */
+async function filesUnder(relative) {
+  const entries = await readdir(path.join(sourceRoot, relative), { withFileTypes: true }).catch((err) =>
+    err.code === 'ENOENT' ? [] : Promise.reject(err)
+  );
+  const found = [];
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue;
+    const child = path.posix.join(relative, entry.name);
+    if (entry.isDirectory()) found.push(...(await filesUnder(child)));
+    else if (entry.isFile()) found.push(child);
+  }
+  return found;
+}
+
+const shippedFiles = [
+  ...productionFiles,
+  ...(await Promise.all(productionDirectories.map(filesUnder))).flat(),
+];
+
 if (outFlag) {
   const present = await readdir(distRoot).catch((err) => (err.code === 'ENOENT' ? [] : Promise.reject(err)));
   if (present.length > 0) {
@@ -118,7 +156,7 @@ if (outFlag) {
   await rm(distRoot, { recursive: true, force: true });
 }
 
-for (const relativePath of productionFiles) {
+for (const relativePath of shippedFiles) {
   const source = path.join(sourceRoot, relativePath);
   const destination = path.join(distRoot, relativePath);
   await mkdir(path.dirname(destination), { recursive: true });
@@ -127,7 +165,7 @@ for (const relativePath of productionFiles) {
 
 const manifest = {
   schemaVersion: 1,
-  files: [...productionFiles].sort(),
+  files: [...shippedFiles].sort(),
 };
 await writeFile(
   path.join(distRoot, 'asset-manifest.json'),
@@ -135,4 +173,4 @@ await writeFile(
   'utf8'
 );
 
-console.log(`raff: built ${productionFiles.length} allowlisted frontend files`);
+console.log(`raff: built ${shippedFiles.length} allowlisted frontend files`);

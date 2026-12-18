@@ -2,20 +2,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  arabicDigits,
   normalizeArabic,
   filterItems,
-  relativeTimeAr,
+  timeAgo,
   metaLine,
   hotkeyDisplay,
   hotkeyFromEvent,
   hotkeyRefusal,
 } from '../src/js/logic.js';
 
-test('arabicDigits converts Western digits', () => {
-  assert.equal(arabicDigits(3), '٣');
-  assert.equal(arabicDigits('0.1.0'), '٠.١.٠');
-  assert.equal(arabicDigits('قبل 12 د'), 'قبل ١٢ د');
+test('the app writes no Arabic-Indic digit of its own (i18n-contract §3)', () => {
+  const now = Date.now();
+  const min = 60_000;
+  for (const ago of [3 * min, 30 * min, 5 * 60 * min, 4 * 24 * 60 * min, 20 * 24 * 60 * min, 90 * 24 * 60 * min]) {
+    assert.doesNotMatch(timeAgo(now - ago, now), /[٠-٩]/u);
+  }
 });
 
 test('normalizeArabic strips tashkeel and tatweel', () => {
@@ -67,21 +68,21 @@ test('filterItems matches text and source app, diacritic-insensitive', () => {
   assert.equal(filterItems(items, 'غير موجود').length, 0);
 });
 
-test('relativeTimeAr matches identity samples', () => {
+test('timeAgo matches identity samples', () => {
   // Noon, local: the day words count calendar days (phase 7), so the samples
   // below hold at noon whatever hour the suite happens to run.
   const now = new Date(2026, 11, 2, 12, 0, 0).getTime();
   const min = 60_000;
-  assert.equal(relativeTimeAr(now - 10_000, now), 'الآن');
-  assert.equal(relativeTimeAr(now - 3 * min, now), 'قبل ٣ د');
-  assert.equal(relativeTimeAr(now - 30 * min, now), 'قبل ٣٠ د');
-  assert.equal(relativeTimeAr(now - 70 * min, now), 'قبل ساعة');
-  assert.equal(relativeTimeAr(now - 130 * min, now), 'قبل ساعتين');
-  assert.equal(relativeTimeAr(now - 5 * 60 * min, now), 'قبل ٥ س');
-  assert.equal(relativeTimeAr(now - 30 * 60 * min, now), 'أمس');
-  assert.equal(relativeTimeAr(now - 2 * 24 * 60 * min, now), 'قبل يومين');
-  assert.equal(relativeTimeAr(now - 4 * 24 * 60 * min, now), 'قبل ٤ أيام');
-  assert.equal(relativeTimeAr(now - 8 * 24 * 60 * min, now), 'قبل أسبوع');
+  assert.equal(timeAgo(now - 10_000, now), 'الآن');
+  assert.equal(timeAgo(now - 3 * min, now), 'قبل 3 د');
+  assert.equal(timeAgo(now - 30 * min, now), 'قبل 30 د');
+  assert.equal(timeAgo(now - 70 * min, now), 'قبل ساعة');
+  assert.equal(timeAgo(now - 130 * min, now), 'قبل ساعتين');
+  assert.equal(timeAgo(now - 5 * 60 * min, now), 'قبل 5 س');
+  assert.equal(timeAgo(now - 30 * 60 * min, now), 'أمس');
+  assert.equal(timeAgo(now - 2 * 24 * 60 * min, now), 'قبل يومين');
+  assert.equal(timeAgo(now - 4 * 24 * 60 * min, now), 'قبل 4 أيام');
+  assert.equal(timeAgo(now - 8 * 24 * 60 * min, now), 'قبل أسبوع');
 });
 
 test('metaLine joins source and time like the reference', () => {

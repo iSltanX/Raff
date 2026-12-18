@@ -4,10 +4,9 @@
 // preferences toolbar, one page at a time, grouped cards.
 
 import { api, on } from './store.js';
+import { formatNumber, plural, syncLanguage } from './i18n.js';
 import {
   MAX_RACKS,
-  arabicCount,
-  arabicDigits,
   metaLine,
   hotkeyDisplay,
   hotkeyFromEvent,
@@ -218,6 +217,7 @@ let staleHotkeyShown = false;
 async function load() {
   const state = await api.getSettings();
   settings = state.settings;
+  syncLanguage(settings);
 
   const version = state?.version;
   el('settings-version').textContent = version
@@ -284,7 +284,7 @@ function renderCaptureStatus(state) {
       pause.kind === 'skipNext'
         ? 'سيتجاهل رفّ النسخة التالية.'
         : pause.kind === 'timed' && pause.minutesLeft
-          ? `موقوف مؤقتًا — يُستأنف بعد ${arabicDigits(pause.minutesLeft)} د.`
+          ? `موقوف مؤقتًا — يُستأنف بعد ${formatNumber(pause.minutesLeft)} د.`
           : 'موقوف مؤقتًا حتى إعادة التشغيل.';
     status = { tone: 'warning', icon: PAUSE, text, label: 'استئناف الآن', run: () => api.resumeCapture() };
   }
@@ -400,7 +400,7 @@ settingsUpdateBtn.addEventListener('click', async () => {
   try {
     const result = await api.checkForUpdate();
     if (result?.status === 'available' && result.version) {
-      settingsUpdateStatus.textContent = `يتوفّر إصدار جديد: ${arabicDigits(result.version)}`;
+      settingsUpdateStatus.textContent = `يتوفّر إصدار جديد: ${result.version}`;
       // The install flow lives in the update window; take the user there.
       api.openUpdates?.().catch(() => {});
     } else if (result?.status === 'upToDate') {
@@ -946,11 +946,11 @@ let rackShortcutsOff = new Set();
 for (let n = 1; n <= MAX_RACKS; n += 1) {
   const option = document.createElement('option');
   option.value = String(n);
-  option.textContent = arabicCount(n, ['رفّ واحد', 'رفّان', 'رفوف', 'رفًّا']);
+  option.textContent = plural('core.count.racks', n);
   racksCount.append(option);
 }
 
-const rackName = (n) => `الرفّ ${arabicDigits(n)}`;
+const rackName = (n) => `الرفّ ${formatNumber(n)}`;
 /** Rack `n`'s kind as saved: normal where none is. */
 const rackKindOf = (n) => {
   const kind = racksOf(settings).kinds[n - 1];
@@ -976,8 +976,8 @@ const SEAL_REFUSALS = {
 };
 const TEMPORARY_CHOICES = [
   [2, 'دقيقتان'],
-  [10, '١٠ دقائق'],
-  [30, '٣٠ دقيقة'],
+  [10, '10 دقائق'],
+  [30, '30 دقيقة'],
   [60, 'ساعة'],
 ];
 const KIND_WORDS = {
@@ -1211,7 +1211,7 @@ function drawRackCard(n) {
     if (kind === 'queue' && rack.queued > 1) {
       const more = document.createElement('span');
       more.className = 'rack-meta';
-      more.textContent = `وفيه ${arabicDigits(rack.queued)}`;
+      more.textContent = `وفيه ${formatNumber(rack.queued)}`;
       parts.preview.append(' ', more);
     }
   }
@@ -1342,7 +1342,7 @@ function renderTemporaryMinutes(racks) {
   const select = el('racks-temp-minutes');
   const choices = TEMPORARY_CHOICES.some(([minutes]) => minutes === racks.temporaryMinutes)
     ? TEMPORARY_CHOICES
-    : [...TEMPORARY_CHOICES, [racks.temporaryMinutes, `${arabicDigits(racks.temporaryMinutes)} دقيقة`]];
+    : [...TEMPORARY_CHOICES, [racks.temporaryMinutes, plural('core.count.minutes', racks.temporaryMinutes)]];
   const wanted = choices.map(([minutes, label]) => `${minutes}|${label}`).join(',');
   if (select.dataset.choices !== wanted) {
     select.dataset.choices = wanted;
@@ -1678,7 +1678,6 @@ const BACKUP_ERRORS = {
   'raff/backup-write-failed': 'تعذّر حفظ الملف في المكان المختار.',
 };
 const backupError = (err) => BACKUP_ERRORS[String(err)] ?? 'تعذّر إتمام العملية. حاول مرة أخرى.';
-const ITEMS = ['عنصر واحد', 'عنصران', 'عناصر', 'عنصرًا'];
 
 // One at a time: the other button waits rather than opening a second panel.
 // Neither is disabled, so the one pressed keeps the keyboard.
@@ -1706,9 +1705,9 @@ el('export-backup').addEventListener('click', () =>
   runBackup(async () => {
     const result = await api.exportBackup();
     if (!result?.saved) return null; // cancelled: nothing to say
-    const left = result.pictures > 0 ? ` ولم تُصدَّر الصور المثبّتة (${arabicDigits(result.pictures)}).` : '';
+    const left = result.pictures > 0 ? ` ولم تُصدَّر الصور المثبّتة (${formatNumber(result.pictures)}).` : '';
     if (result.items === 0) return `صُدّرت الإعدادات، ولا مثبّتات فيها.${left}`;
-    return `صُدّر ${arabicCount(result.items, ITEMS)} من المثبّتات مع الإعدادات.${left}`;
+    return `صُدّر ${plural('core.count.items', result.items)} من المثبّتات مع الإعدادات.${left}`;
   })
 );
 
@@ -1724,8 +1723,8 @@ el('import-backup').addEventListener('click', () =>
     const hotkeyApplied = hotkey ? await save(() => ({ hotkey })) : true;
     // The racks' shortcuts last, after the panel's (ت١١٨).
     const refusedRacks = rackShortcuts ? await applyRackShortcuts(rackShortcuts) : [];
-    const added = result.added > 0 ? `أُضيف ${arabicCount(result.added, ITEMS)}` : 'لم يُضف شيء';
-    const skipped = result.skipped > 0 ? `، وتُخطّي ما كان موجودًا من قبل (${arabicDigits(result.skipped)})` : '';
+    const added = result.added > 0 ? `أُضيف ${plural('core.count.items', result.added)}` : 'لم يُضف شيء';
+    const skipped = result.skipped > 0 ? `، وتُخطّي ما كان موجودًا من قبل (${formatNumber(result.skipped)})` : '';
     let settingsLine = applied
       ? 'وطُبّقت تفضيلاته، وبقي الالتقاط والخصوصية والاحتفاظ كما هنا.'
       : 'ولم تُطبَّق تفضيلاته.';
@@ -1976,7 +1975,7 @@ async function renderLearning() {
     text.textContent = item.text; // clip content → textContent
     const counts = document.createElement('span');
     counts.className = 'learn-counts';
-    counts.textContent = `نسخ ${arabicDigits(item.copyCount)} • لصق ${arabicDigits(item.pasteCount)} • ${metaLine({ createdAt: item.lastUsedAt, sourceApp: '' })}`;
+    counts.textContent = `نسخ ${formatNumber(item.copyCount)} • لصق ${formatNumber(item.pasteCount)} • ${metaLine({ createdAt: item.lastUsedAt, sourceApp: '' })}`;
     // The space is not laid out between flex items, but it keeps the clip
     // and its counts two words for a screen reader and for copied text.
     row.append(text, ' ', counts);

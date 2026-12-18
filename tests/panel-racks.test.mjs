@@ -83,7 +83,7 @@ test('panel: the racks sit above the footer, and take a row from history', async
   });
 
   await t.test('a folder: what it holds on its sheet, its name and key on its front', () => {
-    assert.equal(chip(1).querySelector('.rack-name').textContent, 'الرفّ ١');
+    assert.equal(chip(1).querySelector('.rack-name').textContent, 'الرفّ 1');
     assert.equal(chip(1).querySelector('.rack-key').textContent, '⌃⌥1', 'a full rack shows its paste');
     assert.equal(chip(1).querySelector('.rack-key').dir, 'ltr', 'keys are Latin, isolated');
     // Cut in the text, at its end: the start of the IBAN stays beside its words.
@@ -100,10 +100,10 @@ test('panel: the racks sit above the footer, and take a row from history', async
   });
 
   await t.test('its name says the rack and what it holds; its shortcut is the paste', () => {
-    assert.match(chip(1).querySelector('.sr-only').textContent, /^الصق من الرفّ ١/u);
+    assert.match(chip(1).querySelector('.sr-only').textContent, /^الصق من الرفّ 1/u);
     assert.equal(chip(1).getAttribute('aria-keyshortcuts'), 'Control+Alt+1');
     assert.match(chip(1).title, /الصق: ⌃⌥1/u);
-    assert.match(chip(3).querySelector('.sr-only').textContent, /^الرفّ ٣ فارغ/u);
+    assert.match(chip(3).querySelector('.sr-only').textContent, /^الرفّ 3 فارغ/u);
     assert.match(chip(3).title, /انسخ إليه: ⌃⌥⇧3/u);
   });
 
@@ -123,7 +123,7 @@ test('panel: the racks sit above the footer, and take a row from history', async
     await flush(10);
     assert.equal(fake.invokeCount('put_on_rack'), before + 1);
     assert.deepEqual(fake.invocationArgs('put_on_rack').at(-1), { n: 3, id: 'a' });
-    assert.equal(toast(), 'على الرفّ ٣');
+    assert.equal(toast(), 'على الرفّ 3');
     assert.ok(fake.invokeCount('get_racks') > gets, 'what changed is read again');
     assert.equal(fake.invokeCount('paste_item'), 0, 'nothing pasted');
   });
@@ -162,7 +162,7 @@ test('panel: the racks sit above the footer, and take a row from history', async
     await flush(10);
     click(dom, chip(3));
     await flush(6);
-    assert.match(toast(), /الرفّ ٣ فارغ/u);
+    assert.match(toast(), /الرفّ 3 فارغ/u);
     assert.match(toast(), /⌃⌥⇧3/u);
     assert.equal(fake.invokeCount('paste_item'), 0);
   });
@@ -192,7 +192,7 @@ test('panel: the racks sit above the footer, and take a row from history', async
     fake.respond('paste_from_rack', () => Promise.reject('raff/rack-empty'));
     click(dom, chip(1));
     await flush(6);
-    assert.match(toast(), /الرفّ ١ فارغ/u);
+    assert.match(toast(), /الرفّ 1 فارغ/u);
   });
 
   // As phase 11 answers (`5940967`): `false` when there is no app to paste
@@ -201,7 +201,7 @@ test('panel: the racks sit above the footer, and take a row from history', async
     fake.respond('paste_from_rack', () => false);
     click(dom, chip(1));
     await flush(6);
-    assert.match(toast(), /لم يُلصق من الرفّ ١/u);
+    assert.match(toast(), /لم يُلصق من الرفّ 1/u);
     assert.match(toast(), /لا تطبيق/u);
     for (const code of ['raff/paste-failed', 'raff/clipboard-off']) {
       fake.emit('panel://shown');

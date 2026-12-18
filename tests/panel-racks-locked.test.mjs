@@ -54,15 +54,15 @@ test('panel: a locked rack', async (t) => {
   });
 
   await t.test('لقارئ الشاشة «رفّ مقفل»، لا النقاط ولا شيء مما عليه', () => {
-    assert.equal(said(1), 'الرفّ ١، رفّ مقفل، الصق منه');
+    assert.equal(said(1), 'الرفّ 1، رفّ مقفل، الصق منه');
     assert.doesNotMatch(said(1), /•/u);
-    assert.match(chip(1).title, /الرفّ ١: ••••/u);
+    assert.match(chip(1).title, /الرفّ 1: ••••/u);
     assert.match(chip(1).title, /رفّ مقفل/u);
   });
 
   await t.test('المقفول على جهاز آخر يقول ذلك', () => {
     assert.equal(chip(2).classList.contains('is-away'), true);
-    assert.equal(said(2), 'الرفّ ٢، رفّ مقفل. قُفل هذا الرفّ على جهاز آخر، فلا يُفتح هنا.');
+    assert.equal(said(2), 'الرفّ 2، رفّ مقفل. قُفل هذا الرفّ على جهاز آخر، فلا يُفتح هنا.');
     assert.match(chip(2).title, /قُفل هذا الرفّ على جهاز آخر/u);
   });
 
@@ -70,7 +70,7 @@ test('panel: a locked rack', async (t) => {
     fake.failCommand('paste_from_rack', 'raff/locked-elsewhere');
     click(dom, chip(2));
     await flush(8);
-    assert.equal(toast(), 'قُفل الرفّ ٢ على جهاز آخر، فلا يُفتح هنا.');
+    assert.equal(toast(), 'قُفل الرفّ 2 على جهاز آخر، فلا يُفتح هنا.');
     const action = doc.getElementById('toast-action');
     assert.equal(action.hidden, false);
     assert.equal(action.textContent, 'أفرغ');

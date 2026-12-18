@@ -86,7 +86,7 @@ test('panel: a row dragged onto a folder goes on that rack', async (t) => {
     click(dom, row('a'));
     await flush(8);
     assert.deepEqual(fake.invocationArgs('put_on_rack').at(-1), { n: 3, id: 'a' });
-    assert.equal(toast(), 'على الرفّ ٣');
+    assert.equal(toast(), 'على الرفّ 3');
     assert.equal(fake.invokeCount('paste_item'), pastes, 'the drop is not a click');
     assert.equal(ghost(), null);
     assert.equal(panel.classList.contains('is-dragging-row'), false);

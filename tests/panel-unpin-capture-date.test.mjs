@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { click, flush, minutesAgo, mountPanel, sampleItem, selectRowByKeyboard } from './helpers/panel-harness.mjs';
-import { relativeTimeAr } from '../src/js/logic.js';
+import { timeAgo } from '../src/js/logic.js';
 
 const fortyDaysAgo = minutesAgo(40 * 24 * 60);
 
@@ -31,7 +31,7 @@ test('panel: unpinning keeps a row in its place in time, or says why it is gone'
 
     assert.deepEqual(fake.invocationArgs('toggle_pin').at(-1), { id: 'mid', isPinned: false });
     assert.deepEqual(rowIds(), ['h1', 'mid', 'h2', 'old'], 'no jump to the top');
-    assert.equal(timeOf('mid'), relativeTimeAr(minutesAgo(3)), 'its own date');
+    assert.equal(timeOf('mid'), timeAgo(minutesAgo(3)), 'its own date');
     assert.equal(doc.querySelector('.row[data-id="mid"] .pin-btn').getAttribute('aria-pressed'), 'false');
     assert.equal(toastText(), 'تم إلغاء تثبيت العنصر');
   });

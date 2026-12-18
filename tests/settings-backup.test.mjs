@@ -108,13 +108,13 @@ test('settings: backup and restore say what they did', async (t) => {
   await t.test('export: how many, counted as Arabic counts, and the pictures left out', async () => {
     nextExport = { saved: true, items: 12, pictures: 2 };
     await click('export-backup');
-    assert.match(status.textContent, /صُدّر ١٢ عنصرًا من المثبّتات/u);
-    assert.match(status.textContent, /الصور المثبّتة \(٢\)/u);
+    assert.match(status.textContent, /صُدّر 12 عنصرًا من المثبّتات/u);
+    assert.match(status.textContent, /الصور المثبّتة \(2\)/u);
     assert.equal(status.classList.contains('error'), false);
     for (const [items, said] of [
       [1, 'صُدّر عنصر واحد من المثبّتات'],
       [2, 'صُدّر عنصران من المثبّتات'],
-      [3, 'صُدّر ٣ عناصر من المثبّتات'],
+      [3, 'صُدّر 3 عناصر من المثبّتات'],
       [0, 'صُدّرت الإعدادات، ولا مثبّتات فيها'],
     ]) {
       nextExport = { saved: true, items, pictures: 0 };
@@ -153,8 +153,8 @@ test('settings: backup and restore say what they did', async (t) => {
       },
     };
     await click('import-backup');
-    assert.match(status.textContent, /أُضيف ٥ عناصر/u);
-    assert.match(status.textContent, /تُخطّي ما كان موجودًا من قبل \(٣\)/u);
+    assert.match(status.textContent, /أُضيف 5 عناصر/u);
+    assert.match(status.textContent, /تُخطّي ما كان موجودًا من قبل \(3\)/u);
     assert.match(status.textContent, /وطُبّقت تفضيلاته/u);
     const sent = saves().slice(before);
     assert.equal(sent.length, 1, 'one save, the hotkey being unchanged');

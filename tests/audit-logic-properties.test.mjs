@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import {
   normalizeArabic,
   filterItems,
-  relativeTimeAr,
+  timeAgo,
   hotkeyDisplay,
   hotkeyFromEvent,
-  arabicDigits,
+  transformText,
 } from '../src/js/logic.js';
 
 const SEED = 0xa0d17;
@@ -127,26 +127,26 @@ test('filterItems: كل نص يجد نفسه بعد التشكيل أو بدون
   }
 });
 
-test('relativeTimeAr: لا يرمي ولا يعيد نصًا فارغًا عبر نطاق واسع وقيم شاذة', () => {
+test('timeAgo: لا يرمي ولا يعيد نصًا فارغًا عبر نطاق واسع وقيم شاذة', () => {
   const r = rng(SEED + 7);
   const now = Date.UTC(2026, 0, 15, 12);
   const odd = [0, -1, now, now + 1e9, NaN, Infinity, -Infinity, 8.64e15, -8.64e15];
   for (const then of odd) {
-    const out = relativeTimeAr(then, now);
+    const out = timeAgo(then, now);
     assert.equal(typeof out, 'string');
     assert.ok(out.length > 0, `then=${then}`);
   }
   for (let i = 0; i < RUNS; i++) {
     const then = now - r.int(400 * 24 * 60) * 60_000;
-    const out = relativeTimeAr(then, now);
+    const out = timeAgo(then, now);
     assert.ok(out.length > 0);
-    assert.doesNotMatch(out, /[0-9]/, 'كل الأرقام عربية-هندية');
+    assert.doesNotMatch(out, /[٠-٩]/u, 'كل رقم يولّده التطبيق بالأرقام 123');
   }
 });
 
-test('relativeTimeAr: قيم غير منتهية تنتج نصًا مقروءًا لا "NaN"', (t) => {
-  const out = [NaN, Infinity, -Infinity].map((v) => relativeTimeAr(v, Date.now()));
-  const bad = out.filter((s) => /NaN|Invalid/i.test(arabicDigits(s)));
+test('timeAgo: قيم غير منتهية تنتج نصًا مقروءًا لا "NaN"', (t) => {
+  const out = [NaN, Infinity, -Infinity].map((v) => timeAgo(v, Date.now()));
+  const bad = out.filter((s) => /NaN|Invalid/i.test(s));
   if (bad.length) t.diagnostic(`نواتج غير مقروءة: ${JSON.stringify(bad)}`);
   // ملاحظة فقط: createdAt يأتي من Rust كعدد صحيح دائمًا، فلا يُعدّ هذا خللًا مرئيًا.
   assert.ok(true);
@@ -181,10 +181,10 @@ test('hotkeyFromEvent ↔ hotkeyDisplay: كل تركيبة صالحة تُعرض
   }
 });
 
-test('arabicDigits ثم normalizeArabic يعيدان الأرقام الغربية', () => {
+test('«بأرقام هندية» ثم normalizeArabic يعيدان الأرقام الغربية', () => {
   const r = rng(SEED + 9);
   for (let i = 0; i < RUNS; i++) {
     const n = String(r.next());
-    assert.equal(normalizeArabic(arabicDigits(n)), n);
+    assert.equal(normalizeArabic(transformText('hindi-digits', n)), n);
   }
 });

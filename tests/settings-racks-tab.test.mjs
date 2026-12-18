@@ -232,7 +232,7 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.equal(cards().length, 3);
     assert.deepEqual(
       cards().map((card) => card.querySelector('.rack-title').textContent.trim()),
-      ['الرفّ ١', 'الرفّ ٢', 'الرفّ ٣']
+      ['الرفّ 1', 'الرفّ 2', 'الرفّ 3']
     );
     assert.equal(byId('rack-1-paste').textContent, '⌃⌥1');
     assert.equal(byId('rack-1-copy').textContent, '⌃⌥⇧1');
@@ -283,7 +283,7 @@ test('settings: the «الرفوف» tab', async (t) => {
     const asked = fake.of('check_hotkey').at(-1).args;
     assert.deepEqual(asked, { accel: 'ctrl+alt+2', target: { kind: 'paste', n: 1 } });
     assert.equal(saves().length, before, 'nothing saved');
-    assert.match(byId('rack-1-status').textContent, /«الصق من الرفّ ٢»/u);
+    assert.match(byId('rack-1-status').textContent, /«الصق من الرفّ 2»/u);
     assert.ok(byId('rack-1-status').classList.contains('error'));
 
     fake.answerChecks(({ accel }) => [{ kind: 'duplicate', accel, with: { kind: 'panel' } }]);
@@ -428,13 +428,13 @@ test('settings: the «الرفوف» tab', async (t) => {
     const select = byId('racks-count');
     assert.equal(select.options.length, 9);
     assert.equal(select.options[0].textContent, 'رفّ واحد');
-    assert.equal(select.options[4].textContent, '٥ رفوف');
+    assert.equal(select.options[4].textContent, '5 رفوف');
     select.value = '5';
     select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     await flush();
     assert.deepEqual(saves().at(-1), { racks: { count: 5 } });
     assert.equal(cards().length, 5);
-    assert.equal(cards()[4].querySelector('.rack-title').textContent.trim(), 'الرفّ ٥');
+    assert.equal(cards()[4].querySelector('.rack-title').textContent.trim(), 'الرفّ 5');
   });
 
   await t.test('«الرفوف» off: the cards go, the switch and the count stay', async () => {
@@ -490,8 +490,8 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.deepEqual(now[0], shortcuts[0]);
     assert.deepEqual(now[1], here.racks.shortcuts[1]);
     assert.deepEqual(now[3], shortcuts[3]);
-    assert.match(byId('backup-status').textContent, /الرفّ ٢/u, 'the refused one is named');
-    assert.doesNotMatch(byId('backup-status').textContent, /الرفّ ١|الرفّ ٤/u);
+    assert.match(byId('backup-status').textContent, /الرفّ 2/u, 'the refused one is named');
+    assert.doesNotMatch(byId('backup-status').textContent, /الرفّ 1|الرفّ 4/u);
   });
 
   // ت١٤٣(٤): a file with fewer racks empties those past its count, and the
@@ -510,7 +510,7 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.deepEqual(saves().at(-1), { racks: { count: 2 } });
     assert.match(
       byId('backup-status').textContent,
-      /وطُبّقت تفضيلاته.*وعدد الرفوف في الملف ٢، فأُفرغت الرفوف من ٣ إلى ٥\./u
+      /وطُبّقت تفضيلاته.*وعدد الرفوف في الملف 2، فأُفرغت الرفوف من 3 إلى 5\./u
     );
   });
 
