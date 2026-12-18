@@ -40,7 +40,6 @@ const ALLOWED = [
   ['src/js/logic.js', /^transform\('(latin|hindi)-digits'/u, 'the transforms’ before-and-after examples'],
   ['src/js/logic.js', /^\.replace\(\/\[٠-٩\]\/g/u, 'the search fold (normalizeArabic)'],
   ['src/js/mock.js', /^item\('r1', 'text', /u, 'a sample clipboard item'],
-  ['src/js/switcher.js', /text: 'رمز التحقق/u, 'a sample clipboard item in the preview'],
 ];
 
 test('no code calls arabicDigits any more', () => {

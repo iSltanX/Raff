@@ -82,7 +82,8 @@ test('every entry of the IPC layer is read, and no page goes around it', () => {
   }
 });
 
-/** Windows other than Settings may only turn capture on or off (`patch_allowed`). */
+/** Windows other than Settings may only turn capture on or off — the welcome,
+ *  whose yes is `answer_capture_consent`, only picks the language here. */
 test('the panel and the welcome send no setting but capture', () => {
   for (const entry of [PAGES.panel, PAGES.firstrun]) {
     const source = read(entry);
@@ -90,7 +91,9 @@ test('the panel and the welcome send no setting but capture', () => {
     assert.ok(calls.length > 0, entry);
     for (const [, body] of calls) {
       const keys = [...body.matchAll(/(\w+)\s*:/gu)].map((m) => m[1]);
-      assert.deepEqual(keys, ['captureEnabled'], `${entry}: ${body}`);
+      // The welcome also offers the language beside its question (`patch_allowed`).
+      const may = entry === PAGES.firstrun ? 'language' : 'captureEnabled';
+      assert.deepEqual(keys, [may], `${entry}: ${body}`);
     }
     assert.doesNotMatch(source.replace(/\.\s*updateSettings\(\s*\{[^}]*\}/gu, ''), /\.\s*updateSettings\b/u, entry);
   }

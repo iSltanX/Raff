@@ -42,6 +42,7 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("learning_summary", &["settings"]),
     ("list_running_apps", &["settings"]),
     ("firstrun_done", &["firstrun"]),
+    ("answer_capture_consent", &["firstrun"]),
     // Updates: anyone may ask whether there is one; only its window installs.
     ("check_for_update", &["settings", "about", "update"]),
     ("download_and_install_update", &["update"]),
@@ -222,7 +223,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 8] = [
+        const SOURCES: [&str; 9] = [
             include_str!("commands.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
@@ -231,6 +232,7 @@ mod tests {
             include_str!("hotkeys.rs"),
             include_str!("rack_session.rs"),
             include_str!("switcher.rs"),
+            include_str!("consent.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

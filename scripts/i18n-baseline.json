@@ -1,25 +1,12 @@
 {
   "about": "Lines of Arabic text still written in src/js/** and src/*.html, per file (scripts/i18n-check.mjs). Lowered as text moves to src/locales; never raised.",
   "files": {
-    "src/about.html": 8,
-    "src/firstrun.html": 41,
-    "src/hud.html": 1,
     "src/index.html": 34,
-    "src/js/about.js": 5,
-    "src/js/firstrun.js": 8,
-    "src/js/hud.js": 2,
     "src/js/icons.js": 5,
     "src/js/logic.js": 11,
     "src/js/mock.js": 13,
     "src/js/panel.js": 131,
-    "src/js/report.js": 54,
     "src/js/settings.js": 150,
-    "src/js/switcher.js": 10,
-    "src/js/update-flow.js": 5,
-    "src/js/update.js": 15,
-    "src/report.html": 48,
-    "src/settings.html": 156,
-    "src/switcher.html": 2,
-    "src/update.html": 10
+    "src/settings.html": 156
   }
 }

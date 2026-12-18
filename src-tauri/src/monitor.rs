@@ -1174,6 +1174,101 @@ mod tests {
         }
     }
 
+    /// One poll as a new install's loop makes it: capture on or off as the
+    /// store says.
+    fn poll_as_set(
+        board: &FakeBoard,
+        own: &OwnWrites,
+        store: &Mutex<Store>,
+        last: &mut isize,
+    ) -> &'static str {
+        let glance = board.change_count();
+        if glance == *last {
+            return "unchanged";
+        }
+        let rules = Rules {
+            enabled: crate::lock_store(store).settings.capture_enabled,
+            ..rules()
+        };
+        let looked = look(board, own, &Mutex::new(Pause::Off), rules, glance);
+        *last = looked.last;
+        outcome(looked.found, store)
+    }
+
+    /// «لا يحفظ رفّ شيئًا قبل موافقة صريحة»: a copy before the welcome and one
+    /// during «جرّب بأمثلة», the app closed and opened again, leave the real
+    /// history empty; after «ابدأ الحفظ» the next copy is the only one kept.
+    #[test]
+    fn a_new_install_keeps_only_what_is_copied_after_the_yes() {
+        let dir = std::env::temp_dir().join(format!("raff-consent-{}", uuid::Uuid::new_v4()));
+        let board = FakeBoard::new(1, "قديم");
+        let own = OwnWrites::new();
+        let mut last = 1;
+
+        let store = Mutex::new(Store::load(dir.clone()));
+        board.write("نسخة قبل الترحيب", None);
+        assert_eq!(poll_as_set(&board, &own, &store, &mut last), "skipped");
+        board.write("نسخة أثناء التجربة", None);
+        assert_eq!(poll_as_set(&board, &own, &store, &mut last), "skipped");
+        assert_eq!(
+            board.clip_reads.load(Ordering::SeqCst),
+            0,
+            "nothing was read"
+        );
+        // Closed without an answer, and opened again.
+        store
+            .lock()
+            .unwrap()
+            .mark_first_run_shown_persisted()
+            .unwrap();
+        drop(store);
+
+        let store = Mutex::new(Store::load(dir.clone()));
+        assert!(texts(&store).is_empty());
+        assert!(!store.lock().unwrap().settings.capture_enabled);
+
+        // «ابدأ الحفظ», with a copy the loop has not polled yet.
+        board.write("نسخة قبيل الموافقة", None);
+        {
+            let mut held = store.lock().unwrap();
+            let mut next = held.settings.clone();
+            next.capture_enabled = true;
+            crate::consent::pass_over(&own, board.board.lock().unwrap().count);
+            held.update_settings_persisted(next).unwrap();
+        }
+        assert_eq!(poll_as_set(&board, &own, &store, &mut last), "own");
+        board.write("النسخة الثالثة", None);
+        assert_eq!(poll_as_set(&board, &own, &store, &mut last), "captured");
+        assert_eq!(texts(&store), ["النسخة الثالثة"]);
+        assert_eq!(
+            texts(&Mutex::new(Store::load(dir.clone()))),
+            ["النسخة الثالثة"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Updating a رفّ whose user had capture off leaves it off.
+    #[test]
+    fn an_update_leaves_capture_off_where_it_was_turned_off() {
+        let (dir, store) = empty_store();
+        {
+            let mut held = store.lock().unwrap();
+            held.settings.capture_enabled = false;
+            held.settings.first_run_shown = true;
+            held.save_settings();
+        }
+        let store = Mutex::new(Store::load(dir.clone()));
+        let board = FakeBoard::new(1, "قديم");
+        let mut last = 1;
+        board.write("بعد التحديث", None);
+        assert_eq!(
+            poll_as_set(&board, &OwnWrites::new(), &store, &mut last),
+            "skipped"
+        );
+        assert!(texts(&store).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// 018: on a thread of its own, as the capture loop runs, an object a
     /// tick autoreleases is gone once the tick is over.
     #[test]
@@ -1731,8 +1826,10 @@ mod tests {
 
     fn empty_store() -> (std::path::PathBuf, Mutex<Store>) {
         let dir = std::env::temp_dir().join(format!("raff-ownwrite-{}", uuid::Uuid::new_v4()));
-        let store = Mutex::new(Store::load(dir.clone()));
-        (dir, store)
+        let mut store = Store::load(dir.clone());
+        // An install that has said yes; before that, nothing is kept (consent).
+        store.settings.capture_enabled = true;
+        (dir, Mutex::new(store))
     }
 
     fn texts(store: &Mutex<Store>) -> Vec<String> {

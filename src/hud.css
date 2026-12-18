@@ -28,7 +28,7 @@ body {
 }
 
 /* The shadda of «المدّ»: its cup, and three teeth — 1 right, 2 middle,
-   3 left, as in the menu-bar glyph. The rack's tooth alone at full
+   3 left in both interface directions, as in the menu-bar glyph. The rack's tooth alone at full
    strength; a rack past the third has its number in the title. */
 .hud-mark {
   flex: none;
@@ -64,9 +64,14 @@ body {
 .hud-title,
 .hud-detail {
   margin: 0;
-  /* Under the title even when the content is Latin (a link): the HUD's
-     lines share the interface's edge. */
+  /* Under the title even when the content runs the other way (a link in the
+     Arabic interface): the HUD's lines share the interface's edge. */
   text-align: right;
+}
+
+:root[dir='ltr'] .hud-title,
+:root[dir='ltr'] .hud-detail {
+  text-align: left;
 }
 
 .hud-title {
