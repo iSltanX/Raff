@@ -368,6 +368,19 @@ fn card(view: &RackView) -> Card {
     }
 }
 
+/// The card VoiceOver is told about: while presenting (5.1) the rack is its
+/// number and its content is not said. A locked one holds nothing to hide.
+fn card_for(view: &RackView, presenting: bool) -> Card {
+    let mut card = card(view);
+    if presenting {
+        card.label = view.n.to_string();
+        if view.kind != crate::storage::RackKind::Locked {
+            card.glimpse = crate::presentation::redact(&card.glimpse);
+        }
+    }
+    card
+}
+
 /// The racks in use now, the count, and «اسم الرفّ وحده».
 fn racks_now(app: &AppHandle) -> Option<(Vec<RackView>, u8, bool)> {
     let state = app.state::<crate::AppState>();
@@ -463,7 +476,11 @@ pub fn open(app: &AppHandle, mode: Mode) {
     let Some((views, count, name_only)) = racks_now(app) else {
         return;
     };
-    let cards = views.iter().map(card).collect();
+    let presenting = crate::presentation::active();
+    let cards = views
+        .iter()
+        .map(|view| card_for(view, presenting))
+        .collect();
     let Outcome::Say(text) = lock(&MACHINE).open(mode, cards, name_only) else {
         crate::hud::racks_empty(app);
         return;
@@ -732,6 +749,56 @@ mod tests {
         };
         assert_eq!(card(&view).glimpse, crate::racks::locked_said());
         assert!(card(&view).filled);
+    }
+
+    /// Every announcement: neither what a rack holds nor what it is called
+    /// while presenting (5.1); both with the mode off.
+    #[test]
+    fn presentation_mode_keeps_content_out_of_the_announcements() {
+        let view = |n: u8, held: Option<&str>| RackView {
+            n,
+            kind: crate::storage::RackKind::Normal,
+            queued: 1,
+            expires_at: None,
+            seal_state: None,
+            name: Some("عملاء سرّيون".into()),
+            symbol: None,
+            looping: false,
+            position: None,
+            can_restore: false,
+            item: held.map(|text| RackItemView {
+                kind: crate::storage::ItemKind::Text,
+                text: text.into(),
+                source_app: String::new(),
+                placed_at: 1,
+                has_image: false,
+            }),
+        };
+        let views = [view(1, Some("رمز الدخول 4821")), view(2, None)];
+        let said = |presenting: bool| {
+            let mut m = Machine::default();
+            let cards = views.iter().map(|v| card_for(v, presenting)).collect();
+            m.open(Mode::Sticky, cards, false);
+            [m.next(), m.pick(1), m.pick(2)]
+                .into_iter()
+                .map(|outcome| match outcome {
+                    Outcome::Chosen(_, text) | Outcome::Say(text) => text,
+                    other => panic!("nothing said: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let hidden = said(true);
+        for line in &hidden {
+            assert!(!line.contains("4821"), "{line}");
+            assert!(!line.contains("عملاء"), "{line}");
+        }
+        assert!(hidden[0].contains(crate::i18n::t("presentation.hud_hidden")));
+        assert_eq!(hidden[2], "الرفّ 2 فارغ.", "the number stays");
+
+        let shown = said(false);
+        assert!(shown[0].contains("4821"), "{}", shown[0]);
+        assert!(shown.iter().all(|line| line.contains("عملاء")), "{shown:?}");
     }
 
     fn cards(filled: &[bool]) -> Vec<Card> {

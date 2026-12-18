@@ -45,6 +45,8 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("save_template", &["panel"]),
     ("remove_template", &["panel"]),
     ("template_sources", &["panel"]),
+    // «وضع العرض» (5.1): the windows that draw content ask how it stands.
+    ("presentation_state", &["panel", "switcher"]),
     // «الأكثر استخدامًا» (4.2): the panel shows it, Settings turns it on.
     ("get_usage", &["panel", "settings"]),
     ("set_usage_section", &["settings"]),
@@ -269,7 +271,7 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 16] = [
+        const SOURCES: [&str; 17] = [
             include_str!("commands.rs"),
             include_str!("transforms_store.rs"),
             include_str!("report.rs"),
@@ -286,6 +288,7 @@ mod tests {
             include_str!("collect.rs"),
             include_str!("templates.rs"),
             include_str!("usage.rs"),
+            include_str!("presentation.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

@@ -3,6 +3,7 @@
 
 import { diag } from '../diag.js';
 import { formatNumber, t } from '../i18n.js';
+import { maskedWords, presenting, sensitive } from '../presentation/state.js';
 import { ALERT, LOCK, contentTypeIcon, createIcon } from '../icons.js';
 import { hotkeyDisplay } from '../logic.js';
 import { api, on } from '../store.js';
@@ -75,6 +76,8 @@ export const rackFor = (n) => (S.racks?.racks ?? []).find((rack) => rack?.n === 
 
 /** A rack's symbol and name (3.2), trimmed and joined; '' when it has none. */
 export function rackTitleOf(rack) {
+  // A rack's name and symbol are the user's own words (5.1): its number alone.
+  if (presenting()) return '';
   return [rack?.symbol, rack?.name]
     .filter((part) => typeof part === 'string' && part.trim())
     .map((part) => part.trim())
@@ -99,6 +102,9 @@ export const isolate = (keys) => `⁦${keys}⁩`;
 export function rackPreview(item) {
   // His drawing's words on an empty folder: what to do with it.
   if (!item) return { text: t('panel.racks.dragHere'), dir: null };
+  // While presenting a rack says its kind alone (5.1): sheet, name, tooltip
+  // and the dragged copy all read from here.
+  if (presenting()) return { text: maskedWords(item.type), dir: 'auto' };
   const link = item.type === 'link' ? linkParts(item.text) : null;
   if (link) return { text: link.host.replace(/^www\./iu, ''), dir: 'ltr' };
   const text = String(item.text ?? '').replace(/\s+/gu, ' ').trim();
@@ -315,7 +321,7 @@ export function fillRackChip(chip, rack, { target, compact, stop }) {
   // named rack shows its name beside its number (3.2), its symbol even when
   // there is room for nothing else.
   const rackTitle = rackTitleOf(rack);
-  const symbol = typeof rack.symbol === 'string' ? rack.symbol.trim() : '';
+  const symbol = !presenting() && typeof rack.symbol === 'string' ? rack.symbol.trim() : '';
   const short = symbol ? `${formatNumber(n)} ${symbol}` : formatNumber(n);
   const titled = rackTitle ? t('racks.label', { n: formatNumber(n), name: rackTitle }) : rackName(n);
   setText(chip.querySelector('.rack-name'), compact || kindWords?.face ? short : titled);
@@ -324,6 +330,10 @@ export function fillRackChip(chip, rack, { target, compact, stop }) {
   // one that puts it here; else a full rack's paste, an empty rack's copy.
   setText(chip.querySelector('.rack-key'), target || !item ? copyKeys : pasteKeys);
   const textEl = chip.querySelector('.rack-text');
+  if (item) sensitive(textEl);
+  else textEl.removeAttribute('data-sensitive');
+  // The words that stand for content are not content: nothing to hide.
+  if (presenting()) textEl.removeAttribute('data-sensitive');
   setText(textEl, item ? clipText(preview.text, compact ? RACK_SHEET_CHARS_COMPACT : RACK_SHEET_CHARS) : preview.text);
   if (preview.dir) textEl.dir = preview.dir;
   else textEl.removeAttribute('dir');
@@ -643,6 +653,7 @@ export function startRowDrag(drag) {
   ghost.setAttribute('aria-hidden', 'true');
   // As the row says it: text only, never markup.
   ghost.textContent = clipText(rackPreview(item).text, RACK_NAME_CHARS);
+  if (!presenting()) sensitive(ghost);
   // Its own direction, so Latin words are cut at their end, not their start.
   ghost.dir = 'auto';
   document.body.append(ghost);

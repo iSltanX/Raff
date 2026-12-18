@@ -59,6 +59,9 @@ export const api = {
   removeTemplate: (itemId) => invoke('remove_template', { itemId }),
   templateSources: (clipboard, racks) => invoke('template_sources', { clipboard, racks }),
   // «الأكثر استخدامًا» (4.2): `{ enabled, learning, ids }`, ranked by Rust.
+  // «وضع العرض» (5.1): whether the screen is being shared now; its changes
+  // come as `raff://presentation`.
+  presentationState: () => invoke('presentation_state'),
   getUsage: () => invoke('get_usage'),
   setUsageSection: (enabled) => invoke('set_usage_section', { enabled }),
   dismissSuggestion: (id) => invoke('dismiss_suggestion', { id }),

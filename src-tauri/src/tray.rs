@@ -149,6 +149,14 @@ define_class!(
             set_pause(Pause::Off);
         }
 
+        /// «وضع العرض» (5.1): on, or off again.
+        #[unsafe(method(togglePresentation:))]
+        fn toggle_presentation(&self, _sender: Option<&AnyObject>) {
+            if let Some(app) = APP.get() {
+                crate::presentation::toggle(app);
+            }
+        }
+
         #[unsafe(method(enableCapture:))]
         fn enable_capture(&self, _sender: Option<&AnyObject>) {
             if let Some(app) = APP.get() {
@@ -303,6 +311,8 @@ struct MenuItems {
     until_restart: Retained<NSMenuItem>,
     resume: Retained<NSMenuItem>,
     racks: Retained<NSMenuItem>,
+    /// «وضع العرض» (5.1), checked while it is on.
+    presentation: Retained<NSMenuItem>,
     /// «الصق من الرفّ ن» for every rack there can be, then «انسخ إلى الرفّ ن».
     rack_paste: Vec<Retained<NSMenuItem>>,
     rack_copy: Vec<Retained<NSMenuItem>>,
@@ -670,6 +680,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let racks = fixed("tray.menu.racks", None, "");
     racks.setSubmenu(Some(&racks_menu));
 
+    let presentation = fixed("presentation.menu", Some(sel!(togglePresentation:)), "");
+
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
     // A line that says what رفّ is doing right now; it is not a command.
@@ -698,6 +710,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&capture);
     menu.addItem(&racks);
+    menu.addItem(&presentation);
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&fixed("tray.menu.settings", Some(sel!(openSettings:)), ","));
     menu.addItem(&fixed(
@@ -726,6 +739,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 until_restart,
                 resume,
                 racks,
+                presentation,
                 rack_paste,
                 rack_copy,
             },
@@ -1046,6 +1060,13 @@ fn refresh_menu(items: &MenuItems) {
         });
     }
     items.resume.setEnabled(glyph == Glyph::Paused);
+    items
+        .presentation
+        .setState(if crate::presentation::active() {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
     refresh_racks(items);
 }
 
@@ -1064,8 +1085,17 @@ fn refresh_racks(items: &MenuItems) {
                 .map(|n| state.racks.holds(n))
                 .collect();
             // Each rack by its name too (3.2): renamed, the menu follows.
+            // While presenting (5.1) a rack is its number: its name is the
+            // user's own words.
+            let presenting = crate::presentation::active();
             let labels: Vec<String> = (1..=crate::storage::MAX_RACKS)
-                .map(|n| state.racks.label(n))
+                .map(|n| {
+                    if presenting {
+                        n.to_string()
+                    } else {
+                        state.racks.label(n)
+                    }
+                })
                 .collect();
             (enabled, count, holds, labels)
         })
@@ -1107,6 +1137,17 @@ pub fn rack_cue(cue: Cue) {
         NATIVE.with(|cell| {
             if let Some(native) = cell.get() {
                 start(native, mtm, cue);
+            }
+        });
+    });
+}
+
+/// Presentation mode turned (5.1): the menu's mark and rack names follow.
+pub fn note_presentation() {
+    macos::dispatch_to_main(|| {
+        NATIVE.with(|cell| {
+            if let Some(native) = cell.get() {
+                refresh_menu(&native.items);
             }
         });
     });

@@ -150,6 +150,24 @@ pub fn message_as(event: &Event, named: &Named) -> Option<HudMessage> {
     }
 }
 
+/// What goes to the HUD and VoiceOver: while presenting (5.1) the rack is its
+/// number, and the content is not sent at all.
+pub(crate) fn message_for(event: &Event, named: Named, presenting: bool) -> Option<HudMessage> {
+    let named = Named {
+        label: if presenting {
+            String::new()
+        } else {
+            named.label
+        },
+        round: named.round,
+    };
+    let mut message = message_as(event, &named)?;
+    if presenting {
+        message.detail = crate::presentation::redact(&message.detail);
+    }
+    Some(message)
+}
+
 /// Where a rack event goes: the HUD and VoiceOver, the glyph's tooth, and the
 /// windows — or, with the panel shown, the panel alone.
 pub fn on_rack_event(app: &AppHandle, event: Event) {
@@ -199,7 +217,7 @@ pub fn on_rack_event(app: &AppHandle, event: Event) {
             round,
         }
     };
-    if let Some(message) = message_as(&event, &named) {
+    if let Some(message) = message_for(&event, named, crate::presentation::active()) {
         let name_only = {
             let state = app.state::<crate::AppState>();
             let on = crate::lock_store(&state.store)
@@ -369,6 +387,11 @@ fn present(app: &AppHandle) {
     }
     panel.set_alpha_value(1.0);
     panel.order_front_regardless();
+}
+
+/// Takes down whatever is on show (presentation mode turned on). Main thread.
+pub fn clear(app: &AppHandle) {
+    conceal(app, SHOWING.load(Ordering::SeqCst));
 }
 
 /// Hides message `id`, on the main thread — unless a newer one came since —

@@ -1614,6 +1614,15 @@ html[dir='ltr'] .card-label {
   outline: none;
 }
 
+/* Between the groups of the actions menu: one hairline, as the head's and the
+   foot's. `margin: 0` on the sides undoes `hr`'s own `auto`, which in a flex
+   column leaves it no width. */
+.transform-sep {
+  margin: var(--space-4) 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
 .transform-item {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;

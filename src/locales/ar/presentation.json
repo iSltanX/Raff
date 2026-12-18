@@ -1,1 +1,17 @@
-{}
+{
+  "presentation.strip": "وضع العرض: المحتوى محجوب",
+  "presentation.masked.text": "نص محجوب",
+  "presentation.masked.link": "رابط محجوب",
+  "presentation.masked.code": "شيفرة محجوبة",
+  "presentation.masked.image": "صورة محجوبة",
+  "presentation.masked.unknown": "عنصر محجوب",
+  "presentation.masked.result": "الناتج محجوب",
+  "presentation.reveal": "اكشف هذا العنصر",
+  "presentation.hide": "احجب هذا العنصر",
+  "presentation.reveal.short": "اكشف",
+  "presentation.hide.short": "احجب",
+  "presentation.revealed": "كُشف العنصر. يعود حجبه حين تغادره.",
+  "presentation.concealed": "حُجب العنصر.",
+  "presentation.blocked": "محجوب في وضع العرض. أوقف الوضع من شريط القوائم لتراه.",
+  "presentation.revealFirst": "اكشف العنصر أولًا (⌥R)."
+}

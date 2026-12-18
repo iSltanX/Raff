@@ -5,11 +5,14 @@ import { diag } from '../diag.js';
 import { plural, t } from '../i18n.js';
 import { ALERT, IMAGE, MOVE_DOWN, MOVE_UP, PIN, PIN_TOGGLE, SEARCH, TRASH, contentTypeIcon, createIcon } from '../icons.js';
 import { dayBucket, filterItems, highlightRanges, parseQuery, timeAgo } from '../logic.js';
+import { toggleReveal } from '../presentation/index.js';
+import { conceal, masked, maskedWords, presenting, revealedId, sensitive } from '../presentation/state.js';
 import { api } from '../store.js';
 import { filtersEl, listEl, searchClearEl, searchEl } from './dom.js';
 import { announce, deliverFeedback, enqueueMutation, errorMessage } from './feedback.js';
 import { isReviewOpen } from './compose.js';
 import { QUICK_SLOTS, isIndependentControl, nextArrow, syncShortcutBar } from './keys.js';
+import { installPresentation } from './presentation.js';
 import { requestPreview } from './preview.js';
 import { deepMatches } from './search.js';
 import { PIN_TOAST_MS, S, hooks } from './state.js';
@@ -241,9 +244,17 @@ export function sliceRanges(ranges, from, to) {
 /** The row's content: a link's host and the rest, code, text, or a picture
  *  with its size. Marks what the search matched. */
 export function buildContent(row, item, phrase) {
+  if (masked(item.id)) {
+    // While presenting (5.1): the kind, and nothing of what it holds.
+    const hidden = document.createElement('span');
+    hidden.className = item.type === 'image' ? 'preview-media is-masked' : 'preview-title is-masked';
+    hidden.textContent = maskedWords(item.type);
+    return hidden;
+  }
   if (item.type === 'image') {
     const media = document.createElement('span');
     media.className = 'preview-media';
+    sensitive(media, item.id);
     const size = document.createElement('span');
     size.className = 'image-size';
     // The thumbnail already says it to a screen reader («صورة ١٢٠٠×٨٠٠»).
@@ -257,6 +268,7 @@ export function buildContent(row, item, phrase) {
   }
   const title = document.createElement('span');
   title.className = 'preview-title';
+  sensitive(title, item.id);
   const parts = item.type === 'link' ? linkParts(item.text) : null;
   if (item.type === 'link') title.classList.add('is-link');
   if (parts) {
@@ -317,9 +329,10 @@ export function buildMeta(item, phrase, apps) {
     flag.append(createIcon(PIN));
     meta.append(flag);
   }
-  if (item.sourceApp) {
+  if (item.sourceApp && !masked(item.id)) {
     const source = document.createElement('span');
     source.className = 'row-source';
+    sensitive(source, item.id);
     source.dir = 'auto';
     // A row found by its app («من: Safari», or the phrase itself) shows why.
     appendMarked(source, item.sourceApp, sourceRanges(item.sourceApp, phrase, apps));
@@ -374,12 +387,13 @@ export function buildRow(item, index, phrase = '', apps = []) {
   line.append(buildContent(row, item, phrase), buildMeta(item, phrase, apps));
 
   // A pinned item's name, above what it holds, in one column with it (IMP-07).
-  if (item.isPinned && item.label) {
+  if (item.isPinned && item.label && !masked(item.id)) {
     const column = document.createElement('div');
     column.className = 'row-text';
     const name = document.createElement('div');
     name.className = 'row-label';
     name.dir = 'auto';
+    sensitive(name, item.id);
     appendText(name, item.label, phrase); // user-typed → text nodes only
     const comma = document.createElement('span');
     comma.className = 'sr-only';
@@ -438,6 +452,24 @@ export function buildRow(item, index, phrase = '', apps = []) {
     hooks.deleteItem(item.id, { restoreFocus: document.activeElement === deleteBtn });
   });
   actions.append(pinBtn, deleteBtn);
+  if (presenting()) {
+    // Four actions float over the row's end: reserve their room.
+    row.classList.add('has-reorder');
+    const revealBtn = document.createElement('button');
+    revealBtn.type = 'button';
+    revealBtn.tabIndex = -1;
+    revealBtn.className = 'row-action reveal-btn';
+    const shown = revealedId() === item.id;
+    revealBtn.textContent = t(shown ? 'presentation.hide.short' : 'presentation.reveal.short');
+    revealBtn.title = t(shown ? 'presentation.hide' : 'presentation.reveal');
+    revealBtn.setAttribute('aria-label', revealBtn.title);
+    revealBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setSelection(item.id);
+      toggleReveal(item.id);
+    });
+    actions.prepend(revealBtn);
+  }
 
   // A suggestion can be ignored where it is suggested (4.2).
   if (S.filter === USED) {
@@ -527,7 +559,15 @@ export function buildCard(row, item, index) {
   const missing = document.createElement('span');
   missing.className = 'preview-missing';
   missing.textContent = unavailableNote(item.id);
-  media.append(buildThumb(row, item), missing);
+  if (masked(item.id)) {
+    const hidden = document.createElement('span');
+    hidden.className = 'is-masked';
+    hidden.textContent = maskedWords(item.type);
+    media.append(hidden);
+  } else {
+    sensitive(media, item.id);
+    media.append(buildThumb(row, item), missing);
+  }
   if (index < QUICK_SLOTS) {
     const slot = document.createElement('kbd');
     slot.className = 'row-index';
@@ -540,10 +580,11 @@ export function buildCard(row, item, index) {
   // A pinned picture's name (Sultan, 2026-10-22), above the time and kind,
   // which stay.
   let name = null;
-  if (item.isPinned && item.label) {
+  if (item.isPinned && item.label && !masked(item.id)) {
     name = document.createElement('div');
     name.className = 'card-label';
     name.dir = 'auto';
+    sensitive(name, item.id);
     name.textContent = item.label; // user-typed → textContent
   }
 
@@ -566,9 +607,10 @@ export function buildCard(row, item, index) {
   const presentation = contentTypeIcon(item.type);
   kind.append(createIcon(presentation.asset, 'content-type-glyph'));
   foot.append(kind, time);
-  if (item.sourceApp) {
+  if (item.sourceApp && !masked(item.id)) {
     const source = document.createElement('span');
     source.className = 'sr-only';
+    sensitive(source, item.id);
     source.textContent = t('panel.row.from', { app: item.sourceApp });
     foot.append(source);
   }
@@ -729,6 +771,8 @@ export function renderList() {
     S.selectedId = null;
   }
 
+  // The selection left the revealed item by a search or a filter (5.1).
+  if (revealedId() !== null && revealedId() !== S.selectedId) conceal({ quiet: true });
   listEl.replaceChildren();
   listEl.classList.toggle('is-grid', isGrid() && S.visible.length > 0);
   syncChrome();
@@ -1119,6 +1163,8 @@ export function moveSelection(delta) {
 export function setSelection(id) {
   if (S.selectedId === id) return;
   S.selectedId = id;
+  // The revealed item is left: hidden again (5.1), before the rows are touched.
+  if (revealedId() !== null && revealedId() !== id) conceal();
   const previous = listEl.querySelector('.row.selected[role="option"]');
   if (previous) {
     previous.classList.remove('selected');
@@ -1309,6 +1355,7 @@ export function setFilter(next) {
 
 export function installFilters() {
   installUsage();
+  installPresentation();
   filtersEl.addEventListener('click', (e) => {
     const seg = e.target.closest('.segment');
     if (seg) setFilter(seg.dataset.filter);

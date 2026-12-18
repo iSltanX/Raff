@@ -8,6 +8,7 @@
 // `overlay.js`, so presentation mode (5.1) hides it with the rest.
 
 import { formatDate, formatNumber, plural, t } from '../i18n.js';
+import { maskedWords, masked, sensitive } from '../presentation/state.js';
 import { api } from '../store.js';
 import { panelEl, searchEl } from './dom.js';
 import { errorMessage, showToast } from './feedback.js';
@@ -57,6 +58,8 @@ function buildSheet() {
   el.className = 'queue-sheet';
   el.id = 'queue-sheet';
   el.setAttribute('role', 'dialog');
+  // It writes «محجوب» in place of its values while presenting (5.1).
+  el.setAttribute('data-presentation-safe', '');
   el.setAttribute('aria-modal', 'true');
   el.setAttribute('aria-labelledby', 'queue-title');
   el.setAttribute('aria-describedby', 'queue-keys');
@@ -183,10 +186,14 @@ function draw() {
       const text = doc.createElement('span');
       text.className = 'queue-text';
       text.dir = 'auto';
-      const blank = item.type !== 'image' && String(item.text ?? '').trim() === '';
+      const hide = masked();
+      const blank = !hide && item.type !== 'image' && String(item.text ?? '').trim() === '';
       text.classList.toggle('is-blank', blank);
+      text.classList.toggle('is-masked', hide);
       // The value as it was copied: textContent, never markup.
-      text.textContent = blank ? t('racks.queue.emptyValue') : String(item.text ?? '').replace(/\s+/gu, ' ');
+      const shown = hide ? maskedWords(item.type) : String(item.text ?? '').replace(/\s+/gu, ' ');
+      text.textContent = blank ? t('racks.queue.emptyValue') : shown;
+      if (!hide) sensitive(text);
       li.append(num, text);
       if (index === next && total > 0) {
         const mark = doc.createElement('span');
@@ -284,6 +291,11 @@ export async function openQueue(n) {
 
 export function closeQueue({ refocus = true } = {}) {
   sheet?.handle?.close({ refocus });
+}
+
+/** Draws the open queue again (presentation mode turned, 5.1). */
+export function redrawQueue() {
+  if (sheet) draw();
 }
 
 /** What Rust says now, after a change it announced (`raff://changed`). */

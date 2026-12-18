@@ -1,1 +1,17 @@
-{}
+{
+  "presentation.strip": "Presentation mode: content is hidden",
+  "presentation.masked.text": "Hidden text",
+  "presentation.masked.link": "Hidden link",
+  "presentation.masked.code": "Hidden code",
+  "presentation.masked.image": "Hidden picture",
+  "presentation.masked.unknown": "Hidden item",
+  "presentation.masked.result": "The result is hidden",
+  "presentation.reveal": "Reveal this item",
+  "presentation.hide": "Hide this item",
+  "presentation.reveal.short": "Reveal",
+  "presentation.hide.short": "Hide",
+  "presentation.revealed": "Item revealed. It is hidden again when you leave it.",
+  "presentation.concealed": "Item hidden.",
+  "presentation.blocked": "Hidden while presenting. Turn the mode off in the menu bar to see it.",
+  "presentation.revealFirst": "Reveal the item first (⌥R)."
+}
