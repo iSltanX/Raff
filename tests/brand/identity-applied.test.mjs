@@ -32,34 +32,67 @@ test('every step of tokens.json is in tokens.css: hex for macOS 12, OKLCH where 
 const source = (file) =>
   [...read(`docs/brand/assets/${file}`).matchAll(/<path data-src="([^"]+)" d="([^"]+)"/gu)].map((m) => ({ key: m[1], d: m[2] }));
 
-for (const page of ['about.html', 'firstrun.html']) {
-  test(`${page}: the word is the approved one, Arabic or English with the language`, () => {
-    const dom = new JSDOM(read(`src/${page}`));
-    const doc = dom.window.document;
-    const style = doc.createElement('style');
-    style.textContent = tokens;
-    doc.head.append(style);
-    const mark = doc.querySelector('.wordmark');
-    const ar = mark.querySelector('.wordmark-ar');
-    const en = mark.querySelector('.wordmark-en');
+const letters = source('ar-color.svg');
+const enPath = source('en-color.svg').map((l) => l.d).join(' ');
 
-    const letters = source('ar-color.svg');
-    const [base, shadda] = ar.querySelectorAll('path');
-    assert.equal(base.getAttribute('d'), letters.filter((l) => l.key !== 'ar:shadda').map((l) => l.d).join(' '));
-    assert.equal(shadda.getAttribute('d'), letters.find((l) => l.key === 'ar:shadda').d);
-    assert.equal(en.querySelector('path').getAttribute('d'), source('en-color.svg').map((l) => l.d).join(' '));
-    assert.equal(en.querySelector('.mark-card'), null, 'the English is ink alone');
-
-    const shown = () => [ar, en].map((el) => dom.window.getComputedStyle(el).display !== 'none');
+/** The page in JSDOM with tokens.css, and a way to switch its language. */
+function mount(page) {
+  const dom = new JSDOM(read(`src/${page}`));
+  const doc = dom.window.document;
+  const style = doc.createElement('style');
+  style.textContent = tokens;
+  doc.head.append(style);
+  const shown = (el) => dom.window.getComputedStyle(el).display !== 'none';
+  const inLanguage = (lang, check) => {
     const previous = globalThis.document;
     globalThis.document = doc;
     try {
-      setLanguage('en');
-      assert.deepEqual(shown(), [false, true]);
-      setLanguage('ar');
-      assert.deepEqual(shown(), [true, false]);
+      setLanguage(lang);
+      check();
     } finally {
+      setLanguage('ar');
       globalThis.document = previous;
     }
+  };
+  return { doc, shown, inLanguage };
+}
+
+test('the welcome splash, where the word stands alone, draws it in the language', () => {
+  const { doc, shown, inLanguage } = mount('firstrun.html');
+  const mark = doc.querySelector('#splash .wordmark');
+  const ar = mark.querySelector('.wordmark-ar');
+  const en = mark.querySelector('.wordmark-en');
+  const [base, shadda] = ar.querySelectorAll('path');
+  assert.equal(base.getAttribute('d'), letters.filter((l) => l.key !== 'ar:shadda').map((l) => l.d).join(' '));
+  assert.equal(shadda.getAttribute('d'), letters.find((l) => l.key === 'ar:shadda').d);
+  assert.equal(en.querySelector('path').getAttribute('d'), enPath);
+  assert.equal(en.querySelector('.mark-card'), null, 'the English is ink alone');
+  assert.equal(mark.classList.contains('with-icon'), false);
+  inLanguage('en', () => assert.deepEqual([shown(ar), shown(en)], [false, true]));
+  inLanguage('ar', () => assert.deepEqual([shown(ar), shown(en)], [true, false]));
+});
+
+// BRAND §8: beside the app icon, Arabic shows the icon alone (the word is on
+// it); English adds «Raff», smaller, after it.
+for (const page of ['about.html', 'settings.html']) {
+  test(`${page}: with the icon, the Arabic word is the icon's own and «Raff» follows in English`, () => {
+    const { doc, shown, inLanguage } = mount(page);
+    const marks = [...doc.querySelectorAll('.wordmark')];
+    assert.equal(marks.length, 1);
+    const [mark] = marks;
+    assert.ok(mark.classList.contains('with-icon'));
+    assert.equal(mark.querySelector('.wordmark-ar'), null, 'no Arabic word beside the icon');
+    assert.equal(mark.querySelector('.wordmark-en path').getAttribute('d'), enPath);
+    const heading = mark.closest('h1, h2');
+    assert.ok(heading?.querySelector('.sr-only[data-i18n]'), 'the name is still read as the heading');
+    assert.ok(heading.parentElement.parentElement.querySelector('img[src="assets/app-icon.png"]') ||
+      heading.parentElement.querySelector('img[src="assets/app-icon.png"]'), 'next to the icon');
+    inLanguage('ar', () => assert.equal(shown(mark), false));
+    inLanguage('en', () => assert.equal(shown(mark), true));
   });
 }
+
+test('the word beside the icon is 14 px, about 40% under its earlier 24', () => {
+  const rule = tokens.match(/\.wordmark\.with-icon \{([^}]*)\}/u)[1];
+  assert.match(rule, /height: 14px;/u);
+});

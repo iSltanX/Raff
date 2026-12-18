@@ -434,7 +434,7 @@ const about = (lang) =>
     lang === 'ar' ? 'حول رفّ' : 'About Raff',
     lang === 'ar' ? 'rtl' : 'ltr',
     `<div class="about"><div class="ab-icon">${inline(appIconSvg, 'icon')}</div>
-      <div class="ab-word">${inline(lang === 'ar' ? adaptive.ar : adaptive.en)}</div>
+      ${lang === 'ar' ? '' : `<div class="ab-word">${inline(adaptive.en)}</div>`}
       <p class="ver">${lang === 'ar' ? 'الإصدار <span class="num">8.0.0</span>' : 'Version <span class="num">8.0.0</span>'}</p>
       <p class="tag">${tagline[lang]}</p>
       <p class="fine">${lang === 'ar' ? 'حافظتك على جهازك، لا تغادره.' : 'Nothing you copy leaves your Mac.'}</p></div>`,
@@ -466,7 +466,7 @@ const readmeHeader = (lang) =>
 
 const social = `<div class="frame-wrap"><div class="frame social"><div class="so-wm">${inline(logos.shadda('color').replace(/fill="#[0-9a-f]{6}"/u, `fill="${hex('neutral.900')}"`))}</div><div class="so-lock">${inline(logos.vertical('inverse'))}</div><p class="so-ar">${tagline.ar}</p><p class="so-en" lang="en" dir="ltr">${tagline.en}</p></div></div>`;
 
-const dmg = `<div class="frame-wrap"><div class="frame dmg"><div class="dmg-word">${inline(logos.ar('color').replace(/fill="#[0-9a-f]{6}"/gu, `fill="${hex('neutral.300')}"`))}</div>
+const dmg = `<div class="frame-wrap"><div class="frame dmg">
   <div class="dmg-app"><div class="dmg-icon">${inline(appIconSvg, 'icon')}</div><span>Raff</span></div>
   <div class="dmg-arrow"></div>
   <div class="dmg-apps"><div class="folder"></div><span>Applications</span></div>
@@ -568,7 +568,7 @@ ul.rules{margin:.4em 0;padding-inline-start:1.2em}ul.rules li{margin:.25em 0}
 .tb span{flex:1;text-align:center;margin-inline-end:52px}
 .wb{padding:24px}
 .about{display:grid;justify-items:center;text-align:center;gap:8px}
-.ab-icon{width:112px;height:112px}.ab-word .logo{height:40px;width:auto}
+.ab-icon{width:112px;height:112px}.ab-word .logo{height:24px;width:auto}
 .ver{color:${v('ink2')};font-size:12px;margin:0}.tag{font-size:13px;max-width:34ch}.fine{color:${v('ink3')};font-size:12px}
 .welcome{display:grid;gap:14px}.wl-mark .logo{height:44px;width:auto}
 .welcome h4{font-size:22px}
@@ -602,11 +602,11 @@ button.primary{font:700 13px var(--ff-ui);background:${v('accent')};color:${v('o
 .so-en{position:relative;color:${hex('neutral.300')};font:22px var(--ff-lat);margin:0;max-width:none}
 .dmg{width:660px;height:400px;background:${hex('neutral.200')};position:relative;font-family:var(--ff-lat);color:${hex('neutral.950')}}
 .dmg-word{position:absolute;top:34px;left:50%;transform:translateX(-50%)}.dmg-word .logo{height:54px;width:auto}
-.dmg-app,.dmg-apps{position:absolute;top:140px;width:128px;display:grid;justify-items:center;gap:8px;font-size:13px}
+.dmg-app,.dmg-apps{position:absolute;top:108px;width:128px;display:grid;justify-items:center;gap:8px;font-size:13px}
 .dmg-app{left:110px}.dmg-apps{right:110px}
 .dmg-icon{width:128px;height:128px}
 .folder{width:112px;height:92px;margin-block:18px;border-radius:12px;background:${hex('neutral.300')}}
-.dmg-arrow{position:absolute;top:196px;left:268px;width:124px;height:2px;background:${hex('neutral.300')}}
+.dmg-arrow{position:absolute;top:172px;left:268px;width:124px;height:2px;background:${hex('neutral.300')}}
 .dmg-arrow:after{content:'';position:absolute;right:-2px;top:-6px;border:7px solid transparent;border-left:10px solid ${hex('neutral.300')}}
 .dmg-cap{position:absolute;bottom:30px;left:0;right:0;text-align:center;color:${hex('neutral.700')};font:13px var(--ff-ui);max-width:none}
 .dmg-cap span{font-family:var(--ff-lat)}
@@ -735,7 +735,7 @@ const sec = {
       <div><h3 style="margin-bottom:10px">${bi('نافذة الترحيب', 'Welcome')}</h3><div class="grid" style="gap:12px">${welcome('ar')}${welcome('en')}</div></div>
     </div>
     <div class="grid g2" style="margin-top:22px;align-items:start">
-      <div><h3 style="margin-bottom:10px">${bi('خلفية DMG (660 × 400، فاتحة دائمًا)', 'DMG background (660 × 400, always light)')}</h3><div style="--z:.86">${dmg}</div><p class="note">${bi('الأرض محايد 200، والكلمة محايد 300 زخرفة (1.42:1)، والتعليق محايد 700.', 'Ground neutral 200, the word neutral 300 as decoration (1.42:1), the caption neutral 700.')}</p></div>
+      <div><h3 style="margin-bottom:10px">${bi('خلفية DMG (660 × 400، فاتحة دائمًا)', 'DMG background (660 × 400, always light)')}</h3><div style="--z:.86">${dmg}</div><p class="note">${bi('الأرض محايد 200، ولا كلمة بجوار الأيقونة (§8)، والتعليق محايد 700.', 'Ground neutral 200, no word beside the icon (§8), the caption neutral 700.')}</p></div>
       <div><h3 style="margin-bottom:10px">${bi('صورة المشاركة (1280 × 640)', 'Social preview (1280 × 640)')}</h3><div style="--z:.47">${social}</div></div>
     </div>
     <h3 style="margin-block:22px 10px">${bi('رأس README (1280 × 320)', 'README header (1280 × 320)')}</h3>

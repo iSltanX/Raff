@@ -17,6 +17,7 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 2. أيقونة شريط القوائم: الشدة وحدها قالبًا، بدل «الطائر الحائم»، والتطبيق في المرحلة 3.3. · Menu-bar icon: the shadda alone as a template, replacing the «hovering bird»; applied in phase 3.3.
 3. الإنجليزي بالحبر وحده في النسخة الملونة، بلا لمسة فيروزية. · The English in ink only in the colour version, with no teal touch.
 4. الدرجات الست الجديدة تُضاف إلى `src/tokens.css` في المرحلة 3.3، لا الآن. · The six new colour steps join `src/tokens.css` in phase 3.3, not now.
+5. قاعدة الأيقونة والشعار (§8). · The icon-and-word rule (§8).
 
 ---
 
@@ -77,7 +78,18 @@ node docs/brand/tools/measure.mjs   # measurements.md + every check; exits 1 on 
 - كل درجة قائمة تطابق `src/tokens.css` حرفيًا. والدرجات الجديدة: فيروزي 200 و500 و800 و950، ومحايد 400 و800.
 - كل زوج نص وأرض مقترح يبلغ حده في WCAG. أدنى زوج غير زخرفي هو الشدة على لوح الأيقونة: 4.35:1، والمطلوب ≥ 3.
 
-### ٨. النماذج
+### ٨. الأيقونة والشعار معًا (سلطان، 18/12/2026)
+حيث تظهر أيقونة التطبيق مع اسمه (حول، والإعدادات ← حول، والمثبّت، وكل واجهة لاحقة):
+- الأيقونة في الأعلى باللغتين.
+- **العربية**: الأيقونة وحدها، فالشعار العربي فيها. لا يتكرر تحتها.
+- **الإنجليزية**: «Raff» تحت الأيقونة (أو رأسًا للنص بجوارها في التخطيط الأفقي)، بارتفاع 14 px، أي أصغر بنحو 40% من 24 px السابقة.
+- لا يُمط شعار ولا يُضغط: النسب الأصلية دائمًا.
+- حيث يظهر الشعار منفردًا بلا أيقونة (شاشة البداية في الترحيب) يبقى كاملًا بلغة الواجهة.
+- يبقى الاسم مقروءًا لقارئ الشاشة عنوانًا في اللغتين.
+- التكوين واحد في الفاتح والداكن: الأيقونة فاتحة دائمًا (ت٦٨)، والكلمة بلون `--brand-ink`.
+- في الشيفرة: `.wordmark.with-icon` في `src/tokens.css`، بالرسم الإنجليزي وحده، ويختفي في العربية.
+
+### ٩. النماذج
 في اللوحة: أيقونة التطبيق (فاتحة في كل مظهر، ت٦٨)، وشريط القوائم، ونافذتا «حول» و«الترحيب» باللغتين، وخلفية DMG، ورأس README باللغتين، وصورة المشاركة. والتطبيق الفعلي في المرحلتين 3.3 و6.2.
 
 ---
@@ -139,5 +151,16 @@ The English is ink only in every version: the shadda belongs to the Arabic alone
 - Every existing step matches `src/tokens.css` exactly. The new steps are teal 200, 500, 800 and 950, and neutral 400 and 800.
 - Every proposed text/ground pair meets its WCAG minimum. The lowest non-decorative pair is the shadda on the icon plate, at 4.35:1 against the required 3.
 
-### 8. Applications
+### 8. The icon with the word (Sultan, 18/12/2026)
+Wherever the app icon appears with the app's name (About, Settings › About, the installer, and every later screen):
+- The icon on top, in both languages.
+- **Arabic**: the icon alone; the Arabic word is on it, and is not repeated under it.
+- **English**: «Raff» under the icon (or heading the text beside it in a horizontal layout), 14 px tall, about 40% under the earlier 24 px.
+- No logo is stretched or squeezed: original proportions always.
+- Where the word stands alone, with no icon (the welcome's splash), it stays whole, in the interface language.
+- The name is still read as a heading by a screen reader, in both languages.
+- One composition in light and dark: the icon is light always (ت٦٨), the word in `--brand-ink`.
+- In code: `.wordmark.with-icon` in `src/tokens.css`, the English drawing only, hidden in Arabic.
+
+### 9. Applications
 On the board: the app icon (light in every appearance, ت٦٨), the menu bar, the About and Welcome windows in both languages, the DMG background, the README header in both languages, and the social preview. Applying them is phases 3.3 and 6.2.

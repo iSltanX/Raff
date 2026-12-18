@@ -586,11 +586,14 @@ body {
   flex: none;
 }
 
+/* The icon carries the Arabic word; in English «Raff» heads the text beside
+   it (BRAND §8). The version and the tagline then line up with the icon. */
 .about-summary h2 {
   margin: 0;
-  font-size: var(--text-display);
-  font-weight: 700;
-  line-height: var(--line-display);
+}
+
+:root[lang='en'] .about-summary h2 {
+  margin-bottom: var(--space-8);
 }
 
 .about-summary h2 .latin {

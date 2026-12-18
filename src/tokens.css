@@ -403,9 +403,16 @@ bdi,
   mask-image: url('assets/brand/mark-card.svg');
 }
 
-/* The word in the interface language, drawn inline in the page (About, the
-   welcome): Arabic in ink with its shadda in teal, English in ink alone. The
-   `lang` of the document picks one, so a live language change swaps it. */
+/* The word in the interface language, drawn inline in the page: Arabic in ink
+   with its shadda in teal, English in ink alone. The `lang` of the document
+   picks one, so a live language change swaps it.
+
+   The icon rule (BRAND.md §8, Sultan, 18/12/2026): where the word stands with
+   the app icon, the Arabic interface shows the icon alone — the Arabic word is
+   already on it — and the English one adds «Raff» under it, at 14 px, about
+   40% under its earlier size. Such a word is `.wordmark.with-icon` and carries
+   the English drawing only. Where the word stands alone (the welcome's
+   splash), both are drawn, at full size. */
 .wordmark {
   display: block;
   flex: none;
@@ -436,6 +443,14 @@ bdi,
 
 :root[lang='en'] .wordmark .wordmark-en {
   display: block;
+}
+
+.wordmark.with-icon {
+  height: 14px;
+}
+
+:root:not([lang='en']) .wordmark.with-icon {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
