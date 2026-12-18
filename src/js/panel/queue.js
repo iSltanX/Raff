@@ -12,7 +12,7 @@ import { maskedWords, masked, sensitive } from '../presentation/state.js';
 import { api } from '../store.js';
 import { panelEl, searchEl } from './dom.js';
 import { errorMessage, showToast } from './feedback.js';
-import { openOverlay } from './overlay.js';
+import { openOverlay, trapTab } from './overlay.js';
 import { ensureRackStyles, rackName } from './racks.js';
 import { PIN_TOAST_MS } from './state.js';
 
@@ -386,6 +386,7 @@ function onKey(e) {
   if (!sheet) return;
   // The sheet's keys are its own: none reaches the list behind it.
   e.stopPropagation();
+  trapTab(e, sheet.el);
   if (e.key === 'Escape') {
     e.preventDefault();
     if (sheet.drag) cancelDrag();

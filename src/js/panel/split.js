@@ -13,7 +13,7 @@ import { masked, maskedWords, sensitive } from '../presentation/state.js';
 import { api } from '../store.js';
 import { panelEl, searchEl } from './dom.js';
 import { errorMessage, showToast } from './feedback.js';
-import { openOverlay } from './overlay.js';
+import { openOverlay, trapTab } from './overlay.js';
 import { isQueueKind, valuesCount } from './queue.js';
 import { ensureRackStyles, glintRack, racksInUse, rackName } from './racks.js';
 import { PIN_TOAST_MS, S } from './state.js';
@@ -187,6 +187,7 @@ function build(doc) {
   sheet.addEventListener('keydown', (e) => {
     // The dialog's keys are its own: none reaches the list behind it.
     e.stopPropagation();
+    trapTab(e, sheet);
     if (e.key === 'Escape') {
       e.preventDefault();
       closeSplit();
