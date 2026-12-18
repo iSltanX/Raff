@@ -94,7 +94,10 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
     } else if (shown) {
       example.textContent = shown;
     } else if (action.keys?.label) {
-      example.replaceChildren(bdi(doc, action.keys.label));
+      // Keys as printed on them, left to right in either language.
+      const keys = bdi(doc, action.keys.label);
+      keys.dir = 'ltr';
+      example.replaceChildren(keys);
     } else {
       example.replaceChildren();
     }
