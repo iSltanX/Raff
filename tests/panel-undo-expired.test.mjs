@@ -41,9 +41,10 @@ test('a receipt made final elsewhere leaves, and a late undo says why', async ()
 });
 
 test('the late undo’s words', async () => {
-  const { readFileSync } = await import('node:fs');
-  const panel = readFileSync(new URL('../src/js/panel.js', import.meta.url), 'utf8');
-  assert.match(panel, /'raff\/undo-expired': 'انتهت مهلة التراجع، وحُذف العنصر نهائيًا\.'/u);
+  const { panelSources, panelWords } = await import('./helpers/panel-harness.mjs');
+  const panel = panelSources();
+  assert.match(panel, /'raff\/undo-expired': \(\) => t\('panel\.error\.undoExpired'\)/u);
+  assert.equal(panelWords('ar')['panel.error.undoExpired'], 'انتهت مهلة التراجع، وحُذف العنصر نهائيًا.');
   // Information about a delete, not a failure: the trash, not the alert.
   assert.match(panel, /String\(err\) === 'raff\/undo-expired' \? 'delete' : 'error'/u);
 });

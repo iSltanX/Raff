@@ -154,6 +154,65 @@ pub async fn paste_item(app: &AppHandle, id: &str, form: Form) -> Result<PasteOu
     }
     crate::startup_trace::mark("PASTE NSPasteboard write completed");
 
+    deliver(app, Some(id)).await
+}
+
+/// «الصق هذا النص» (2.1): a text رفّ worked out — a transform's result, a
+/// template, a tool's answer — pasted by the item's own path: the same
+/// target, the same permission, the same fallback, and the same clipboard
+/// afterwards: what was pasted stays there, as an item's does, so ⌘V
+/// repeats it (`tests/rack-clipboard-contract.test.mjs`: only the racks give
+/// a clipboard back). It is no item: written as رفّ's own (`OwnWrites`), so
+/// history never keeps it, and no use is counted.
+///
+/// `plain` is the caller's word that the text goes as text alone: a computed
+/// text has no other form, so both write it the same.
+pub async fn paste_text(app: &AppHandle, text: &str, plain: bool) -> Result<PasteOutcome, String> {
+    let _ = plain;
+    if macos::clipboard_inert() {
+        return Err(crate::commands::err::CLIPBOARD_OFF.into());
+    }
+    let state = app.state::<AppState>();
+    write_text(&Gate::of(&state), text).ok_or_else(|| paste_failed("the text was not written"))?;
+    deliver(app, None).await
+}
+
+/// «انسخ هذا النص» (2.1): a worked-out text onto the clipboard, and left
+/// there. Written as رفّ's own, so history does not keep it.
+pub fn copy_text(app: &AppHandle, text: &str) -> Result<(), String> {
+    if macos::clipboard_inert() {
+        return Err(crate::commands::err::CLIPBOARD_OFF.into());
+    }
+    let state = app.state::<AppState>();
+    write_text(&Gate::of(&state), text)
+        .map(|_| ())
+        .ok_or_else(|| crate::commands::err::SAVE_FAILED.to_string())
+}
+
+/// The gate a text write passes, as `AppState` holds it (a test's own).
+struct Gate<'a> {
+    own_writes: &'a crate::monitor::OwnWrites,
+}
+
+impl<'a> Gate<'a> {
+    fn of(state: &'a AppState) -> Self {
+        Self {
+            own_writes: &state.own_writes,
+        }
+    }
+}
+
+/// Writes `text` alone with the gate held, and records the count it
+/// produced: the next poll finds it رفّ's own and keeps nothing.
+fn write_text(gate: &Gate<'_>, text: &str) -> Option<isize> {
+    gate.own_writes
+        .write(|| macos::write_clip(Some(text), None, None, None))
+}
+
+/// The paste itself, once what goes is on the clipboard: the target, the
+/// permission, the panel hidden, the app brought back and ⌘V. `id` is the
+/// item whose use is counted, `None` for a text that is no item.
+async fn deliver(app: &AppHandle, id: Option<&str>) -> Result<PasteOutcome, String> {
     let trusted = macos::ax_trusted();
     crate::startup_trace::mark(&format!("PASTE ax_trusted={trusted}"));
     if !trusted {
@@ -184,7 +243,7 @@ pub async fn paste_item(app: &AppHandle, id: &str, form: Form) -> Result<PasteOu
     };
 
     let handle = app.clone();
-    let item = id.to_string();
+    let item = id.map(str::to_string);
     let attempt = tauri::async_runtime::spawn_blocking(move || {
         let (tx, rx) = std::sync::mpsc::channel();
         let ticket = Arc::new(PasteTicket::new());
@@ -246,7 +305,7 @@ pub async fn paste_item(app: &AppHandle, id: &str, form: Form) -> Result<PasteOu
                     // Answered first: the counter waits for the store lock,
                     // and the panel's answer must not wait with it.
                     let _ = tx.send(pasted);
-                    bump_paste_signals(&handle2, &item);
+                    bump_paste_signals(&handle2, item.as_deref());
                 });
             })
         });
@@ -430,8 +489,11 @@ fn paste_confirmed(still_trusted: bool, sent: bool, previous_pid: i32, front_pid
     still_trusted && sent && previous_pid == front_pid
 }
 
-fn bump_paste_signals(app: &AppHandle, id: &str) {
-    bump_signals(app, id, Usage::Paste);
+/// A paste's use, counted on its item; a text that is no item counts none.
+fn bump_paste_signals(app: &AppHandle, id: Option<&str>) {
+    if let Some(id) = id {
+        bump_signals(app, id, Usage::Paste);
+    }
 }
 
 /// Copying through رفّ (panel ⌘C, tray item click) is a usage signal exactly
@@ -763,6 +825,59 @@ mod tests {
             json(PasteOutcome::TargetTaken),
             serde_json::json!("targetTaken")
         );
+    }
+
+    /// 2.1: a worked-out text goes as رفّ's own write — the poll finds its
+    /// count recorded and keeps nothing — and stays on the clipboard.
+    #[test]
+    fn a_pasted_text_is_written_as_raffs_own_and_kept_from_history() {
+        use crate::macos::{test_clipboard, Clipboard};
+        test_clipboard::run(Clipboard::Real, || {
+            let own = crate::monitor::OwnWrites::new();
+            let gate = Gate { own_writes: &own };
+            let before = write_text(&gate, "what the user had").unwrap();
+            let count = write_text(&gate, "نص محسوب").expect("written");
+            assert_ne!(count, before);
+            assert_eq!(macos::read_clip().text.as_deref(), Some("نص محسوب"));
+            assert_eq!(*own.hold(), Some(count), "recorded as رفّ's own");
+            assert_eq!(macos::change_count(), count);
+        });
+    }
+
+    /// A test run of رفّ writes nothing, as an item's paste does (ت٤٨).
+    #[test]
+    fn a_test_run_writes_no_text() {
+        use crate::macos::{test_clipboard, Clipboard};
+        let (touched, pressed) = test_clipboard::run(Clipboard::Inert, || {
+            let own = crate::monitor::OwnWrites::new();
+            assert_eq!(write_text(&Gate { own_writes: &own }, "x"), None);
+            assert_eq!(*own.hold(), None);
+        });
+        assert_eq!((touched, pressed), (0, 0));
+    }
+
+    /// The text's paste is the item's path — the same target, permission and
+    /// claim, and the same clipboard after — with no use counted.
+    #[test]
+    fn a_text_is_pasted_by_the_items_own_path() {
+        let src = include_str!("paste.rs");
+        let text = &src
+            [src.find("pub async fn paste_text").unwrap()..src.find("pub fn copy_text").unwrap()];
+        assert!(
+            text.contains("macos::clipboard_inert()"),
+            "a test run touches nothing"
+        );
+        assert!(
+            text.contains("deliver(app, None).await"),
+            "the item's path, no item counted"
+        );
+        assert!(
+            !text.contains("store.") && !text.contains("bump_"),
+            "history is not touched"
+        );
+        let item = &src[src.find("pub async fn paste_item").unwrap()
+            ..src.find("pub async fn paste_text").unwrap()];
+        assert!(item.contains("deliver(app, Some(id)).await"));
     }
 
     #[test]

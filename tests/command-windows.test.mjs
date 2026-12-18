@@ -30,18 +30,20 @@ const API = Object.fromEntries(
   )
 );
 
-/** The scripts a page loads: its entry and what it imports, transitively. */
+/** The scripts a page loads: its entry and what it imports, transitively,
+ * following relative imports (`./x.js`, `./panel/x.js`, `../x.js`). */
 function scripts(entry, seen = new Set()) {
   if (seen.has(entry)) return seen;
   seen.add(entry);
   // Static imports over any number of lines, and dynamic `import('./x.js')`.
   const source = read(entry);
   const imported = [
-    ...source.matchAll(/^import\b[^;]*?from\s+'\.\/([\w-]+\.js)'/gmu),
-    ...source.matchAll(/\bimport\(\s*'\.\/([\w-]+\.js)'\s*\)/gu),
+    ...source.matchAll(/^import\b[^;]*?from\s+'(\.{1,2}\/[\w/.-]+\.js)'/gmu),
+    ...source.matchAll(/\bimport\(\s*'(\.{1,2}\/[\w/.-]+\.js)'\s*\)/gu),
   ];
   for (const m of imported) {
-    if (m[1] !== 'store.js' && m[1] !== 'mock.js') scripts(`src/js/${m[1]}`, seen);
+    const file = path.posix.join(path.posix.dirname(entry), m[1]);
+    if (file !== 'src/js/store.js' && file !== 'src/js/mock.js') scripts(file, seen);
   }
   return seen;
 }

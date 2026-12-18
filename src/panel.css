@@ -1357,6 +1357,41 @@ html[data-preview='right'] .preview-pane {
   text-overflow: ellipsis;
 }
 
+/* «الإجراءات…» ⌘K (2.1): the item's actions menu, quiet at the head's end. */
+.preview-more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  height: 20px;
+  margin-inline-start: auto;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--line-tight);
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.preview-more:hover {
+  background: var(--bg-hover);
+}
+
+.preview-more:active {
+  background: var(--bg-pressed);
+}
+
+.preview-more[aria-expanded='true'] {
+  background: var(--bg-selected);
+}
+
+.preview-more .btn-keys {
+  color: var(--ink-3);
+}
+
 .preview-body {
   flex: 0 1 auto;
   min-height: 0;
@@ -1522,6 +1557,11 @@ html[data-preview='right'] .preview-pane {
   color: var(--ink-2);
   unicode-bidi: plaintext;
   text-align: right;
+}
+
+/* The interface's start, whatever the name's own direction (2.1). */
+html[dir='ltr'] .card-label {
+  text-align: left;
 }
 
 

@@ -5,10 +5,24 @@
 // lists, one rule: they move together or this fails.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { hotkeyRefusal } from '../src/js/logic.js';
 
 const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+/** The panel's source since 2.1: panel.js and its modules under src/js/panel/
+ *  and src/js/actions/, read in full. */
+const panelSource = () =>
+  [
+    'src/js/panel.js',
+    ...['panel', 'actions'].flatMap((dir) =>
+      readdirSync(new URL(`../src/js/${dir}`, import.meta.url), { recursive: true })
+        .filter((f) => f.endsWith('.js'))
+        .sort()
+        .map((f) => `src/js/${dir}/${f}`)
+    ),
+  ]
+    .map(read)
+    .join('\n');
 const rustList = (source, name) => {
   const body = source.match(new RegExp(`const ${name}: \\[&str; \\d+\\] = \\[([^\\]]*)\\];`, 'u'))?.[1];
   assert.ok(body, `${name} in hotkeys.rs`);
@@ -39,7 +53,7 @@ test('the page refuses exactly what Rust reserves, ⌘ alone with the key', () =
 });
 
 test('the panel warns, and Settings names what macOS does, for the system keys alone', () => {
-  const panel = read('src/js/panel.js');
+  const panel = panelSource();
   const listed = panel.match(/const SYSTEM_HOTKEYS = new Set\(\[([^\]]*)\]\);/u)?.[1] ?? '';
   const inPanel = [...listed.matchAll(/'super\+([a-z]+)'/gu)].map((m) => m[1]);
   assert.deepEqual(inPanel.sort(), [...SYSTEM].sort());

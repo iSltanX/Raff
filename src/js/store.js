@@ -38,6 +38,12 @@ export const api = {
   pasteItem: (id, plain = false, transform = null) =>
     invoke('paste_item', transform ? { id, plain, transform } : { id, plain }),
   copyItem: (id) => invoke('copy_item', { id }),
+  // The content commands (2.1): an item's whole text (the rows carry 1000
+  // characters), and a worked-out text pasted or copied without entering
+  // history. `pasteText` answers as `pasteItem` does.
+  getItemText: (id) => invoke('get_item_text', { id }),
+  pasteText: (text, { plain = false } = {}) => invoke('paste_text', { text, options: { plain } }),
+  copyText: (text) => invoke('copy_text', { text }),
   togglePin: (id, isPinned) => invoke('toggle_pin', { id, isPinned }),
   reorderPinned: (ids) => invoke('reorder_pinned', { ids }),
   // A pinned item's name (IMP-07); null or blank clears it.
