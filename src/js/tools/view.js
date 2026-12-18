@@ -11,6 +11,7 @@ import { parseColor, FORMATS, formatHex, formatRgb } from './color.js';
 import { compactJson, formatJson, parsePath } from './code.js';
 import { extractValues, joinValues, uniqueValues } from './extract.js';
 import { analyzeLink } from './link.js';
+import { canSend, sendValues } from './send.js';
 
 const doc = () => document;
 
@@ -227,7 +228,16 @@ async function ocr(item) {
   if (held) focusFirst(state.card);
 }
 
-function extract(text) {
+/** «أرسل إلى طابور» in a card, when a queue rack is there. */
+function sendButton(values, from) {
+  if (!canSend()) return null;
+  return button('tools.send', async () => {
+    const list = values();
+    if (list.length > 0 && (await sendValues(list, from))) closeCard();
+  });
+}
+
+function extract(text, item) {
   const all = extractValues(text);
   let unique = false;
   const chosen = new Set(all);
@@ -283,10 +293,49 @@ function extract(text) {
     });
     body.append(el('div', 'tool-options', allLabel, dedupeLabel), list);
     const result = () => joinValues(picked());
+    const send = sendButton(() => picked().map((entry) => entry.value), [item.id]);
+    if (send) foot.append(send);
     foot.append(button('tools.copy', () => copy(result())), button('tools.paste', () => paste(result()), 'btn btn-primary'));
     setPrimary(() => paste(result()));
     sync();
   });
+}
+
+/**
+ * Pictures first (5.2): each picture's text read, the texts as they are, all
+ * in the order copied, in one card. A picture that gives nothing is said.
+ */
+export async function ocrSelection(items) {
+  listen();
+  let result = null;
+  const state = openCard('tools.ocr.title', (card) => {
+    if (!result) {
+      const wait = note('tools.ocr.reading');
+      wait.setAttribute('role', 'status');
+      card.body.append(wait);
+      return;
+    }
+    if (result.unread > 0) card.body.append(note('tools.ocr.unread', { count: String(result.unread) }, 'tool-note is-warning'));
+    if (result.parts.length === 0) return;
+    textResult(card, result.parts.map((part) => part.text).join('\n'));
+    const send = sendButton(() => result.parts.map((part) => part.text), result.parts.map((part) => part.id));
+    if (send) card.foot.prepend(send);
+  });
+  const parts = [];
+  let unread = 0;
+  for (const item of items) {
+    try {
+      const text = item.type === 'image' ? (await api.ocrItem(item.id)).text : await api.getItemText(item.id);
+      parts.push({ id: item.id, text });
+    } catch {
+      unread += 1;
+    }
+    if (current !== state) return; // closed while reading
+  }
+  result = { parts, unread };
+  const held = state.card.contains(doc().activeElement);
+  state.redraw();
+  if (held) focusFirst(state.card);
 }
 
 function color(text) {
@@ -363,15 +412,18 @@ const TEXT_TOOLS = Object.freeze({
 
 let listening = false;
 
+/** A card does not outlive the panel's showing. */
+function listen() {
+  if (listening) return;
+  listening = true;
+  on('panel://hidden', () => current?.overlay.close({ refocus: false }))?.catch?.(() => {});
+  on('panel://shown', () => current?.overlay.close({ refocus: false }))?.catch?.(() => {});
+}
+
 /** Runs the tool behind `actionId` on `item`, on the whole of its text. */
 export async function runTool(actionId, item) {
-  if (!listening) {
-    listening = true;
-    // A card does not outlive the panel's showing.
-    on('panel://hidden', () => current?.overlay.close({ refocus: false }))?.catch?.(() => {});
-    on('panel://shown', () => current?.overlay.close({ refocus: false }))?.catch?.(() => {});
-  }
+  listen();
   if (actionId === 'tools:ocr') return ocr(item);
   const text = await api.getItemText(item.id);
-  return TEXT_TOOLS[actionId]?.(text);
+  return TEXT_TOOLS[actionId]?.(text, item);
 }

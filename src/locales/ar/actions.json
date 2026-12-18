@@ -12,5 +12,11 @@
   "actions.unpin": "إلغاء التثبيت",
   "actions.name": "تسمية",
   "actions.rename": "تغيير الاسم",
-  "actions.delete": "حذف"
+  "actions.delete": "حذف",
+  "actions.sendToQueue": "أرسل إلى طابور",
+  "actions.ocrFirst": "استخرج نص الصور أولًا",
+  "actions.textsOnly": "النصوص وحدها (الصور المستبعدة: {count})",
+  "actions.asText": "عامله كنص",
+  "actions.note.mixed": "الصور: {pictures} · النصوص: {texts} · اختر ما يُفعل بالصور",
+  "actions.note.asText": "يُعامل كنص"
 }
