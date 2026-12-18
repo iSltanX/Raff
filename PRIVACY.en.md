@@ -103,7 +103,7 @@ You turn it on **by hand** from the menu bar; it hides content in Raff’s windo
 | Retention period | History rows older than it | Pins, racks, copies of damaged files |
 
 - **There is no single button that deletes everything.** To do it: quit Raff, delete the `com.raff.app` folder yourself, and delete any backup you exported.
-- **If a file cannot be read**, Raff copies or moves it aside (`.corrupt`, `.unreadable` or `racks-unreadable-…`) so it is not lost. These copies may hold content and images. History copies (`history.json…corrupt`) are deleted by “Clear history”, and by the retention period once they were written longer ago than it, together with their images that nothing else names. The other copies stay until you delete them; “Clear history” and retention do not touch them. (“Empty racks on restart” deletes the rack copies.)
+- **If a file cannot be read**, Raff copies or moves it aside (`.corrupt`, `.unreadable` or `racks-unreadable-…`) so it is not lost. These copies may hold content and images. History copies and delete-journal copies (`history.json…corrupt` and `pending-delete.json…corrupt`) are deleted by “Clear history”, and by the retention period once they were written longer ago than it, together with their images that nothing else names. The other copies stay until you delete them; “Clear history” and retention do not touch them. (“Empty racks on restart” deletes the rack copies.)
 - Deletion is ordinary file deletion, not secure erasure.
 
 ## Local logs

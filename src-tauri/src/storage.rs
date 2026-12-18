@@ -3592,12 +3592,13 @@ impl Store {
         Ok(())
     }
 
-    /// B3: removes the history layer's set-aside copies (`set_aside`) — every
-    /// one, or those last written before `older_than` — and then the pictures
-    /// they alone named.
+    /// B3: removes the set-aside copies (`set_aside`) of the history layer and
+    /// of the delete journal, which carries a deleted row — every one, or
+    /// those last written before `older_than` — and then the pictures they
+    /// alone named.
     ///
-    /// The pinned shelf's copies stay: the shelf is outside both «مسح السجل»
-    /// and the retention window. A picture stays while anything else may
+    /// The pinned shelf's copies stay, and the pin journal's with them: the
+    /// shelf is outside both «مسح السجل» and the retention window. A picture stays while anything else may
     /// still name it: a row or journal in memory, a copy that stays, or a
     /// layer or journal file on disk read leniently — one that did not parse
     /// this launch and could not be set aside is still its only record. Only
@@ -3606,7 +3607,10 @@ impl Store {
     /// of everything unnamed could take one under way.
     fn forget_history_recovery_copies(&self, older_than: Option<std::time::SystemTime>) {
         let mut candidates = std::collections::HashSet::new();
-        for (_, copy) in recovery_copies(&self.dir.join(HISTORY_FILE)) {
+        let copies = [HISTORY_FILE, PENDING_DELETE_FILE]
+            .into_iter()
+            .flat_map(|file| recovery_copies(&self.dir.join(file)));
+        for (_, copy) in copies {
             if let Some(cutoff) = older_than {
                 let written = fs::metadata(&copy).and_then(|meta| meta.modified());
                 if !written.is_ok_and(|at| at < cutoff) {
@@ -8309,6 +8313,38 @@ mod privacy_promise_tests {
         assert!(images.join("shelf.png").exists());
         assert!(s.find(&live).is_some());
         assert!(images.join("shared.png").exists(), "a live row names it");
+    }
+
+    #[test]
+    fn the_delete_journal_copies_follow_the_history_rule_and_the_pin_journal_ones_stay() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        s.settings.retention_days = 7;
+        let old = recovery_copy(
+            &dir,
+            "pending-delete.json.1700000000000.corrupt",
+            "gone.png",
+        );
+        age(&old, 10);
+        let recent = recovery_copy(&dir, "pending-delete.json.corrupt", "recent.png");
+        age(&recent, 2);
+        let pin = recovery_copy(&dir, "pending-pin.json.corrupt", "pin.png");
+        age(&pin, 400);
+
+        s.trim_history();
+
+        assert!(!old.exists(), "past the window");
+        assert!(!images.join("gone.png").exists());
+        assert!(recent.exists(), "within the window");
+        assert!(images.join("recent.png").exists());
+
+        s.clear_history_persisted().unwrap();
+
+        assert!(!recent.exists(), "«مسح السجل» takes every one");
+        assert!(!images.join("recent.png").exists());
+        assert!(pin.exists(), "the pin journal belongs to the shelf");
+        assert!(images.join("pin.png").exists());
     }
 
     #[test]
