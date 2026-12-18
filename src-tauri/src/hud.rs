@@ -26,8 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_nspanel::{ManagerExt, WebviewWindowExt};
 
 use crate::bird::Cue;
+use crate::i18n::{t, tf};
 use crate::macos;
-use crate::rack_session::{arabic_count, arabic_number, Event, Why};
+use crate::rack_session::{Event, Why};
 
 pub const HUD_LABEL: &str = "hud";
 const WIDTH: f64 = 300.0;
@@ -75,7 +76,7 @@ impl HudMessage {
         if name_only || self.detail.is_empty() {
             self.title.clone()
         } else if self.detail == crate::racks::LOCKED_GLIMPSE {
-            format!("{}: {}", self.title, crate::racks::LOCKED_SAID)
+            format!("{}: {}", self.title, crate::racks::locked_said())
         } else {
             format!("{}: {}", self.title, self.detail)
         }
@@ -90,12 +91,8 @@ pub fn message(event: &Event) -> Option<HudMessage> {
             action: "copy",
             rack: *n,
             title: match left {
-                Some(count) => format!(
-                    "على الرفّ {}، وفيه {}",
-                    arabic_number(*n),
-                    arabic_count(*count)
-                ),
-                None => format!("على الرفّ {}", arabic_number(*n)),
+                Some(count) => tf("hud.copied_count", &[("n", n), ("count", count)]),
+                None => tf("hud.copied", &[("n", n)]),
             },
             detail: glimpse.clone(),
         }),
@@ -104,12 +101,8 @@ pub fn message(event: &Event) -> Option<HudMessage> {
             action: "paste",
             rack: *n,
             title: match left {
-                Some(count) => format!(
-                    "من الرفّ {}، بقي {}",
-                    arabic_number(*n),
-                    arabic_count(*count)
-                ),
-                None => format!("من الرفّ {}", arabic_number(*n)),
+                Some(count) => tf("hud.pasted_count", &[("n", n), ("count", count)]),
+                None => tf("hud.pasted", &[("n", n)]),
             },
             detail: glimpse.clone(),
         }),
@@ -177,7 +170,7 @@ pub fn on_rack_event(app: &AppHandle, event: Event) {
 /// Makes the HUD's window, hidden, once at launch.
 pub fn init(app: &AppHandle) {
     let built = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("hud.html".into()))
-        .title("رفّ")
+        .title(crate::i18n::window_title(HUD_LABEL))
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .maximizable(false)
@@ -265,12 +258,13 @@ pub fn chord_prompt_message(paste: bool) -> HudMessage {
         tone: "ok",
         action: if paste { "paste" } else { "copy" },
         rack: 0,
-        title: if paste {
-            "الصق من رفّ: اختر رقمه".into()
+        title: t(if paste {
+            "hud.chord.paste"
         } else {
-            "انسخ إلى رفّ: اختر رقمه".into()
-        },
-        detail: "اضغط رقم الرفّ، أو Esc للإلغاء.".into(),
+            "hud.chord.copy"
+        })
+        .into(),
+        detail: t("hud.chord.hint").into(),
     }
 }
 
@@ -298,7 +292,7 @@ pub fn chord_failed(app: &AppHandle) {
         tone: "danger",
         action: "paste",
         rack: 0,
-        title: "تعذّر بدء الوتر. استعمل اختصار الرفّ، أو قائمة رفّ.".into(),
+        title: t("hud.chord.failed").into(),
         detail: String::new(),
     };
     macos::announce(&message.title, true);
@@ -311,7 +305,7 @@ pub fn racks_empty(app: &AppHandle) {
         tone: "warning",
         action: "paste",
         rack: 0,
-        title: "الرفوف فارغة. انسخ إلى رفّ أولًا، ثم افتح المبدّل.".into(),
+        title: t("hud.racks_empty").into(),
         detail: String::new(),
     };
     macos::announce(&message.title, false);
@@ -409,19 +403,19 @@ mod tests {
             left: None,
         })
         .unwrap();
-        assert_eq!(m.title, "على الرفّ ٢");
+        assert_eq!(m.title, "على الرفّ 2");
         assert_eq!(m.detail, "مرحبًا");
         assert_eq!(m.tone, "ok");
         assert_eq!(m.duration(), SHOWN_OK);
-        assert_eq!(m.spoken(false), "على الرفّ ٢: مرحبًا");
-        assert_eq!(m.spoken(true), "على الرفّ ٢", "the name alone, when asked");
+        assert_eq!(m.spoken(false), "على الرفّ 2: مرحبًا");
+        assert_eq!(m.spoken(true), "على الرفّ 2", "the name alone, when asked");
         let p = message(&Event::Pasted {
             n: 3,
             glimpse: "x".into(),
             left: None,
         })
         .unwrap();
-        assert_eq!(p.title, "من الرفّ ٣");
+        assert_eq!(p.title, "من الرفّ 3");
         assert_eq!(p.action, "paste");
     }
 
@@ -436,8 +430,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(m.detail, "••••");
-        assert_eq!(m.spoken(false), "من الرفّ ١: رفّ مقفل");
-        assert_eq!(m.spoken(true), "من الرفّ ١");
+        assert_eq!(m.spoken(false), "من الرفّ 1: رفّ مقفل");
+        assert_eq!(m.spoken(true), "من الرفّ 1");
     }
 
     #[test]
@@ -449,9 +443,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(m.tone, "danger");
-        assert_eq!(m.title, "الرفّ ٢ فارغ.");
+        assert_eq!(m.title, "الرفّ 2 فارغ.");
         assert_eq!(m.duration(), SHOWN_LONG);
-        assert_eq!(m.spoken(false), "الرفّ ٢ فارغ.", "the reason alone");
+        assert_eq!(m.spoken(false), "الرفّ 2 فارغ.", "the reason alone");
         let w = message(&Event::Failed {
             paste: false,
             n: 1,

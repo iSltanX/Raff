@@ -73,13 +73,12 @@ impl Open {
 
     /// «الرفّ ٢، أول المحتوى، ١ من ٣», as the prototype said it.
     fn line(&self, n: u8) -> String {
-        use crate::rack_session::arabic_number;
+        use crate::i18n::tf;
         let filled = self.filled();
         let place = filled.iter().position(|m| *m == n).unwrap_or(0) + 1;
-        let of = format!(
-            "{} من {}",
-            arabic_number(u8::try_from(place).unwrap_or(u8::MAX)),
-            arabic_number(u8::try_from(filled.len()).unwrap_or(u8::MAX))
+        let position = tf(
+            "switcher.position",
+            &[("place", &place), ("total", &filled.len())],
         );
         let glimpse = self
             .cards
@@ -88,9 +87,12 @@ impl Open {
             .map(|c| c.glimpse.as_str())
             .unwrap_or("");
         if self.name_only || glimpse.is_empty() {
-            format!("الرفّ {}، {of}", arabic_number(n))
+            tf("switcher.line", &[("n", &n), ("position", &position)])
         } else {
-            format!("الرفّ {}، {glimpse}، {of}", arabic_number(n))
+            tf(
+                "switcher.line_glimpse",
+                &[("n", &n), ("glimpse", &glimpse), ("position", &position)],
+            )
         }
     }
 
@@ -120,7 +122,10 @@ impl Open {
     }
 }
 
-const CLOSED: &str = "أُلغي المبدّل.";
+/// What a switcher dismissed without a paste says.
+fn closed() -> String {
+    crate::i18n::t("switcher.cancelled").into()
+}
 
 impl Machine {
     /// Opens on `cards`, nothing chosen. `Nothing` when no rack holds
@@ -136,10 +141,13 @@ impl Machine {
             chosen: None,
             name_only,
         });
-        Outcome::Say(match mode {
-            Mode::Held => "مبدّل الرفوف. اضغط V للتنقّل، ثم أفلت المفاتيح للّصق.".into(),
-            Mode::Sticky => "مبدّل الرفوف. اضغط رقم الرفّ أو V، ثم Return للّصق.".into(),
-        })
+        Outcome::Say(
+            crate::i18n::t(match mode {
+                Mode::Held => "switcher.open.held",
+                Mode::Sticky => "switcher.open.sticky",
+            })
+            .into(),
+        )
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -176,10 +184,7 @@ impl Machine {
         };
         match open.cards.iter().find(|c| c.n == n) {
             Some(card) if card.filled => open.choose(n),
-            Some(_) => Outcome::Say(format!(
-                "الرفّ {} فارغ.",
-                crate::rack_session::arabic_number(n)
-            )),
+            Some(_) => Outcome::Say(crate::i18n::tf("switcher.empty_rack", &[("n", &n)])),
             None => Outcome::Nothing,
         }
     }
@@ -191,7 +196,7 @@ impl Machine {
         }
         match self.open.take().and_then(|o| o.chosen) {
             Some(n) => Outcome::Paste { n, plain },
-            None => Outcome::Closed(CLOSED.into()),
+            None => Outcome::Closed(closed()),
         }
     }
 
@@ -209,7 +214,7 @@ impl Machine {
     /// Esc, or the key gone elsewhere.
     pub fn cancel(&mut self) -> Outcome {
         match self.open.take() {
-            Some(_) => Outcome::Closed(CLOSED.into()),
+            Some(_) => Outcome::Closed(closed()),
             None => Outcome::Nothing,
         }
     }
@@ -331,7 +336,7 @@ pub fn frame_for(count: usize, screen: NSRect) -> NSRect {
 /// that it is a picture.
 fn glimpse(item: &RackItemView) -> String {
     if item.has_image {
-        return "صورة".into();
+        return crate::i18n::t("hud.image").into();
     }
     let line: String = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
     let max = crate::rack_session::GLIMPSE;
@@ -349,7 +354,7 @@ fn card(view: &RackView) -> Card {
         filled: view.item.is_some(),
         // A locked rack is said as one, never by what it holds.
         glimpse: match &view.item {
-            Some(_) if locked => crate::racks::LOCKED_SAID.into(),
+            Some(_) if locked => crate::racks::locked_said().into(),
             Some(item) => glimpse(item),
             None => String::new(),
         },
@@ -377,7 +382,7 @@ pub fn init(app: &AppHandle) {
     .size;
     let built =
         WebviewWindowBuilder::new(app, SWITCHER_LABEL, WebviewUrl::App("switcher.html".into()))
-            .title("رفّ")
+            .title(crate::i18n::window_title(SWITCHER_LABEL))
             .inner_size(size.width, size.height)
             .resizable(false)
             .maximizable(false)
@@ -713,7 +718,7 @@ mod tests {
                 has_image: false,
             }),
         };
-        assert_eq!(card(&view).glimpse, crate::racks::LOCKED_SAID);
+        assert_eq!(card(&view).glimpse, crate::racks::locked_said());
         assert!(card(&view).filled);
     }
 
@@ -782,11 +787,11 @@ mod tests {
         let mut m = opened(Mode::Held, &[false, true, false, true, true]);
         assert_eq!(
             m.next(),
-            Outcome::Chosen(2, "الرفّ ٢، محتوى 2، ١ من ٣".into())
+            Outcome::Chosen(2, "الرفّ 2، محتوى 2، 1 من 3".into())
         );
         assert_eq!(
             m.next(),
-            Outcome::Chosen(4, "الرفّ ٤، محتوى 4، ٢ من ٣".into())
+            Outcome::Chosen(4, "الرفّ 4، محتوى 4، 2 من 3".into())
         );
         assert!(matches!(m.next(), Outcome::Chosen(5, _)));
         assert!(matches!(m.next(), Outcome::Chosen(2, _)), "round again");
@@ -808,9 +813,9 @@ mod tests {
         let mut m = opened(Mode::Sticky, &[true, false, true]);
         assert_eq!(
             m.pick(3),
-            Outcome::Chosen(3, "الرفّ ٣، محتوى 3، ٢ من ٢".into())
+            Outcome::Chosen(3, "الرفّ 3، محتوى 3، 2 من 2".into())
         );
-        assert_eq!(m.pick(2), Outcome::Say("الرفّ ٢ فارغ.".into()));
+        assert_eq!(m.pick(2), Outcome::Say("الرفّ 2 فارغ.".into()));
         assert_eq!(m.chosen(), Some(3), "an empty rack is not chosen");
         assert_eq!(m.pick(7), Outcome::Nothing, "no rack 7");
         assert_eq!(m.pick(0), Outcome::Nothing);
@@ -889,6 +894,6 @@ mod tests {
     fn the_name_alone_when_asked() {
         let mut m = Machine::default();
         m.open(Mode::Held, cards(&[true, true]), true);
-        assert_eq!(m.next(), Outcome::Chosen(1, "الرفّ ١، ١ من ٢".into()));
+        assert_eq!(m.next(), Outcome::Chosen(1, "الرفّ 1، 1 من 2".into()));
     }
 }

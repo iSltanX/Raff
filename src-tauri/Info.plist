@@ -5,5 +5,13 @@
     <!-- Background menu-bar app: no Dock icon, no app switcher entry. -->
     <key>LSUIElement</key>
     <true/>
+    <!-- The interface's two languages; Arabic is the default. -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>ar</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>ar</string>
+        <string>en</string>
+    </array>
 </dict>
 </plist>

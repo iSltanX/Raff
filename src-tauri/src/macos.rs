@@ -418,7 +418,9 @@ pub fn choose_image_file() -> Option<String> {
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
-    panel.setPrompt(Some(&NSString::from_str("إرفاق")));
+    panel.setPrompt(Some(&NSString::from_str(crate::i18n::t(
+        "system.report.attach",
+    ))));
     // `allowedContentTypes` takes UTType, a crate رفّ does not ship; the
     // extension list filters the same, and the bytes are sniffed regardless.
     let extensions = ["png", "jpg", "jpeg"].map(NSString::from_str);
@@ -436,7 +438,9 @@ pub fn choose_backup_destination(name: &str) -> Option<String> {
     let mtm = MainThreadMarker::new()?;
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(&NSString::from_str(name));
-    panel.setPrompt(Some(&NSString::from_str("تصدير")));
+    panel.setPrompt(Some(&NSString::from_str(crate::i18n::t(
+        "system.backup.export",
+    ))));
     panel.setCanCreateDirectories(true);
     // The extension the open panel looks for: kept on the name it saves.
     let extensions = [NSString::from_str("json")];
@@ -456,7 +460,9 @@ pub fn choose_backup_file() -> Option<String> {
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
-    panel.setPrompt(Some(&NSString::from_str("استيراد")));
+    panel.setPrompt(Some(&NSString::from_str(crate::i18n::t(
+        "system.backup.import",
+    ))));
     let extensions = [NSString::from_str("json")];
     #[allow(deprecated)]
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&extensions)));
@@ -973,7 +979,7 @@ pub fn spawn_relauncher(
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|err| format!("تعذّر جدولة إعادة تشغيل Raff: {err}"))
+        .map_err(|err| crate::relaunch_failed(&err))
 }
 
 /// The relauncher's shell script. The bundle path travels as "$0", never

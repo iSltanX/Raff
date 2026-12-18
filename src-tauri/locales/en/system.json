@@ -1,0 +1,9 @@
+{
+  "system.auth.open_locked": "open the locked racks",
+  "system.auth.turn_off_confirm": "stop asking for confirmation before opening locked racks",
+  "system.backup.file_name": "Raff — Backup.json",
+  "system.backup.export": "Export",
+  "system.backup.import": "Import",
+  "system.relaunch_failed": "Couldn’t schedule Raff to restart: {error}",
+  "system.report.attach": "Attach"
+}

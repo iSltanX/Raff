@@ -23,7 +23,8 @@ tauri-plugin-single-instance = "2"
 # 0367..0369) and no patched 4.x. The macOS path unpacks Raff.app.tar.gz with
 # tar and flate2, which the plugin depends on for macOS regardless of features.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
-tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2" }
+# Pinned to the revision Cargo.lock holds (the v2 branch moves).
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "18ffb9a201fbf6fedfaa382fd4b92315ea30ab1a" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Reads the LaunchAgent an earlier رفّ wrote and an installed bundle's Info.plist.

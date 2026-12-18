@@ -86,11 +86,14 @@ impl ItemDto {
         if item.text.chars().count() > PREVIEW_MAX_CHARS {
             text.push('…');
         }
+        if item.kind == ItemKind::Image {
+            text = crate::i18n::shown_image_label(&text);
+        }
         Self {
             id: item.id.clone(),
             kind: item.kind,
             text,
-            source_app: item.source_app.clone(),
+            source_app: crate::i18n::shown_source(&item.source_app, &item.source_app_bundle_id),
             source_app_bundle_id: item.source_app_bundle_id.clone(),
             created_at: item.created_at,
             is_pinned: item.is_pinned,
@@ -583,7 +586,10 @@ pub fn learning_summary(
         .into_iter()
         .take(10)
         .map(|i| LearnDto {
-            text: i.text.chars().take(80).collect(),
+            text: match i.kind {
+                ItemKind::Image => crate::i18n::shown_image_label(&i.text),
+                _ => i.text.chars().take(80).collect(),
+            },
             kind: i.kind,
             copy_count: i.copy_count,
             paste_count: i.paste_count,
@@ -688,6 +694,9 @@ fn apply_settings(
     }
     crate::tray::note_capture_enabled(settings.capture_enabled);
     crate::tray::note_racks_enabled(settings.racks.enabled);
+    if crate::i18n::language_changed(&app, old.language, settings.language) {
+        crate::tray::relocalize();
+    }
 
     notify(&app);
     Ok(())
@@ -754,16 +763,16 @@ pub(crate) fn save_failed_code(detail: &str) -> String {
 
 fn validate_settings(settings: &Settings) -> Result<(), String> {
     if !matches!(settings.history_limit, 200 | 500 | 1000) {
-        return Err("حد السجل غير صالح".into());
+        return Err(crate::i18n::t("errors.history_limit").into());
     }
     if !matches!(settings.retention_days, 0 | 7 | 30 | 90) {
-        return Err("مدة الاحتفاظ غير صالحة".into());
+        return Err(crate::i18n::t("errors.retention").into());
     }
     if settings.hotkey.is_empty() || settings.hotkey.len() > 128 {
-        return Err("اختصار لوحة المفاتيح غير صالح".into());
+        return Err(crate::i18n::t("errors.hotkey").into());
     }
     if !crate::storage::bundle_ids_sound(&settings.excluded_apps) {
-        return Err("قائمة التطبيقات المستثناة غير صالحة".into());
+        return Err(crate::i18n::t("errors.excluded_apps").into());
     }
     settings.racks.check()?;
     Ok(())
@@ -1011,7 +1020,7 @@ const WINDOW_REVEAL_FALLBACK_MS: u64 = 1500;
 /// Every secondary window uses the native title bar in overlay mode: real
 /// traffic lights and window dragging from macOS, with the page drawing the
 /// whole content area underneath.
-fn open_window_when_ready(app: &AppHandle, label: &str, page: &str, title: &str, size: (f64, f64)) {
+fn open_window_when_ready(app: &AppHandle, label: &str, page: &str, size: (f64, f64)) {
     if let Some(w) = app.get_webview_window(label) {
         // Visible → just focus it. Hidden → it is still loading; the
         // page-load handler (or the watchdog below) will reveal it.
@@ -1021,7 +1030,7 @@ fn open_window_when_ready(app: &AppHandle, label: &str, page: &str, title: &str,
         return;
     }
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title(title)
+        .title(crate::i18n::window_title(label))
         .inner_size(size.0, size.1)
         .resizable(false)
         .maximizable(false)
@@ -1088,13 +1097,7 @@ pub fn open_settings_window(app: &AppHandle) {
     // inside the tray-menu callback (see open_window_when_ready).
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        open_window_when_ready(
-            &handle,
-            "settings",
-            "settings.html",
-            "إعدادات رفّ",
-            (560.0, 440.0),
-        );
+        open_window_when_ready(&handle, "settings", "settings.html", (560.0, 440.0));
     });
 }
 
@@ -1105,7 +1108,7 @@ pub fn open_settings_window(app: &AppHandle) {
 pub fn open_about_window(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        open_window_when_ready(&handle, "about", "about.html", "عن رفّ", (320.0, 420.0));
+        open_window_when_ready(&handle, "about", "about.html", (320.0, 420.0));
     });
 }
 
@@ -1119,18 +1122,12 @@ pub fn open_report_window(app: &AppHandle) {
         if handle.get_webview_window("report").is_none() {
             crate::report::reset();
         }
-        open_window_when_ready(
-            &handle,
-            "report",
-            "report.html",
-            "أبلغ عن مشكلة",
-            (460.0, 600.0),
-        );
+        open_window_when_ready(&handle, "report", "report.html", (460.0, 600.0));
     });
 }
 
 pub fn open_firstrun_window(app: &AppHandle) {
-    open_window_when_ready(app, "firstrun", "firstrun.html", "رفّ", (460.0, 520.0));
+    open_window_when_ready(app, "firstrun", "firstrun.html", (460.0, 520.0));
 }
 
 /// Small, tab-less window dedicated to the update cycle (opened by the tray's
@@ -1154,7 +1151,7 @@ pub fn open_update_window(app: &AppHandle) {
             let _ = w.set_focus();
             return;
         }
-        open_window_when_ready(&handle, "update", "update.html", "تحديث رفّ", (360.0, 280.0));
+        open_window_when_ready(&handle, "update", "update.html", (360.0, 280.0));
     });
 }
 

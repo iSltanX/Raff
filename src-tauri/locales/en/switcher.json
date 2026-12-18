@@ -1,0 +1,9 @@
+{
+  "switcher.position": "{place} of {total}",
+  "switcher.line": "Rack {n}, {position}",
+  "switcher.line_glimpse": "Rack {n}, {glimpse}, {position}",
+  "switcher.cancelled": "Switcher cancelled.",
+  "switcher.open.held": "Rack switcher. Press V to move, then release the keys to paste.",
+  "switcher.open.sticky": "Rack switcher. Press a rack number or V, then Return to paste.",
+  "switcher.empty_rack": "Rack {n} is empty."
+}

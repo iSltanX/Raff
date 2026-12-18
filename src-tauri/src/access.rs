@@ -119,9 +119,12 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
         skip_secrets,
         ocr_enabled,
         racks,
+        language,
     } = patch;
+    // The welcome offers the language beside the capture question.
     label == "settings"
-        || (hotkey.is_none()
+        || ((language.is_none() || label == "firstrun")
+            && hotkey.is_none()
             && launch_at_login.is_none()
             && history_limit.is_none()
             && respect_concealed.is_none()

@@ -295,7 +295,7 @@ fn on_layer_key(id: u32) {
             if let Some(Some(_)) = with_chord(|chord| chord.end()) {
                 settle(0);
                 crate::hud::chord_prompt_done(app);
-                crate::macos::announce("أُلغي الوتر.", false);
+                crate::macos::announce(crate::i18n::t("hud.chord.cancelled"), false);
             }
         }
         _ => {}

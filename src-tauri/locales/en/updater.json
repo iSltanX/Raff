@@ -1,0 +1,10 @@
+{
+  "updater.error.network": "Couldn’t reach the update server. Check your internet connection and try again.",
+  "updater.error.invalid": "The update information is invalid.",
+  "updater.error.other": "Couldn’t check for updates.",
+  "updater.busy": "An update is already in progress.",
+  "updater.already_installed": "The update is already installed — restart Raff to apply it.",
+  "updater.nothing_ready": "No update is ready — check for updates first.",
+  "updater.install_failed": "Couldn’t download or install the update. Try again.",
+  "updater.nothing_installed": "There’s no installed update to restart into."
+}

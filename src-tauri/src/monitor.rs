@@ -538,9 +538,9 @@ fn settle(app: &AppHandle, watch: &mut Watch, looked: Looked, late: bool) {
         // Nothing about a copy, only the state: the log says why captures
         // stopped or came back.
         if PASTE_PERMISSION.needed() {
-            eprintln!("raff: macOS asks before رفّ reads the clipboard — nothing is kept");
+            eprintln!("raff: macOS asks before Raff reads the clipboard — nothing is kept");
         } else {
-            eprintln!("raff: macOS lets رفّ read the clipboard again");
+            eprintln!("raff: macOS lets Raff read the clipboard again");
         }
         // The tooltip says it (ت٩٥).
         tray::note_paste_permission(PASTE_PERMISSION.needed());
@@ -730,7 +730,7 @@ fn capture_image(
 ) -> bool {
     let hash = content_hash(&png);
     let (w, h) = (decoded.width(), decoded.height());
-    let label = format!("صورة {w}×{h}");
+    let label = crate::i18n::image_label(w, h);
 
     let (dir, stored) = {
         let store = crate::lock_store(store_lock);
