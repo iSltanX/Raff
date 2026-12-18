@@ -1,0 +1,165 @@
+/* Templates (4.2): the fill and edit dialogs over the panel, and the
+   «الأكثر استخدامًا» rows' extra button. Loaded by src/js/templates/dialog.js
+   and src/js/panel/usage.js; tokens from tokens.css alone. */
+
+.tpl-dialog {
+  position: absolute;
+  inset: var(--space-8);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-body);
+  line-height: var(--line-body);
+  overflow: hidden;
+}
+
+.tpl-dialog[hidden] {
+  display: none;
+}
+
+.tpl-title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-title);
+  line-height: var(--line-title);
+  font-weight: 700;
+}
+
+.tpl-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-height: 0;
+  overflow-y: auto;
+  /* Room for the focus ring of the fields at the edges. */
+  margin: 0 calc(-1 * var(--space-4));
+  padding: var(--space-4);
+}
+
+.tpl-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+}
+
+.tpl-remove {
+  margin-inline-end: auto;
+}
+
+.tpl-foot .btn:disabled {
+  opacity: 0.5;
+}
+
+.tpl-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.tpl-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+}
+
+.tpl-field-name {
+  min-width: 96px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+.tpl-input,
+.tpl-select {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-window);
+  color: var(--ink);
+  font: inherit;
+  padding: var(--space-4) var(--space-8);
+}
+
+.tpl-select {
+  /* The closed list clips the dots under a final ي at its natural height. */
+  min-height: var(--space-32);
+  padding-block: 0;
+}
+
+/* Filling: the names in one column, so every input starts on the same line
+   and its note sits under it. */
+label.tpl-field {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) 1fr;
+}
+
+label.tpl-field .tpl-note {
+  grid-column: 2;
+}
+
+.tpl-field .tpl-input,
+.tpl-maker .tpl-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tpl-text {
+  flex: none;
+  resize: vertical;
+}
+
+.tpl-maker {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.tpl-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.tpl-label {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 700;
+}
+
+.tpl-preview {
+  flex: none;
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-window);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tpl-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.tpl-note:empty {
+  display: none;
+}
+
+.tpl-note.is-warning {
+  color: var(--ink);
+}
+
+/* «الأكثر استخدامًا»: the pin, ignore and delete buttons over the row's end. */
+.row.is-suggested .row-actions .dismiss-btn {
+  font-size: var(--text-caption);
+  width: auto;
+  padding-inline: var(--space-8);
+}

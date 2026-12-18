@@ -1,9 +1,10 @@
 // The installer DMG is designed, not left to Finder's defaults: a background
-// rendered from src-tauri/dmg/background.html, in which the word «رفّ» is drawn
-// without its shadda and Finder sets the real Raff.app in the shadda's place
-// (option A «في موضع الشدّة», approved 2026-12-02). Both release paths (local
-// candidate and CI) must style the image they build from the patched app,
-// before compressing it — never a separately built DMG.
+// rendered from src-tauri/dmg/background.html (18/12/2026): Raff.app on the
+// left, the Applications link on the right, an arrow between them and the
+// instruction under them. No word beside the icon: it carries the word itself
+// (BRAND §8). Both release paths (local candidate and CI) must style the
+// image they build from the patched app, before compressing it — never a
+// separately built DMG.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { ICON_CENTRES, ICON_SIZE, WINDOW } from '../scripts/dmg-layout.mjs';
-import { COLOUR, FRAME, OPTICAL } from '../scripts/brand-geometry.mjs';
+import { COLOUR, FRAME } from '../scripts/brand-geometry.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
@@ -84,67 +85,38 @@ test('the background exists at 1× and Retina 2×, at the window size, and so do
   assert.deepEqual([px(page.width), px(page.height)], [WINDOW.width, WINDOW.height], 'the design source is drawn at the window size');
 });
 
-test('the approved window: 660 × 400, icons at 128, Raff on the right and Applications on the left', () => {
+test('the approved window: 660 × 400, icons at 128, Raff on the left and Applications on the right', () => {
   assert.deepEqual(WINDOW, { width: 660, height: 400 });
   assert.equal(ICON_SIZE, 128);
-  assert.deepEqual(ICON_CENTRES, { 'Raff.app': [371, 186], Applications: [118, 186] });
+  assert.deepEqual(ICON_CENTRES, { 'Raff.app': [174, 172], Applications: [486, 172] });
 });
 
-// The plate of a Finder icon is 824 of its 1024 (the macOS icon grid).
-const PLATE = (ICON_SIZE * 824) / 1024;
-/** The word's box in the design source, and where its parts fall in points. */
-function wordBox(html) {
-  const word = rule(html, '.word');
-  const [left, top, width, height] = [word.left, word.top, word.width, word.height].map(px);
-  const unit = width / FRAME.width;
-  return {
-    left, top, width, height, unit,
-    plank: top + (11 - OPTICAL.sh) * unit, // the top of the faa's plank
-    tail: left + 5 * unit, // where the tail's inner curve meets the plank
-    head: left + (17 - 4 - OPTICAL.os) * unit, // the head's leftmost point
-  };
-}
+test('the icon stands without a word beside it: it carries the Arabic word', () => {
+  const html = read('src-tauri/dmg/background.html').replace(/<!--[\s\S]*?-->/gu, '');
+  assert.doesNotMatch(html, /mark-base|mark-card|class="abs word"/u);
+  assert.match(html, /اسحب رفّ إلى «التطبيقات»/u);
+  assert.match(html, /Drag Raff to Applications/u);
+});
 
-test('Raff.app takes the shadda\'s place: its plate rests on the plank, between the tail and the head', () => {
+test('the arrow runs from Raff to Applications without touching either', () => {
   const html = read('src-tauri/dmg/background.html');
-  const w = wordBox(html);
-  assert.ok(Math.abs(w.height - (FRAME.height + OPTICAL.os) * w.unit) < 0.05, 'the word keeps its proportions');
-  const [x, y] = ICON_CENTRES['Raff.app'];
-  assert.ok(Math.abs(y + PLATE / 2 - w.plank) < 0.1, `the plate rests on the plank: ${(w.plank - y - PLATE / 2).toFixed(2)} pt`);
-  const [toTail, toHead] = [x - PLATE / 2 - w.tail, w.head - (x + PLATE / 2)];
-  assert.ok(toTail >= 2 && toHead >= 2, `the plate clears the tail (${toTail.toFixed(1)}) and the head (${toHead.toFixed(1)})`);
-  assert.ok(Math.abs(toTail - toHead) < 0.5, 'the plate sits in the middle of the cup');
-  assert.ok(w.left + w.width <= WINDOW.width - 16, 'the word stays inside the window');
-  assert.ok(w.top + w.height <= px(rule(html, '.gatekeeper').top) - 8, 'the tail of «ر» stays clear of the Gatekeeper line');
-  const [ax, ay] = ICON_CENTRES.Applications;
-  assert.equal(ay, y, 'both icons, and their names, on one line');
-  assert.ok(ax + ICON_SIZE / 2 <= w.left, 'Applications is left of the word: the drag runs right to left');
-  assert.match(html, /اسحب رفّ إلى التطبيقات/u);
+  const [ax, ay] = ICON_CENTRES['Raff.app'];
+  const [bx, by] = ICON_CENTRES.Applications;
+  assert.equal(ay, by, 'both icons, and their names, on one line');
+  const shaft = rule(html, '.shaft');
+  const head = rule(html, '.head');
+  assert.equal(px(shaft.top) + px(shaft.height) / 2, ay, 'the arrow runs at the icons\' centre line');
+  assert.ok(px(shaft.left) - (ax + ICON_SIZE / 2) >= 8, 'clear of Raff');
+  const tip = px(head.left) + px(head['border-left'].split(' ')[0]);
+  assert.ok(bx - ICON_SIZE / 2 - tip >= 8, 'clear of Applications');
+  assert.ok(px(rule(html, '.instruction').top) >= ay + ICON_SIZE / 2 + 32, 'the instruction is under the icon names');
 });
 
-test('the drag hint runs from the word to Applications without touching either', () => {
-  const html = read('src-tauri/dmg/background.html');
-  const w = wordBox(html);
-  // Measured in Finder on macOS 27 (2026-10-22): the Applications folder art
-  // reaches 66 pt right of its centre at icon size 144, so 66 × 128/144 here.
-  const folderRight = ICON_CENTRES.Applications[0] + (66 * ICON_SIZE) / 144;
-  const dots = [...html.matchAll(/class="abs dot" style="left: ([\d.]+)px"/gu)].map((m) => Number(m[1]));
-  assert.ok(dots.length >= 4, 'the hint is a row of dots');
-  // The chevron's vertex is at x 2 of its box, and half its 3-pt round stroke
-  // reaches 1.5 further left.
-  const tip = px(rule(html, '.chevron').left) + 2 - 1.5;
-  assert.ok(tip - folderRight >= 8, `the chevron clears the folder: ${(tip - folderRight).toFixed(1)} pt`);
-  assert.ok(w.left - (Math.max(...dots) + 4) >= 6, `the dots stop before the tail of the faa: ${(w.left - Math.max(...dots) - 4).toFixed(1)} pt`);
-  assert.ok(Math.min(...dots) > tip + 8, 'the dots start right of the chevron');
-  const centre = ICON_CENTRES['Raff.app'][1];
-  assert.equal(px(rule(html, '.dot').top) + 2, centre, 'the dots run at the icons\' centre line');
-});
-
-test('a dark Finder label reads on the word and on the window', () => {
+test('a dark Finder label reads on the arrow and on the window', () => {
   // Finder writes the icon names in dark type over a background picture
   // (see background.html); both tones under a name must carry it.
   const html = read('src-tauri/dmg/background.html');
-  for (const [where, value] of [['word', rule(html, '.word').background], ['window', rule(html, 'body').background]]) {
+  for (const [where, value] of [['arrow', rule(html, '.shaft').background], ['window', rule(html, 'body').background]]) {
     const name = tokenOf(value);
     assert.ok(name, `the ${where} takes its tone from a token`);
     const ratio = contrastWithBlack(tokenHex(name));
@@ -162,22 +134,20 @@ test('the icon\'s light plate stands out from the window by its own colour, and 
   const ground = hex('body', 'background');
   const plate = contrast(COLOUR.plate, ground);
   assert.ok(plate >= 1.3, `the plate on the window: ${plate.toFixed(2)}:1, at least 1.3`);
-  const word = contrast(hex('.word', 'background'), ground);
-  assert.ok(word >= 1.3, `the word on the window: ${word.toFixed(2)}:1, at least 1.3`);
-  for (const selector of ['.instruction', '.instruction-en', '.gatekeeper']) {
+  // The arrow is decoration: seen, never loud. What the person has to read is
+  // in the lines below, which keep AA.
+  const quiet = contrast(hex('.shaft', 'background'), ground);
+  assert.ok(quiet >= 1.3 && quiet <= 1.6, `the arrow on the window: ${quiet.toFixed(2)}:1`);
+  for (const selector of ['.instruction', '.gatekeeper']) {
     const ratio = contrast(hex(selector, 'color'), ground);
     assert.ok(ratio >= 4.5, `${selector} on the window: ${ratio.toFixed(2)}:1, at least 4.5`);
   }
-  const drag = contrast(hex('.dot', 'background'), ground);
-  assert.ok(drag >= 3, `the drag hint on the window: ${drag.toFixed(2)}:1, at least 3`);
-  assert.match(html, /style="stroke: var\(--brand-accent\)"/u, 'the chevron is the dots\' colour');
 });
 
 test('the design takes its identity from the app, not from copied values', () => {
   const html = read('src-tauri/dmg/background.html');
   assert.match(html, /href="\.\.\/\.\.\/src\/tokens\.css"/u, 'colours and fonts come from tokens.css');
-  assert.match(html, /url\('\.\.\/\.\.\/src\/assets\/brand\/mark-base\.svg'\)/u, 'the word is the app\'s own mark, without its shadda');
-  assert.doesNotMatch(html, /shelf-mask|mark-card|mark\.svg/u, 'not the previous shelf, nor the shadda: Raff.app takes its place');
+  assert.doesNotMatch(html, /shelf-mask/u, 'not the previous shelf');
   assert.equal(existsSync(path.join(root, 'src-tauri/dmg/shelf-mask.svg')), false, 'the frozen outline of the previous mark is gone');
   assert.doesNotMatch(html, /app-icon/u, 'the icon is the real one Finder draws, never a picture of it');
   const hexes = html.replace(/<!--[\s\S]*?-->/gu, '').match(/#[0-9a-f]{3,8}\b/giu) ?? [];

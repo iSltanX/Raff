@@ -1,0 +1,22 @@
+{
+  "actions.menu.title": "إجراءات",
+  "actions.menu.label": "إجراءات العنصر",
+  "actions.menu.none": "لا إجراء لهذا العنصر",
+  "actions.group.paste": "لصق",
+  "actions.group.item": "العنصر",
+  "actions.group.transform": "لصق محوَّلًا",
+  "actions.paste": "لصق",
+  "actions.pastePlain": "لصق كنص عادي",
+  "actions.copy": "نسخ",
+  "actions.pin": "تثبيت",
+  "actions.unpin": "إلغاء التثبيت",
+  "actions.name": "تسمية",
+  "actions.rename": "تغيير الاسم",
+  "actions.delete": "حذف",
+  "actions.sendToQueue": "أرسل إلى طابور",
+  "actions.ocrFirst": "استخرج نص الصور أولًا",
+  "actions.textsOnly": "النصوص وحدها (الصور المستبعدة: {count})",
+  "actions.asText": "عامله كنص",
+  "actions.note.mixed": "الصور: {pictures} · النصوص: {texts} · اختر ما يُفعل بالصور",
+  "actions.note.asText": "يُعامل كنص"
+}

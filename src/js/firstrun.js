@@ -1,24 +1,26 @@
-// The welcome (Figma «01 · الترحيب» 42:4060): a splash, then five steps — the
-// idea, the way in, the capture decision, the optional paste permission, and
-// first use.
+// The welcome (Figma «01 · الترحيب» 42:4060): a splash, then the one question
+// — may رفّ save what you copy — with a trial on made-up rows beside it, the
+// way in, the optional paste permission, and first use.
 //
-// Two answers, never confused: whether رفّ may capture, and whether it may
-// paste for you. A granted permission is not a capture decision, a failed
-// decision is not a finished setup, and nothing here closes on a timer.
+// Two answers, never confused: whether رفّ may save, and whether it may paste
+// for you. A granted permission is not a consent, a failed consent is not a
+// finished setup, and nothing here closes on a timer.
 
 import { api } from './store.js';
+import { getLanguage, onLanguageChange, setLanguage, syncLanguage, t } from './i18n.js';
 import { ACCESSIBILITY, ALERT, CHECK, CLEAR, createIcon } from './icons.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const el = (id) => document.getElementById(id);
+const doc = document;
+const el = (id) => doc.getElementById(id);
 
 el('capture-error-icon').replaceChildren(createIcon(ALERT));
 el('permission-glyph').replaceChildren(createIcon(ACCESSIBILITY));
 el('permission-granted-icon').replaceChildren(createIcon(CHECK));
 
-const steps = [...document.querySelectorAll('.step')];
+const steps = [...doc.querySelectorAll('.step')];
 const progressDots = [...el('progress').children];
 const backBtn = el('back');
 const nextBtn = el('next');
@@ -29,100 +31,227 @@ const openRaffBtn = el('open-raff');
 const captureAccept = el('capture-accept');
 const captureDecline = el('capture-decline');
 const captureError = el('capture-error');
+const trialAccept = el('trial-accept');
 const permissionStatus = el('permission-status');
 const permissionStatusText = el('permission-status-text');
 const permissionRetry = el('permission-retry');
 const permissionGranted = el('permission-granted');
-const permissionGrantedTitle = el('permission-granted-title');
 const permissionSteps = el('permission-steps');
 
-const STEP_CAPTURE = 3;
-const STEP_PERMISSION = 4;
-const STEP_READY = 5;
+const STEP_CONSENT = 1;
+const STEP_PERMISSION = 3;
+const STEP_READY = 4;
+const TRIAL = 'trial';
 const POLL_DELAY_MS = 1500;
 const MAX_CONSECUTIVE_FAILURES = 3;
 
-let current = 1;
-let captureChoice = null; // true = keep capturing, false = stopped
-// What the store holds — on by default, read below in case Settings or the
-// menu changed it while the welcome was open. Only a change is written,
-// including going back after «أوقفه» and choosing «أبقِه يعمل».
-let savedCapture = true;
+let current = STEP_CONSENT;
+// What the store holds. Off on a new install; read below, since Settings or
+// the menu bar may have changed it while the welcome was open.
+let savedCapture = false;
+let captureFailed = false; // while the error shows
+let permissionMessage = null; // the key shown under the permission steps
 let granted = false;
 let grantedBeforeAsking = null; // first answer, to say «ممنوح مسبقًا»
 let watcher = null;
 let checking = false;
 let consecutiveFailures = 0;
 
+// ─── Words ────────────────────────────────────────────────────────────────
+
+/** Every static word of the page, in the interface language. */
+function translate() {
+  for (const node of doc.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
+  for (const node of doc.querySelectorAll('[data-i18n-label]')) node.setAttribute('aria-label', t(node.dataset.i18nLabel));
+  for (const node of doc.querySelectorAll('[data-i18n-placeholder]')) node.setAttribute('placeholder', t(node.dataset.i18nPlaceholder));
+  doc.title = t('windows.firstrun.title');
+}
+
+/** The words that depend on what has happened so far. */
+function renderState() {
+  captureDecline.textContent = t(savedCapture ? 'windows.firstrun.stop' : 'windows.firstrun.later');
+  el('saving-line').hidden = !savedCapture;
+  if (captureFailed) {
+    el('capture-error-title').textContent = t('windows.firstrun.failed.title');
+    // What رفّ is doing meanwhile is what it was doing before the press.
+    el('capture-error-text').textContent = t(`windows.firstrun.failed.${savedCapture ? 'saving' : 'idle'}`);
+  }
+  if (permissionMessage) permissionStatusText.textContent = t(permissionMessage);
+  if (granted) {
+    el('permission-granted-title').textContent = t(
+      grantedBeforeAsking ? 'windows.firstrun.permission.granted_before' : 'windows.firstrun.permission.granted'
+    );
+  }
+  for (const option of doc.querySelectorAll('.language-option')) {
+    const on = option.dataset.lang === getLanguage();
+    option.setAttribute('aria-checked', String(on));
+    option.tabIndex = on ? 0 : -1;
+  }
+  if (current === STEP_READY) renderSummary();
+}
+
+function renderAll() {
+  translate();
+  renderState();
+  renderTrial();
+}
+
 // ─── Steps ────────────────────────────────────────────────────────────────
 
 function show(step) {
   current = step;
-  for (const section of steps) section.hidden = Number(section.dataset.step) !== step;
-  progressDots.forEach((dot, index) => dot.classList.toggle('is-current', index + 1 === step));
+  for (const section of steps) section.hidden = section.dataset.step !== String(step);
+  const dot = step === TRIAL ? STEP_CONSENT : step;
+  progressDots.forEach((node, index) => node.classList.toggle('is-current', index + 1 === dot));
 
-  backBtn.hidden = step === 1 || step === STEP_READY;
-  // The capture step has no «التالي»: choosing is how it moves on.
-  nextBtn.hidden = step === STEP_CAPTURE || step === STEP_READY || (step === STEP_PERMISSION && !granted);
+  const first = step === STEP_CONSENT || step === TRIAL;
+  backBtn.hidden = first || step === STEP_READY;
+  // The first step has no «التالي»: choosing is how it moves on.
+  nextBtn.hidden = first || step === STEP_READY || (step === STEP_PERMISSION && !granted);
   laterBtn.hidden = step !== STEP_PERMISSION || granted;
   openSettingsBtn.hidden = step !== STEP_PERMISSION || granted;
   finishBtn.hidden = step !== STEP_READY;
   openRaffBtn.hidden = step !== STEP_READY;
   if (step === STEP_READY) renderSummary();
 
-  const heading = steps[step - 1].querySelector('.title');
+  const heading = steps.find((section) => section.dataset.step === String(step)).querySelector('.title');
   heading?.setAttribute('tabindex', '-1');
   heading?.focus({ preventScroll: true });
 }
 
 nextBtn.addEventListener('click', () => show(Math.min(current + 1, STEP_READY)));
-backBtn.addEventListener('click', () => show(Math.max(current - 1, 1)));
+backBtn.addEventListener('click', () => show(Math.max(current - 1, STEP_CONSENT)));
 laterBtn.addEventListener('click', () => show(STEP_READY));
+el('try-samples').addEventListener('click', () => show(TRIAL));
+el('trial-back').addEventListener('click', () => show(STEP_CONSENT));
 
-// ─── Capture decision ─────────────────────────────────────────────────────
+// ─── The question ─────────────────────────────────────────────────────────
 
 /**
- * Only a change is written: agreeing to the default needs no save (which
- * could only fail). Declining must be saved — and if the save fails, the
- * question stays answerable and says plainly that capture is still running.
+ * «ابدأ الحفظ» or «لاحقًا». If the answer cannot be saved the question stays
+ * answerable and says plainly what رفّ is doing meanwhile.
  */
-async function answerCaptureConsent(enabled) {
-  captureAccept.disabled = true;
-  captureDecline.disabled = true;
+async function answerCaptureConsent(start) {
+  const buttons = [captureAccept, captureDecline, trialAccept];
+  for (const button of buttons) button.disabled = true;
   captureError.hidden = true;
+  captureFailed = false;
+  el('figure').classList.remove('is-hidden');
   try {
-    if (enabled !== savedCapture) {
-      await api.updateSettings({ captureEnabled: enabled });
-      savedCapture = enabled;
-    }
-    captureChoice = enabled;
-    show(STEP_PERMISSION);
+    await api.answerCaptureConsent(start);
+    savedCapture = start;
+    renderState();
+    show(STEP_CONSENT + 1);
   } catch (err) {
-    console.error('raff: could not stop capture', err);
+    console.error('raff: the answer about saving was not kept', err);
+    captureFailed = true;
     captureError.hidden = false;
-    show(STEP_CAPTURE);
+    el('figure').classList.add('is-hidden'); // the room the message needs
+    renderState();
+    show(STEP_CONSENT);
   } finally {
-    captureAccept.disabled = false;
-    captureDecline.disabled = false;
+    for (const button of buttons) button.disabled = false;
   }
 }
 
 captureAccept.addEventListener('click', () => void answerCaptureConsent(true));
+trialAccept.addEventListener('click', () => void answerCaptureConsent(true));
 captureDecline.addEventListener('click', () => void answerCaptureConsent(false));
+
+// ─── Language ─────────────────────────────────────────────────────────────
+
+async function chooseLanguage(lang) {
+  if (lang === getLanguage()) return;
+  el('language-error').hidden = true;
+  try {
+    await api.updateSettings({ language: lang });
+    setLanguage(lang);
+  } catch (err) {
+    console.error('raff: the language was not saved', err);
+    el('language-error').hidden = false;
+  }
+}
+
+el('language-options').addEventListener('click', (e) => {
+  const option = e.target.closest('.language-option');
+  if (option) void chooseLanguage(option.dataset.lang);
+});
+
+// A radio group: the arrows move to the other language and choose it.
+el('language-options').addEventListener('keydown', (e) => {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  e.preventDefault();
+  const options = [...doc.querySelectorAll('.language-option')];
+  const other = options.find((option) => option !== doc.activeElement) ?? options[0];
+  other.focus();
+  void chooseLanguage(other.dataset.lang);
+});
+
+// ─── The trial ────────────────────────────────────────────────────────────
+// Made-up rows drawn by this page: nothing is read, written or copied.
+
+const SAMPLES = [
+  { key: 'address', section: 'pinned' },
+  { key: 'meeting', section: 'recent' },
+  { key: 'link', section: 'recent' },
+  { key: 'thanks', section: 'recent' },
+];
+let pasted = null; // the key of the sample on the page
+
+function renderTrial() {
+  const query = el('trial-search').value.trim().toLowerCase();
+  const list = el('trial-list');
+  const found = SAMPLES.filter((s) => t(`windows.firstrun.trial.sample.${s.key}`).toLowerCase().includes(query));
+  const rows = [];
+  for (const section of ['pinned', 'recent']) {
+    const inSection = found.filter((s) => s.section === section);
+    if (!inSection.length) continue;
+    const head = doc.createElement('p');
+    head.className = 'trial-section';
+    head.textContent = t(`windows.firstrun.trial.${section}`);
+    rows.push(head);
+    for (const sample of inSection) {
+      const row = doc.createElement('button');
+      row.type = 'button';
+      row.className = 'trial-item';
+      row.dataset.sample = sample.key;
+      const text = doc.createElement('span');
+      text.setAttribute('dir', 'auto');
+      text.textContent = t(`windows.firstrun.trial.sample.${sample.key}`);
+      row.append(text);
+      rows.push(row);
+    }
+  }
+  list.replaceChildren(...rows);
+  list.hidden = !found.length;
+  el('trial-none').hidden = found.length > 0;
+  el('trial-hint').hidden = pasted !== null;
+  el('trial-pasted').textContent = pasted ? t(`windows.firstrun.trial.sample.${pasted}`) : '';
+}
+
+el('trial-search').addEventListener('input', renderTrial);
+el('trial-list').addEventListener('click', (e) => {
+  const row = e.target.closest('.trial-item');
+  if (!row) return;
+  pasted = row.dataset.sample;
+  renderTrial();
+});
 
 // ─── Optional permission ──────────────────────────────────────────────────
 
-function showPermissionStatus(message, { error = false, retry = false } = {}) {
+function showPermissionStatus(key, { error = false, retry = false } = {}) {
   permissionStatus.hidden = false;
   permissionStatus.classList.toggle('is-error', error);
   permissionStatus.setAttribute('role', error ? 'alert' : 'status');
   permissionStatus.setAttribute('aria-live', error ? 'assertive' : 'polite');
-  permissionStatusText.textContent = message;
+  permissionMessage = key;
+  permissionStatusText.textContent = t(key);
   permissionRetry.hidden = !retry;
   permissionRetry.disabled = false;
 }
 
 function hidePermissionStatus() {
+  permissionMessage = null;
   permissionStatus.hidden = true;
   permissionRetry.hidden = true;
 }
@@ -147,19 +276,18 @@ function markGranted() {
   laterBtn.disabled = true;
   permissionSteps.hidden = true;
   permissionGranted.hidden = false;
-  permissionGrantedTitle.textContent = grantedBeforeAsking ? 'الإذن ممنوح مسبقًا' : 'الإذن ممنوح';
-  showPermissionStatus('✓ تم منح الإذن');
+  showPermissionStatus('windows.firstrun.permission.status.granted');
+  renderState();
   // The user moves on when ready — a permission is not an answer to anything
   // else, and the window never closes itself.
   if (current === STEP_PERMISSION) show(STEP_PERMISSION);
-  if (current === STEP_READY) renderSummary();
 }
 
 async function checkGranted({ manual = false } = {}) {
   if (checking) return false;
   checking = true;
   permissionRetry.disabled = true;
-  if (manual) showPermissionStatus('جارٍ إعادة التحقق…');
+  if (manual) showPermissionStatus('windows.firstrun.permission.status.checking');
 
   try {
     const isGranted = await api.axStatus();
@@ -172,7 +300,7 @@ async function checkGranted({ manual = false } = {}) {
     }
 
     if (manual) {
-      showPermissionStatus('لم يُمنح الإذن بعد. فعّل رفّ في إعدادات النظام ثم أعد التحقق.');
+      showPermissionStatus('windows.firstrun.permission.status.not_yet');
     } else {
       hidePermissionStatus();
     }
@@ -184,8 +312,8 @@ async function checkGranted({ manual = false } = {}) {
     if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
       stopWatcher();
       // Optional permission: a failed check is information, never a failure
-      // of رفّ — saving is unaffected, and the step says so.
-      showPermissionStatus('تعذّر التحقق من الإذن. الحفظ يعمل كالمعتاد.', {
+      // of رفّ, and the step says so.
+      showPermissionStatus('windows.firstrun.permission.status.failed', {
         error: true,
         retry: true,
       });
@@ -210,7 +338,7 @@ openSettingsBtn.addEventListener('click', async () => {
     scheduleCheck();
   } catch (err) {
     console.error('raff: opening Accessibility settings failed', err);
-    showPermissionStatus('تعذّر فتح إعدادات تسهيل الوصول. حاول مرة أخرى.', { error: true });
+    showPermissionStatus('windows.firstrun.permission.status.open_failed', { error: true });
   } finally {
     if (!granted) openSettingsBtn.disabled = false;
   }
@@ -259,15 +387,18 @@ window.setTimeout(liftSplash, Number(splash.dataset.duration) || 0);
 // ─── Ready ────────────────────────────────────────────────────────────────
 
 function renderSummary() {
+  const state = savedCapture ? 'on' : 'off';
+  el('completion-before').textContent = t(`windows.firstrun.ready.${state}.before`);
+  el('completion-after').textContent = t(`windows.firstrun.ready.${state}.after`);
   const lines = [
-    [captureChoice !== false, captureChoice === false ? 'الالتقاط: متوقف — شغّله من الإعدادات متى شئت' : 'الالتقاط: يعمل'],
-    [granted, granted ? 'اللصق التلقائي: مفعّل' : 'اللصق التلقائي: غير مفعّل — تلصق أنت بـ ⁦⌘V⁩'],
+    [savedCapture, t(`windows.firstrun.ready.capture.${state}`)],
+    [granted, t(`windows.firstrun.ready.paste.${granted ? 'on' : 'off'}`)],
   ];
   el('completion-summary').replaceChildren(
     ...lines.map(([on, text]) => {
-      const li = document.createElement('li');
+      const li = doc.createElement('li');
       li.classList.toggle('is-on', on);
-      li.append(createIcon(on ? CHECK : CLEAR), document.createTextNode(text));
+      li.append(createIcon(on ? CHECK : CLEAR), doc.createTextNode(text));
       return li;
     })
   );
@@ -296,11 +427,15 @@ openRaffBtn.addEventListener('click', () => void finishFirstRun({ openPanel: tru
 // Watch from the start: the user may grant the permission directly in System
 // Settings without ever pressing the button. Self-scheduling after each
 // settled request prevents overlapping IPC calls.
-show(1);
+onLanguageChange(renderAll);
+renderAll();
+show(STEP_CONSENT);
 scheduleCheck(0);
 api
   .getSettings()
   .then(({ settings }) => {
+    syncLanguage(settings);
     if (typeof settings?.captureEnabled === 'boolean') savedCapture = settings.captureEnabled;
+    renderState();
   })
-  .catch(() => {}); // unreadable: keep the default, and a decline still saves
+  .catch(() => {}); // unreadable: assume off, as a new install is

@@ -1,0 +1,9 @@
+{
+  "system.auth.open_locked": "فتح الرفوف المقفلة",
+  "system.auth.turn_off_confirm": "إيقاف طلب التأكيد قبل فتح الرفوف المقفلة",
+  "system.backup.file_name": "رف — نسخة احتياطية.json",
+  "system.backup.export": "تصدير",
+  "system.backup.import": "استيراد",
+  "system.relaunch_failed": "تعذّر جدولة إعادة تشغيل رفّ: {error}",
+  "system.report.attach": "إرفاق"
+}

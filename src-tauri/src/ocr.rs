@@ -101,11 +101,10 @@ pub fn recognize(path: &Path) -> Option<String> {
 
 fn recognize_unguarded(path: &Path) -> Option<String> {
     use objc2::rc::{Allocated, Retained};
-    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
     use objc2_foundation::NSString;
 
-    let request_class: &AnyClass = class!(VNRecognizeTextRequest);
     let path = NSString::from_str(path.to_str()?);
     // SAFETY: every message below is one Vision and Foundation document for
     // these classes, with the argument and return types they declare; every
@@ -119,31 +118,7 @@ fn recognize_unguarded(path: &Path) -> Option<String> {
         let handler: Option<Retained<AnyObject>> =
             msg_send![allocated, initWithURL: &*url, options: &*options];
         let handler = handler?;
-        let request: Option<Retained<AnyObject>> = msg_send![request_class, new];
-        let request = request?;
-
-        // Accurate (0), with language correction.
-        let _: () = msg_send![&*request, setRecognitionLevel: 0isize];
-        let _: () = msg_send![&*request, setUsesLanguageCorrection: true];
-        // The newest revision this system has, and Arabic where it lists it.
-        let revisions: Option<Retained<AnyObject>> = msg_send![request_class, supportedRevisions];
-        if let Some(revisions) = revisions {
-            let latest: usize = msg_send![&*revisions, lastIndex];
-            // NSNotFound: an empty set.
-            if latest != isize::MAX as usize {
-                let _: () = msg_send![&*request, setRevision: latest];
-            }
-        }
-        if lists_arabic(&request) {
-            let arabic = NSString::from_str("ar-SA");
-            let english = NSString::from_str("en-US");
-            let languages: Option<Retained<AnyObject>> = msg_send![class!(NSMutableArray), array];
-            if let Some(languages) = languages {
-                let _: () = msg_send![&*languages, addObject: &*arabic];
-                let _: () = msg_send![&*languages, addObject: &*english];
-                let _: () = msg_send![&*request, setRecognitionLanguages: &*languages];
-            }
-        }
+        let request = new_request()?;
 
         let requests: Option<Retained<AnyObject>> =
             msg_send![class!(NSArray), arrayWithObject: &*request];
@@ -181,6 +156,118 @@ fn recognize_unguarded(path: &Path) -> Option<String> {
         }
         Some(lines.join("\n"))
     }
+}
+
+/// A text request set up as Raff reads: accurate, with language correction,
+/// the newest revision here, and Arabic where the system lists it.
+///
+/// SAFETY: sends only messages Vision documents for these classes.
+unsafe fn new_request() -> Option<objc2::rc::Retained<objc2::runtime::AnyObject>> {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+
+    let request_class: &AnyClass = class!(VNRecognizeTextRequest);
+    let request: Option<Retained<AnyObject>> = msg_send![request_class, new];
+    let request = request?;
+
+    // Accurate (0), with language correction.
+    let _: () = msg_send![&*request, setRecognitionLevel: 0isize];
+    let _: () = msg_send![&*request, setUsesLanguageCorrection: true];
+    // The newest revision this system has, and Arabic where it lists it.
+    let revisions: Option<Retained<AnyObject>> = msg_send![request_class, supportedRevisions];
+    if let Some(revisions) = revisions {
+        let latest: usize = msg_send![&*revisions, lastIndex];
+        // NSNotFound: an empty set.
+        if latest != isize::MAX as usize {
+            let _: () = msg_send![&*request, setRevision: latest];
+        }
+    }
+    if lists_arabic(&request) {
+        let arabic = NSString::from_str("ar-SA");
+        let english = NSString::from_str("en-US");
+        let languages: Option<Retained<AnyObject>> = msg_send![class!(NSMutableArray), array];
+        if let Some(languages) = languages {
+            let _: () = msg_send![&*languages, addObject: &*arabic];
+            let _: () = msg_send![&*languages, addObject: &*english];
+            let _: () = msg_send![&*request, setRecognitionLanguages: &*languages];
+        }
+    }
+    Some(request)
+}
+
+/// Whether this system reads Arabic in pictures at all.
+pub fn reads_arabic() -> bool {
+    objc2::exception::catch(|| {
+        // SAFETY: a request fresh from `new_request`.
+        objc2::rc::autoreleasepool(|_| unsafe {
+            new_request().is_some_and(|request| lists_arabic(&request))
+        })
+    })
+    .unwrap_or(false)
+}
+
+// ─── «استخرج النص» (feature 09): one picture, when asked ──────────────────
+
+/// Why a picture's text could not be given; the panel words each.
+pub mod err {
+    pub const NOT_FOUND: &str = "raff/not-found";
+    pub const NOT_IMAGE: &str = "raff/ocr-not-image";
+    pub const FILE_MISSING: &str = "raff/ocr-file-missing";
+    pub const FAILED: &str = "raff/ocr-failed";
+    pub const EMPTY: &str = "raff/ocr-empty";
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct OcrText {
+    pub text: String,
+    /// Whether this system can read Arabic, so the panel can say why not.
+    pub arabic: bool,
+}
+
+/// The text in the picture of row `id`, read now whether or not the indexing
+/// option is on. Nothing is written: not `ocr_text`, not the search index, not
+/// the file; the answer is the panel's to show and forget. The store is free
+/// while Vision reads.
+pub(crate) fn read_item(
+    store: &Mutex<Store>,
+    id: &str,
+    read: impl FnOnce(&Path) -> Option<String>,
+) -> Result<String, &'static str> {
+    let path = {
+        let store = crate::lock_store(store);
+        let item = store.find(id).ok_or(err::NOT_FOUND)?;
+        if item.kind != crate::storage::ItemKind::Image {
+            return Err(err::NOT_IMAGE);
+        }
+        picture_path(&store.images_dir(), item.image_file.as_deref()).ok_or(err::FILE_MISSING)?
+    };
+    let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&path)))
+        .ok()
+        .flatten()
+        .ok_or(err::FAILED)?;
+    let text: String = text.trim().chars().take(MAX_OCR_CHARS).collect();
+    if text.is_empty() {
+        return Err(err::EMPTY);
+    }
+    Ok(text)
+}
+
+#[tauri::command(async)]
+pub fn ocr_item(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<OcrText, String> {
+    crate::access::require(&window, "ocr_item")?;
+    let text = read_item(&state.store, &id, |path| {
+        objc2::rc::autoreleasepool(|_| recognize(path))
+    })?;
+    Ok(OcrText {
+        text,
+        arabic: reads_arabic(),
+    })
 }
 
 /// Whether this system's recogniser, at the revision set on `request`, reads
@@ -481,5 +568,61 @@ mod tests {
         let text = recognize(Path::new(&path)).expect("Vision read the picture");
         println!("OCR: {text:?}");
         assert!(!text.trim().is_empty());
+    }
+
+    fn id_of(store: &Mutex<Store>, file: &str) -> String {
+        crate::lock_store(store)
+            .history
+            .iter()
+            .find(|i| i.image_file.as_deref() == Some(file))
+            .unwrap()
+            .id
+            .clone()
+    }
+
+    /// «استخرج النص» with indexing off: the text comes back and leaves no
+    /// trace in the row or in history on disk.
+    #[test]
+    fn reading_on_request_leaves_nothing_in_the_index() {
+        let dir = temp();
+        let store = store_with_pictures(&dir, false);
+        let id = id_of(&store, "here.png");
+        let text = read_item(&store, &id, |path| {
+            assert!(path.ends_with("here.png"));
+            Some("  رمز 00412  ".into())
+        });
+        assert_eq!(text, Ok("رمز 00412".to_string()));
+        flush(&store);
+        assert_eq!(ocr_of(&store, "here.png"), None);
+        let reloaded = Mutex::new(Store::load(dir));
+        assert_eq!(ocr_of(&reloaded, "here.png"), None);
+    }
+
+    /// Every failure names itself and the picture stays as it was.
+    #[test]
+    fn a_picture_that_cannot_be_read_says_why_and_stays() {
+        let store = store_with_pictures(&temp(), false);
+        let here = id_of(&store, "here.png");
+        let gone = id_of(&store, "gone.png");
+        assert_eq!(read_item(&store, &here, |_| None), Err(err::FAILED));
+        assert_eq!(
+            read_item(&store, &here, |_| panic!("vision")),
+            Err(err::FAILED)
+        );
+        assert_eq!(
+            read_item(&store, &here, |_| Some(" \n ".into())),
+            Err(err::EMPTY)
+        );
+        assert_eq!(
+            read_item(&store, &gone, |_| unreachable!()),
+            Err(err::FILE_MISSING)
+        );
+        assert_eq!(
+            read_item(&store, "no-such", |_| unreachable!()),
+            Err(err::NOT_FOUND)
+        );
+        let store = crate::lock_store(&store);
+        assert_eq!(store.history.len(), 2);
+        assert!(store.images_dir().join("here.png").is_file());
     }
 }

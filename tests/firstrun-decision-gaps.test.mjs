@@ -1,4 +1,4 @@
-// The welcome window asks two independent things: whether رفّ may capture,
+// The welcome window asks two independent things: whether رفّ may save,
 // and — optionally — whether it may paste for you. Neither answer may be taken
 // as the other, and a failed answer may not be reported as a finished setup.
 import { test } from 'node:test';
@@ -15,7 +15,7 @@ const SETTINGS = {
   hotkey: 'shift+super+v',
   launchAtLogin: false,
   historyLimit: 500,
-  captureEnabled: true,
+  captureEnabled: false,
   respectConcealed: true,
   excludedApps: [],
   learningEnabled: true,
@@ -52,7 +52,7 @@ function fakeTimers(window) {
   };
 }
 
-async function mount(query, { axGranted = false, saveFails = false, ax = () => axGranted } = {}) {
+async function mount(query, { axGranted = false, saveFails = false, saving = false, ax = () => axGranted } = {}) {
   const calls = [];
   const dom = new JSDOM(firstrunHtml, { url: 'http://localhost/firstrun.html' });
   globalThis.window = dom.window;
@@ -63,13 +63,13 @@ async function mount(query, { axGranted = false, saveFails = false, ax = () => a
     if (command === 'ax_status') return Promise.resolve(ax());
     if (command === 'get_settings') {
       return Promise.resolve({
-        settings: structuredClone(SETTINGS),
+        settings: { ...SETTINGS, captureEnabled: saving },
         axTrusted: axGranted,
         version: '5.1.0',
         captureAlive: true,
       });
     }
-    if (command === 'update_settings' && saveFails) {
+    if (command === 'answer_capture_consent' && saveFails) {
       return Promise.reject('raff/save-failed');
     }
     return Promise.resolve(null);
@@ -84,17 +84,15 @@ async function mount(query, { axGranted = false, saveFails = false, ax = () => a
 }
 
 const finished = (calls) => calls.filter((call) => call.command === 'firstrun_done').length;
+const answers = (calls) => calls.filter((call) => call.command === 'answer_capture_consent').map((call) => call.args.start);
 
 test('a permission granted before the welcome does not skip the capture decision', async () => {
   const { dom, calls, timers } = await mount('gap-pregranted', { axGranted: true });
   await timers.drain();
 
   assert.equal(finished(calls), 0, 'the window must not close itself before capture is answered');
-  assert.equal(
-    calls.filter((call) => call.command === 'update_settings').length,
-    0,
-    'and nothing answered the capture question for the user'
-  );
+  assert.deepEqual(answers(calls), [], 'and nothing answered the question for the user');
+  assert.equal(calls.filter((call) => call.command === 'update_settings').length, 0);
   assert.equal(dom.window.document.getElementById('completion').hidden, true, 'nor jumped to «جاهز»');
 });
 
@@ -111,58 +109,64 @@ test('granting the permission mid-welcome does not answer the capture question',
   assert.equal(dom.window.document.getElementById('completion').hidden, true);
 });
 
-test('a failed «keep it stopped» does not announce that رفّ is ready', async () => {
-  const { dom, calls } = await mount('gap-save-fails', { saveFails: true });
+test('a failed «أوقف الحفظ» does not announce that رفّ is ready', async () => {
+  const { dom, calls } = await mount('gap-stop-fails', { saveFails: true, saving: true });
   const doc = dom.window.document;
 
   doc.getElementById('capture-decline').click();
   await settle(12);
 
-  assert.equal(
-    calls.filter((call) => call.command === 'update_settings').length,
-    1,
-    'the stop was attempted'
-  );
+  assert.deepEqual(answers(calls), [false], 'the stop was attempted');
   assert.equal(doc.getElementById('completion').hidden, true, '«رفّ جاهز» is not shown');
-  assert.equal(doc.getElementById('capture-consent').hidden, false, 'the question stays answerable');
+  assert.equal(doc.getElementById('step-idea').hidden, false, 'the question stays answerable');
   assert.equal(doc.getElementById('capture-decline').disabled, false, 'and can be retried');
   const error = doc.getElementById('capture-error');
   assert.equal(error.hidden, false, 'the failure is said');
-  assert.ok(/لم يتوقف الالتقاط/u.test(error.textContent), 'in the words of what did not happen');
-  assert.ok(/ما زال يلتقط/u.test(error.textContent), 'and plainly: capture is still running');
+  assert.ok(/لم يُحفظ قرارك/u.test(error.textContent), 'in the words of what did not happen');
+  assert.ok(/ما زال يحفظ/u.test(error.textContent), 'and plainly: رفّ is still saving');
 });
 
-test('the welcome does not present the optional permission as a requirement', () => {
-  const doc = new JSDOM(firstrunHtml).window.document;
+test('a failed «ابدأ الحفظ» says nothing is being saved', async () => {
+  const { dom } = await mount('gap-start-fails', { saveFails: true });
+  const doc = dom.window.document;
+
+  doc.getElementById('capture-accept').click();
+  await settle(12);
+
+  assert.equal(doc.getElementById('step-idea').hidden, false, 'no step past an unsaved answer');
+  assert.match(doc.getElementById('capture-error').textContent, /لا يحفظ شيئًا/u);
+  assert.equal(doc.getElementById('capture-accept').disabled, false);
+});
+
+test('the welcome does not present the optional permission as a requirement', async () => {
+  const { dom } = await mount('gap-optional');
+  const doc = dom.window.document;
   const heading = doc.querySelector('h1')?.textContent ?? '';
-  assert.ok(!/يحتاج إذنًا/u.test(heading), `heading: ${heading}`);
-  assert.ok(/اختياري/u.test(doc.body.textContent), 'the permission is named optional');
+  assert.ok(heading && !/يحتاج إذنًا/u.test(heading), `heading: ${heading}`);
+  assert.match(doc.getElementById('step-permission').textContent, /اختياري/u, 'the permission is named optional');
 });
 
-test('changing your mind after «أوقفه» turns capture back on', async () => {
+test('changing your mind after «لاحقًا» turns saving on', async () => {
   const { dom, calls } = await mount('gap-change-mind');
   const doc = dom.window.document;
-  const saves = () => calls.filter((call) => call.command === 'update_settings').map((call) => call.args.settings.captureEnabled);
 
   doc.getElementById('capture-decline').click();
   await settle(12);
-  assert.deepEqual(saves(), [false], 'declining is saved');
+  assert.deepEqual(answers(calls), [false], '«لاحقًا» is kept');
 
   doc.getElementById('back').click();
-  assert.equal(doc.getElementById('capture-consent').hidden, false, 'the question can be revisited');
+  assert.equal(doc.getElementById('step-idea').hidden, false, 'the question can be revisited');
   doc.getElementById('capture-accept').click();
   await settle(12);
-  assert.deepEqual(saves(), [false, true], '«أبقِه يعمل» undoes the stop instead of leaving it saved');
-  assert.deepEqual(
-    calls.filter((call) => call.command === 'update_settings').map((call) => call.args.settings),
-    [{ captureEnabled: false }, { captureEnabled: true }],
-    'each answer saves the capture decision and nothing else (H6)'
+  assert.deepEqual(answers(calls), [false, true]);
+  assert.equal(
+    calls.filter((call) => call.command === 'update_settings').length,
+    0,
+    'the answer is its own command: no other setting goes with it (H6)'
   );
 
   doc.getElementById('back').click();
-  doc.getElementById('capture-accept').click();
-  await settle(12);
-  assert.deepEqual(saves(), [false, true], 'and agreeing to what is already saved writes nothing');
+  assert.equal(doc.getElementById('capture-decline').textContent.trim(), 'أوقف الحفظ', 'what «no» means now');
 });
 
 test('the summary follows a permission granted while it is on screen', async () => {

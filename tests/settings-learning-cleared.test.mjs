@@ -74,7 +74,7 @@ test('settings: what رفّ learned reads cleanly, and clearing it is confirmed'
     byId('show-learning').click();
     await flush();
     const row = byId('learning-view').querySelector('.learn-row');
-    assert.match(row.textContent, /^عنصر مثبّت قديم نسخ ٥ • لصق ٤ • /);
+    assert.match(row.textContent, /^عنصر مثبّت قديم نسخ 5 • لصق 4 • /);
     byId('show-learning').click(); // folded again
     assert.equal(byId('learning-view').hidden, true);
   });

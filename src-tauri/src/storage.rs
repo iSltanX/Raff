@@ -72,6 +72,16 @@ pub struct ClipItem {
     /// is turned off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ocr_text: Option<String>,
+    /// Kept in memory alone, by its app's policy (4.1): every write of a
+    /// layer or a journal leaves the row out (`capture_policy`).
+    #[serde(skip)]
+    pub memory_only: bool,
+    /// When its app's policy ends it, in milliseconds since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    /// Ended when the screen locks, by its app's policy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ends_on_lock: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -92,6 +102,8 @@ pub const MAX_QUEUE: usize = 20;
 /// to `MAX_QUEUE` and pastes them first to last; a temporary one is never
 /// written to disk and empties by itself. A locked one (المرحلة ١٣ب) holds one
 /// thing sealed under this Mac's Secure Enclave, and opens with its owner.
+/// A temporary queue (3.2) is a queue kept in memory alone, emptied as a
+/// temporary rack is (`rack_queue.rs`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum RackKind {
@@ -100,7 +112,13 @@ pub enum RackKind {
     Queue,
     Temporary,
     Locked,
+    TemporaryQueue,
 }
+
+/// The longest name a rack takes (3.2), in characters.
+pub const RACK_NAME_MAX: usize = 40;
+/// The longest symbol a rack takes: an emoji and its joiners.
+pub const RACK_SYMBOL_MAX: usize = 8;
 
 /// One rack's two shortcuts, as accelerators (`ctrl+alt+1`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -155,6 +173,18 @@ pub struct RackSettings {
     /// asking, still sealed. Not in `RackPatch`: turning it off takes the
     /// owner's confirmation, so only `set_locked_confirm` changes it.
     pub locked_confirm: bool,
+    /// Rack N's name at N − 1 (3.2): empty, or absent, is its number alone.
+    /// Not written while every rack has none, so a file without them — any
+    /// before 3.2 — reads as it always did.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    /// Rack N's symbol at N − 1, shown before its name; empty is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<String>,
+    /// «كرّر الطابور» for rack N at N − 1 (3.2): a queue that goes back to
+    /// its first after its last. Read for a queue rack alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loops: Vec<bool>,
 }
 
 impl Default for RackSettings {
@@ -171,6 +201,9 @@ impl Default for RackSettings {
             clear_on_restart: false,
             chord: true,
             locked_confirm: true,
+            names: Vec::new(),
+            symbols: Vec::new(),
+            loops: Vec::new(),
         }
     }
 }
@@ -183,6 +216,34 @@ impl RackSettings {
             .and_then(|i| self.kinds.get(i))
             .copied()
             .unwrap_or_default()
+    }
+
+    /// Rack `n`'s name (from 1), trimmed; `None` where it has none.
+    pub fn name_for(&self, n: u8) -> Option<&str> {
+        Self::at(&self.names, n)
+    }
+
+    /// Rack `n`'s symbol (from 1), trimmed; `None` where it has none.
+    pub fn symbol_for(&self, n: u8) -> Option<&str> {
+        Self::at(&self.symbols, n)
+    }
+
+    /// Whether rack `n` repeats its queue: on, and a queue.
+    pub fn loops_for(&self, n: u8) -> bool {
+        self.kind_for(n) == RackKind::Queue
+            && usize::from(n)
+                .checked_sub(1)
+                .and_then(|i| self.loops.get(i))
+                .copied()
+                .unwrap_or(false)
+    }
+
+    fn at(list: &[String], n: u8) -> Option<&str> {
+        usize::from(n)
+            .checked_sub(1)
+            .and_then(|i| list.get(i))
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
     }
 
     /// Rack `n`'s shortcuts (from 1), or the defaults where none are stored.
@@ -203,7 +264,7 @@ impl RackSettings {
     /// Why these cannot be the racks' settings, or `Ok`. Whether two
     /// shortcuts clash is `hotkeys`' to say, weighing only what changed.
     pub fn check(&self) -> Result<(), &'static str> {
-        const INVALID: &str = "إعدادات الرفوف غير صالحة";
+        let invalid = crate::i18n::t("racks.settings_invalid");
         // A key the recorder writes: one the plugin would refuse must not wait
         // in the file for the engine to find it.
         let reads = |accel: &str| {
@@ -218,13 +279,25 @@ impl RackSettings {
                 .all(|keys| reads(&keys.copy) && reads(&keys.paste))
             && self.kinds.len() <= usize::from(MAX_RACKS)
             && (1..=1440).contains(&self.temporary_minutes)
-            && bundle_ids_sound(&self.no_restore_apps);
+            && bundle_ids_sound(&self.no_restore_apps)
+            && labels_sound(&self.names, RACK_NAME_MAX)
+            && labels_sound(&self.symbols, RACK_SYMBOL_MAX)
+            && self.loops.len() <= usize::from(MAX_RACKS);
         if sound {
             Ok(())
         } else {
-            Err(INVALID)
+            Err(invalid)
         }
     }
+}
+
+/// The racks' names or symbols (3.2): one per rack at most, each within
+/// `max` characters and with no control character.
+fn labels_sound(list: &[String], max: usize) -> bool {
+    list.len() <= usize::from(MAX_RACKS)
+        && list
+            .iter()
+            .all(|label| label.chars().count() <= max && !label.chars().any(char::is_control))
 }
 
 /// A list of bundle ids as Settings keeps them: at most 128, each 1–255
@@ -284,6 +357,9 @@ pub struct RackPatch {
     pub temporary_minutes: Option<u16>,
     pub clear_on_restart: Option<bool>,
     pub chord: Option<bool>,
+    pub names: Option<Vec<String>>,
+    pub symbols: Option<Vec<String>>,
+    pub loops: Option<Vec<bool>>,
 }
 
 impl RackPatch {
@@ -319,6 +395,15 @@ impl RackPatch {
         if let Some(value) = self.chord {
             next.chord = value;
         }
+        if let Some(value) = self.names {
+            next.names = value;
+        }
+        if let Some(value) = self.symbols {
+            next.symbols = value;
+        }
+        if let Some(value) = self.loops {
+            next.loops = value;
+        }
         next
     }
 }
@@ -330,10 +415,14 @@ pub struct Settings {
     pub hotkey: String,
     pub launch_at_login: bool,
     pub history_limit: usize,
+    /// Off on a new install until the user says yes (`consent`).
+    #[serde(default = "crate::consent::capture_when_absent")]
     pub capture_enabled: bool,
     pub respect_concealed: bool,
     /// Bundle ids that Raff never captures from.
     pub excluded_apps: Vec<String>,
+    /// «سياسة كل تطبيق» (4.1): `capture_policy`.
+    pub app_policies: Vec<crate::capture_policy::AppPolicy>,
     pub learning_enabled: bool,
     pub first_run_shown: bool,
     /// Explicit appearance, used when `follow_system` is off.
@@ -358,6 +447,9 @@ pub struct Settings {
     /// «الرفوف» (م-ر١).
     #[serde(deserialize_with = "lenient_racks")]
     pub racks: RackSettings,
+    /// «اللغة / Language»: what رفّ's own words are written in.
+    #[serde(deserialize_with = "crate::i18n::lenient_language")]
+    pub language: crate::i18n::Language,
     /// These are the defaults standing in for a `settings.json` that could not
     /// be read. Written down, so the notice outlives a restart and any other
     /// save; only turning capture back on — the user's confirmation — clears it.
@@ -384,6 +476,7 @@ pub struct SettingsPatch {
     pub capture_enabled: Option<bool>,
     pub respect_concealed: Option<bool>,
     pub excluded_apps: Option<Vec<String>>,
+    pub app_policies: Option<Vec<crate::capture_policy::AppPolicy>>,
     pub learning_enabled: Option<bool>,
     pub first_run_shown: Option<bool>,
     pub appearance: Option<Appearance>,
@@ -392,6 +485,7 @@ pub struct SettingsPatch {
     pub skip_secrets: Option<bool>,
     pub ocr_enabled: Option<bool>,
     pub racks: Option<RackPatch>,
+    pub language: Option<crate::i18n::Language>,
 }
 
 impl SettingsPatch {
@@ -415,6 +509,9 @@ impl SettingsPatch {
         }
         if let Some(value) = self.excluded_apps {
             next.excluded_apps = value;
+        }
+        if let Some(value) = self.app_policies {
+            next.app_policies = crate::capture_policy::normalize(value);
         }
         if let Some(value) = self.learning_enabled {
             next.learning_enabled = value;
@@ -440,6 +537,9 @@ impl SettingsPatch {
         if let Some(patch) = self.racks {
             next.racks = patch.applied_to(&current.racks);
         }
+        if let Some(value) = self.language {
+            next.language = value;
+        }
         next
     }
 }
@@ -450,9 +550,10 @@ impl Default for Settings {
             hotkey: "shift+super+v".into(),
             launch_at_login: false,
             history_limit: 500,
-            capture_enabled: true,
+            capture_enabled: false,
             respect_concealed: true,
             excluded_apps: Vec::new(),
+            app_policies: Vec::new(),
             learning_enabled: true,
             first_run_shown: false,
             appearance: Appearance::Light,
@@ -461,6 +562,7 @@ impl Default for Settings {
             skip_secrets: false,
             ocr_enabled: false,
             racks: RackSettings::default(),
+            language: Default::default(),
             settings_recovered: false,
         }
     }
@@ -621,8 +723,13 @@ struct PendingDelete {
 struct PendingPin {
     item: ClipItem,
     desired: bool,
-    #[serde(default)]
+    #[serde(default, serialize_with = "durable_rows")]
     dropped: Vec<ClipItem>,
+}
+
+/// The rows that may be written: all but those kept in memory alone (4.1).
+fn durable_rows<S: serde::Serializer>(rows: &[ClipItem], to: S) -> Result<S::Ok, S::Error> {
+    to.collect_seq(rows.iter().filter(|row| !row.memory_only))
 }
 
 pub struct Store {
@@ -657,6 +764,9 @@ pub struct Store {
     /// Why the last unpin did not take its row back (`return_to_history`),
     /// so the panel can say it. Cleared by every move.
     unpin_removal: Option<UnpinRemoval>,
+    /// The next capture is kept by this app's policy (4.1): an app kept in
+    /// memory alone was in front in the copy's window. Taken by `capture`.
+    pub(crate) memory_for: Option<String>,
 }
 
 /// Which layers are carrying unwritten learning-counter bumps.
@@ -999,7 +1109,6 @@ pub fn detect_kind(text: &str) -> ItemKind {
 /// Arabic letter leaves bytes that are not UTF-8, and the names around them
 /// (plain ASCII) are still worth every image they keep.
 fn referenced_by_recovery_copies(dir: &Path) -> std::collections::HashSet<String> {
-    const KEYS: [&str; 2] = ["\"imageFile\"", "\"thumbFile\""];
     let mut found = std::collections::HashSet::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return found;
@@ -1012,18 +1121,26 @@ fn referenced_by_recovery_copies(dir: &Path) -> std::collections::HashSet<String
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
-        let text = String::from_utf8_lossy(&bytes);
-        for key in KEYS {
-            let mut rest = text.as_ref();
-            while let Some(at) = rest.find(key) {
-                rest = &rest[at + key.len()..];
-                if let Some(name) = json_string_value(rest) {
-                    found.insert(name);
-                }
+        image_names_in(&bytes, &mut found);
+    }
+    found
+}
+
+/// Every `"imageFile"` / `"thumbFile"` value still recoverable from `bytes`,
+/// read leniently (`referenced_by_recovery_copies`): the file may not parse,
+/// or not even be UTF-8.
+fn image_names_in(bytes: &[u8], found: &mut std::collections::HashSet<String>) {
+    const KEYS: [&str; 2] = ["\"imageFile\"", "\"thumbFile\""];
+    let text = String::from_utf8_lossy(bytes);
+    for key in KEYS {
+        let mut rest = text.as_ref();
+        while let Some(at) = rest.find(key) {
+            rest = &rest[at + key.len()..];
+            if let Some(name) = json_string_value(rest) {
+                found.insert(name);
             }
         }
     }
-    found
 }
 
 /// The string literal a `"key"` is assigned, when the text right after the key
@@ -1174,6 +1291,22 @@ fn try_save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     stage_json(path, value)?.commit()
 }
 
+/// What a layer that could not be serialized says.
+fn prepare_failed(path: &Path, err: &dyn std::fmt::Display) -> String {
+    crate::i18n::tf(
+        "errors.prepare_failed",
+        &[("path", &path.display()), ("error", err)],
+    )
+}
+
+/// What a layer that could not be written says.
+fn write_failed(path: &Path, err: &dyn std::fmt::Display) -> String {
+    crate::i18n::tf(
+        "errors.save_failed",
+        &[("path", &path.display()), ("error", err)],
+    )
+}
+
 /// Serializes `value` for `path` and takes the ticket that orders its write.
 ///
 /// Compact, not pretty: nothing but the machine reads these files, and at the
@@ -1184,8 +1317,7 @@ fn try_save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
 /// same order as the states they describe — which is what lets a write that
 /// happens after the lock was released still be placed correctly.
 fn stage_json<T: Serialize>(path: &Path, value: &T) -> Result<LayerWrite, String> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|err| format!("تعذّر تجهيز {} للحفظ: {err}", path.display()))?;
+    let bytes = serde_json::to_vec(value).map_err(|err| prepare_failed(path, &err))?;
     let ticket = next_write_ticket();
     staged_tickets()
         .lock()
@@ -1232,7 +1364,7 @@ fn write_layer_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     };
     written
         .and_then(|_| fs::rename(&tmp, path))
-        .map_err(|err| format!("تعذّر حفظ {}: {err}", path.display()))?;
+        .map_err(|err| write_failed(path, &err))?;
     if durable {
         sync_parent_dir(path);
     }
@@ -1471,6 +1603,8 @@ impl Store {
             // A file that existed means the welcome already ran; reopening it
             // would put its «أبقِه يعمل» ahead of the review this calls for.
             settings.first_run_shown = true;
+        } else {
+            crate::consent::hold_until_answered(&mut settings, &dir.join(SETTINGS_FILE));
         }
         let pending_delete: Option<PendingDelete> = load_journal(&dir.join(PENDING_DELETE_FILE));
         let pending_pin: Option<PendingPin> = load_journal(&dir.join(PENDING_PIN_FILE));
@@ -1494,6 +1628,7 @@ impl Store {
             pending_pin,
             dirty_signals: DirtySignals::default(),
             unpin_removal: None,
+            memory_for: None,
         };
 
         // 005: before anything reads, sends or deletes a file a row names.
@@ -1535,6 +1670,14 @@ impl Store {
         // deliberate (ت٤٦(د)): the user asked for this item to go, and a
         // recovery copy is not a reason to keep its files.
         store.resolve_interrupted_delete();
+        // B2: a row its app keeps «حتى القفل» ends with the session, and a
+        // session does not outlive رفّ — quit, crashed or the Mac restarted,
+        // no lock event may ever have come for it. Before anything is shown.
+        // A history that did not read holds no rows here, so its set-aside
+        // copy is left as it is, for recovery. With the shelf unread, the
+        // rows go but their pictures wait for the next launch's collection:
+        // the shelf's copy may name one of them and is not read here.
+        store.remove_history_rows(|item| item.ends_on_lock, pinned_metadata_loaded);
         // Before anything is shown: the age limit has no capture to ride on.
         store.trim_history();
         // Before anything compares fingerprints, and written down so the next
@@ -1622,8 +1765,160 @@ impl Store {
         Ok(())
     }
 
+    /// The history rows a write may carry: all but those kept in memory
+    /// alone by their app's policy (4.1).
+    pub(crate) fn durable_history(&self) -> Vec<&ClipItem> {
+        self.history.iter().filter(|i| !i.memory_only).collect()
+    }
+
+    /// The Undo journal as it may be written: never a row kept in memory.
+    fn durable_pending_delete(&self) -> Option<&PendingDelete> {
+        self.pending_delete
+            .as_ref()
+            .filter(|pending| !pending.item.memory_only)
+    }
+
+    /// A copy from an app kept in memory alone (4.1): merged only with a row
+    /// that is itself in memory, never with one on disk — whose source and
+    /// date would otherwise be its own. The layer is still written, without
+    /// it, for the rows the limits pushed out.
+    #[allow(clippy::too_many_arguments)]
+    fn capture_in_memory(
+        &mut self,
+        kind: ItemKind,
+        text: String,
+        html: Option<String>,
+        rtf: Option<String>,
+        source: (String, String),
+        now: u64,
+        place: crate::capture_policy::Placement,
+    ) -> CaptureResult {
+        let learning = self.settings.learning_enabled;
+        let undo = match self
+            .history
+            .iter()
+            .position(|i| i.memory_only && Self::same_content(i, kind, &text, None))
+        {
+            Some(pos) => {
+                let mut item = self.history.remove(pos);
+                let previous = Box::new(item.clone());
+                if learning {
+                    item.copy_count += 1;
+                }
+                (item.html, item.rtf) = (html, rtf);
+                (item.source_app, item.source_app_bundle_id) = source;
+                (item.created_at, item.last_used_at) = (now, now);
+                (item.expires_at, item.ends_on_lock) = (place.expires_at, place.ends_on_lock);
+                self.history.insert(0, item);
+                CaptureUndo::HistoryBumped(Bump {
+                    previous,
+                    counted: learning,
+                    used_at: Some(now),
+                })
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                self.history.insert(
+                    0,
+                    ClipItem {
+                        id: id.clone(),
+                        kind,
+                        text,
+                        html,
+                        rtf,
+                        image_file: None,
+                        thumb_file: None,
+                        hash: None,
+                        source_app: source.0,
+                        source_app_bundle_id: source.1,
+                        created_at: now,
+                        is_pinned: false,
+                        pinned_order: None,
+                        copy_count: 1,
+                        paste_count: 0,
+                        last_used_at: now,
+                        label: None,
+                        ocr_text: None,
+                        memory_only: true,
+                        expires_at: place.expires_at,
+                        ends_on_lock: place.ends_on_lock,
+                    },
+                );
+                CaptureUndo::Added { id }
+            }
+        };
+        let outcome = match undo {
+            CaptureUndo::Added { .. } => CaptureOutcome::Added,
+            _ => CaptureOutcome::Deduped,
+        };
+        CaptureResult {
+            outcome,
+            dropped: self.prune_history(),
+            layer: Some(DeletedLayer::History),
+            undo,
+        }
+    }
+
+    /// The screen locked (4.1): the rows whose app's policy ends them now go,
+    /// from memory and from disk. Pinned rows were kept on purpose and stay.
+    /// True when anything went.
+    pub(crate) fn end_at_lock(&mut self) -> bool {
+        self.remove_history_rows(|item| item.ends_on_lock, true)
+    }
+
+    /// «احذف ما حُفظ منه» (4.1): every history row from one app. Answers how
+    /// many went; a failed write puts them back.
+    pub(crate) fn forget_source(&mut self, bundle_id: &str) -> Result<usize, String> {
+        // A delete waiting in its Undo window ends first: its journal must
+        // not keep a row from this app, nor «تراجع» bring one back.
+        self.commit_any_pending_delete()?;
+        let before = self.history.clone();
+        let (removed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history)
+            .into_iter()
+            .partition(|i| i.source_app_bundle_id == bundle_id);
+        self.history = kept;
+        if removed.is_empty() {
+            return Ok(0);
+        }
+        if let Err(err) = try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history()) {
+            self.history = before;
+            return Err(err);
+        }
+        for item in &removed {
+            self.delete_files(item);
+        }
+        Ok(removed.len())
+    }
+
+    /// Takes the rows `gone` picks out of history, writes the layer when one
+    /// of them was on disk, and deletes their files once it is written — when
+    /// `delete_files` says so; otherwise the orphan collection at a launch
+    /// with both layers readable takes them.
+    fn remove_history_rows(
+        &mut self,
+        gone: impl Fn(&ClipItem) -> bool,
+        delete_files: bool,
+    ) -> bool {
+        if !self.history.iter().any(&gone) {
+            return false;
+        }
+        let (removed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history)
+            .into_iter()
+            .partition(|i| gone(i));
+        self.history = kept;
+        if removed.iter().any(|i| !i.memory_only) {
+            save_json(&self.dir.join(HISTORY_FILE), &self.durable_history());
+            if delete_files {
+                for item in &removed {
+                    self.delete_files(item);
+                }
+            }
+        }
+        true
+    }
+
     pub fn save_history(&self) {
-        save_json(&self.dir.join(HISTORY_FILE), &self.history);
+        save_json(&self.dir.join(HISTORY_FILE), &self.durable_history());
     }
     pub fn save_pinned(&self) {
         save_json(&self.dir.join(PINNED_FILE), &self.pinned);
@@ -1655,6 +1950,7 @@ impl Store {
     /// JSON files have landed successfully.
     pub fn update_settings_persisted(&mut self, mut settings: Settings) -> Result<(), String> {
         self.try_finish_pending_pin()?;
+        crate::consent::note_explicit_consent(&self.settings, &mut settings);
         // The store owns the recovery marker, whatever the caller sent: turning
         // capture on is the confirmation it was waiting for; any other change
         // is saved with the marker still on.
@@ -1678,7 +1974,7 @@ impl Store {
 
         let writes = self
             .try_save_settings()
-            .and_then(|_| try_save_json(&self.dir.join(HISTORY_FILE), &self.history))
+            .and_then(|_| try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history()))
             .and_then(|_| {
                 if forget_ocr {
                     try_save_json(&self.dir.join(PINNED_FILE), &self.pinned)
@@ -1691,7 +1987,7 @@ impl Store {
             self.history = old_history;
             self.racks_unread = old_racks_unread;
             self.save_settings();
-            save_json(&self.dir.join(HISTORY_FILE), &self.history);
+            save_json(&self.dir.join(HISTORY_FILE), &self.durable_history());
             if let Some(pinned) = old_pinned {
                 self.pinned = pinned;
                 save_json(&self.dir.join(PINNED_FILE), &self.pinned);
@@ -1750,9 +2046,10 @@ impl Store {
             .as_mut()
             .is_some_and(|pending| pending.item.ocr_text.take().is_some());
         if delete_journal {
-            if let Err(err) =
-                try_save_json(&self.dir.join(PENDING_DELETE_FILE), &self.pending_delete)
-            {
+            if let Err(err) = try_save_json(
+                &self.dir.join(PENDING_DELETE_FILE),
+                &self.durable_pending_delete(),
+            ) {
                 eprintln!("raff: {err}");
             }
         }
@@ -1831,12 +2128,28 @@ impl Store {
         hash: Option<String>,
         source: (String, String), // (name, bundle_id)
     ) -> CaptureResult {
+        // Taken first, so it never outlives this capture, however it ends.
+        let forced = self.memory_for.take();
         if let Err(err) = self.try_finish_pending_pin() {
             eprintln!("raff: capture deferred until pin transaction completes: {err}");
             return CaptureResult::failed();
         }
         let now = self.next_stamp();
         let learning = self.settings.learning_enabled;
+        let mut place = crate::capture_policy::placement(&self.settings, &source.1, now);
+        if let Some(app) = forced.filter(|_| !place.memory) {
+            let theirs = crate::capture_policy::placement(&self.settings, &app, now);
+            if theirs.memory {
+                place = theirs;
+            }
+        }
+        if place.memory {
+            return self.capture_in_memory(kind, text, html, rtf, source, now, place);
+        }
+        // A copy kept on disk outranks the same content held in memory: the
+        // memory row goes, and none of its source or dates is carried over.
+        self.history
+            .retain(|i| !(i.memory_only && Self::same_content(i, kind, &text, hash.as_deref())));
 
         if let Some(p) = self
             .pinned
@@ -1897,6 +2210,8 @@ impl Store {
             item.source_app_bundle_id = source.1;
             item.created_at = now;
             item.last_used_at = now;
+            item.expires_at = place.expires_at;
+            item.ends_on_lock = place.ends_on_lock;
             self.history.insert(0, item);
             return CaptureResult {
                 outcome: CaptureOutcome::Deduped,
@@ -1929,6 +2244,9 @@ impl Store {
             last_used_at: now,
             label: None,
             ocr_text: None,
+            memory_only: false,
+            expires_at: place.expires_at,
+            ends_on_lock: place.ends_on_lock,
         };
         let id = item.id.clone();
         self.history.insert(0, item);
@@ -1963,6 +2281,19 @@ impl Store {
             }
         }
         let mut dropped = self.history.split_off(keep);
+        // An app's own days (4.1), counted from each copy.
+        let now = now_ms();
+        if self
+            .history
+            .iter()
+            .any(|i| crate::capture_policy::expired(i, now))
+        {
+            let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history)
+                .into_iter()
+                .partition(|i| crate::capture_policy::expired(i, now));
+            self.history = kept;
+            dropped.extend(gone);
+        }
 
         if let Some(oldest_allowed) = self.oldest_allowed_ms() {
             // Partitioned rather than truncated: recency order is maintained,
@@ -1998,14 +2329,16 @@ impl Store {
     /// opened or dragged.
     pub(crate) fn stage_capture(&mut self, result: CaptureResult) -> Result<StagedCapture, String> {
         if result.outcome == CaptureOutcome::Failed {
-            return Err("لم يُلتقط شيء".into());
+            return Err(crate::i18n::t("errors.nothing_captured").into());
         }
         let layer = result
             .layer
-            .ok_or_else(|| "تعذّر تحديد طبقة الالتقاط".to_string())?;
+            .ok_or_else(|| crate::i18n::t("errors.capture_layer").to_string())?;
         let write = match layer {
             DeletedLayer::Pinned => stage_json(&self.dir.join(PINNED_FILE), &self.pinned),
-            DeletedLayer::History => stage_json(&self.dir.join(HISTORY_FILE), &self.history),
+            DeletedLayer::History => {
+                stage_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
+            }
         }?;
         Ok(StagedCapture {
             layer,
@@ -2117,7 +2450,7 @@ impl Store {
         let dirty = std::mem::take(&mut self.dirty_signals);
         let mut writes = Vec::new();
         if dirty.history {
-            match stage_json(&self.dir.join(HISTORY_FILE), &self.history) {
+            match stage_json(&self.dir.join(HISTORY_FILE), &self.durable_history()) {
                 Ok(write) => writes.push(write),
                 Err(err) => eprintln!("raff: {err}"),
             }
@@ -2232,7 +2565,9 @@ impl Store {
     fn rewrite_layer(&self, layer: DeletedLayer) {
         let result = match layer {
             DeletedLayer::Pinned => try_save_json(&self.dir.join(PINNED_FILE), &self.pinned),
-            DeletedLayer::History => try_save_json(&self.dir.join(HISTORY_FILE), &self.history),
+            DeletedLayer::History => {
+                try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
+            }
         };
         if let Err(err) = result {
             eprintln!("raff: {err}");
@@ -2283,7 +2618,10 @@ impl Store {
 
     fn try_save_pending_delete(&self) -> Result<(), String> {
         if self.pending_delete.is_some() {
-            try_save_json(&self.dir.join(PENDING_DELETE_FILE), &self.pending_delete)
+            try_save_json(
+                &self.dir.join(PENDING_DELETE_FILE),
+                &self.durable_pending_delete(),
+            )
         } else {
             match fs::remove_file(self.dir.join(PENDING_DELETE_FILE)) {
                 Ok(()) => {
@@ -2291,7 +2629,10 @@ impl Store {
                     Ok(())
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(err) => Err(format!("تعذّر إغلاق سجل الحذف المؤقت: {err}")),
+                Err(err) => Err(crate::i18n::tf(
+                    "errors.close_delete_journal",
+                    &[("error", &err)],
+                )),
             }
         }
     }
@@ -2312,7 +2653,10 @@ impl Store {
                     Ok(())
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(err) => Err(format!("تعذّر إغلاق سجل التثبيت المؤقت: {err}")),
+                Err(err) => Err(crate::i18n::tf(
+                    "errors.close_pin_journal",
+                    &[("error", &err)],
+                )),
             }
         }
     }
@@ -2373,7 +2717,7 @@ impl Store {
                 pending.dropped.push(item);
             }
         }
-        let written = try_save_json(&self.dir.join(HISTORY_FILE), &self.history)
+        let written = try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
             .and_then(|_| try_save_json(&self.dir.join(PINNED_FILE), &self.pinned));
         if let Err(err) = written {
             self.pending_pin = Some(pending);
@@ -2457,7 +2801,7 @@ impl Store {
             return true;
         };
         let copy = self.history.remove(index);
-        if let Err(err) = try_save_json(&self.dir.join(HISTORY_FILE), &self.history) {
+        if let Err(err) = try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history()) {
             eprintln!("raff: {err}");
             self.history.insert(index, copy);
             return false;
@@ -2486,6 +2830,11 @@ impl Store {
     /// Returns whether anything went, so the hourly sweep only tells the
     /// windows when there is something new to show.
     pub fn trim_history(&mut self) -> bool {
+        // B3: the window covers what was set aside of the history too.
+        if let Some(oldest) = self.oldest_allowed_ms() {
+            let cutoff = std::time::UNIX_EPOCH + std::time::Duration::from_millis(oldest);
+            self.forget_history_recovery_copies(Some(cutoff));
+        }
         let dropped = self.prune_history();
         if dropped.is_empty() {
             return false;
@@ -2593,7 +2942,7 @@ impl Store {
                 thumb_file: None,
                 hash: None,
                 source_app_bundle_id: String::new(),
-                source_app: "نسخة احتياطية".into(),
+                source_app: crate::i18n::t("content.backup_source").into(),
                 created_at: stamp,
                 is_pinned: true,
                 pinned_order: Some(next_order),
@@ -2602,6 +2951,9 @@ impl Store {
                 last_used_at: stamp,
                 label: name_of(item),
                 ocr_text: None,
+                memory_only: false,
+                expires_at: None,
+                ends_on_lock: false,
             });
             next_order += 1;
             added += 1;
@@ -2656,7 +3008,7 @@ impl Store {
                 seen.insert(id.as_str()) && self.pinned.iter().any(|item| item.id == *id)
             });
         if !matches_shelf {
-            return Err("ترتيب المثبتات لا يطابق المحفوظ".into());
+            return Err(crate::i18n::t("errors.pinned_order").into());
         }
 
         let previous = self.pinned.clone();
@@ -2691,6 +3043,10 @@ impl Store {
         if let Some(pos) = self.history.iter().position(|i| i.id == id) {
             let mut item = self.history.remove(pos);
             item.is_pinned = true;
+            // Pinned on purpose: kept on disk, outside every app's limits.
+            item.memory_only = false;
+            item.expires_at = None;
+            item.ends_on_lock = false;
             item.pinned_order = Some(
                 self.pinned
                     .iter()
@@ -2806,14 +3162,14 @@ impl Store {
         let was_pinned = self
             .find(id)
             .map(|item| item.is_pinned)
-            .ok_or_else(|| "العنصر غير موجود".to_string())?;
+            .ok_or_else(|| crate::i18n::t("errors.item_missing").to_string())?;
         if was_pinned == desired {
             return Ok(desired);
         }
         let old_history = self.history.clone();
         let old_pinned = self.pinned.clone();
         let Some(pending) = self.move_pin(id) else {
-            return Err("تعذّر تغيير حالة التثبيت".into());
+            return Err(crate::i18n::t("errors.pin_failed").into());
         };
 
         // From here on every early return puts both layers back first.
@@ -2826,11 +3182,11 @@ impl Store {
         }
 
         let writes = if was_pinned {
-            try_save_json(&self.dir.join(HISTORY_FILE), &self.history)
+            try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
                 .and_then(|_| try_save_json(&self.dir.join(PINNED_FILE), &self.pinned))
         } else {
             try_save_json(&self.dir.join(PINNED_FILE), &self.pinned)
-                .and_then(|_| try_save_json(&self.dir.join(HISTORY_FILE), &self.history))
+                .and_then(|_| try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history()))
         };
         if let Err(err) = writes {
             // The desired state is still durable in pending-pin.json. Keep it
@@ -2868,20 +3224,23 @@ impl Store {
                     .position(|item| item.id == id)
                     .map(|index| (DeletedLayer::Pinned, index))
             })
-            .ok_or_else(|| "العنصر غير موجود".to_string())?;
+            .ok_or_else(|| crate::i18n::t("errors.item_missing").to_string())?;
 
         self.commit_any_pending_delete()?;
         let source = match location.0 {
             DeletedLayer::History => &self.history,
             DeletedLayer::Pinned => &self.pinned,
         };
-        let before = location
-            .1
-            .checked_sub(1)
-            .and_then(|index| source.get(index))
+        // The neighbours the journal names: never a row kept in memory
+        // alone (4.1), whose id and date must not reach the file.
+        let before = source[..location.1]
+            .iter()
+            .rev()
+            .find(|item| !item.memory_only)
             .map(|item| (item.id.clone(), item.created_at));
-        let after = source
-            .get(location.1 + 1)
+        let after = source[location.1 + 1..]
+            .iter()
+            .find(|item| !item.memory_only)
             .map(|item| (item.id.clone(), item.created_at));
         let item = match location.0 {
             DeletedLayer::History => self.history.remove(location.1),
@@ -2917,7 +3276,9 @@ impl Store {
         }
 
         let layer_result = match location.0 {
-            DeletedLayer::History => try_save_json(&self.dir.join(HISTORY_FILE), &self.history),
+            DeletedLayer::History => {
+                try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
+            }
             DeletedLayer::Pinned => try_save_json(&self.dir.join(PINNED_FILE), &self.pinned),
         };
         if let Err(err) = layer_result {
@@ -3105,20 +3466,22 @@ impl Store {
                         retire(self);
                         Ok(())
                     }
-                    Ok(()) => match try_save_json(&self.dir.join(HISTORY_FILE), &self.history) {
-                        Ok(()) => {
-                            retire(self);
-                            Ok(())
+                    Ok(()) => {
+                        match try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history()) {
+                            Ok(()) => {
+                                retire(self);
+                                Ok(())
+                            }
+                            Err(err) => {
+                                // The shelf already landed: put it back as the
+                                // rolled-back memory has it, or the disk would
+                                // name this item while memory does not.
+                                rollback(self);
+                                self.rewrite_layer(DeletedLayer::Pinned);
+                                return Err(err);
+                            }
                         }
-                        Err(err) => {
-                            // The shelf already landed: put it back as the
-                            // rolled-back memory has it, or the disk would
-                            // name this item while memory does not.
-                            rollback(self);
-                            self.rewrite_layer(DeletedLayer::Pinned);
-                            return Err(err);
-                        }
-                    },
+                    }
                 }
             }
             // A history item is already back, as the newer copy: that row
@@ -3132,7 +3495,7 @@ impl Store {
                 let survivor = survivor.clone();
                 let file = match twin_layer {
                     DeletedLayer::History => {
-                        try_save_json(&self.dir.join(HISTORY_FILE), &self.history)
+                        try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
                     }
                     DeletedLayer::Pinned => {
                         try_save_json(&self.dir.join(PINNED_FILE), &self.pinned)
@@ -3168,7 +3531,7 @@ impl Store {
                     }
                     .into());
                 }
-                let saved = try_save_json(&self.dir.join(HISTORY_FILE), &self.history);
+                let saved = try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history());
                 if saved.is_ok() {
                     for item in &dropped {
                         self.delete_files(item);
@@ -3196,7 +3559,7 @@ impl Store {
     /// caller proves it owns the current receipt.
     pub fn commit_delete(&mut self, token: &str) -> Result<(), String> {
         if self.pending_delete.as_ref().map(|p| p.token.as_str()) != Some(token) {
-            return Err("انتهت مهلة التراجع عن الحذف".into());
+            return Err(crate::i18n::t("errors.undo_expired").into());
         }
         self.commit_any_pending_delete()
     }
@@ -3217,14 +3580,74 @@ impl Store {
         self.try_finish_pending_pin()?;
         self.commit_any_pending_delete()?;
         let old_history = std::mem::take(&mut self.history);
-        if let Err(err) = try_save_json(&self.dir.join(HISTORY_FILE), &self.history) {
+        if let Err(err) = try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history()) {
             self.history = old_history;
             return Err(err);
         }
         for item in &old_history {
             self.delete_files(item);
         }
+        // B3: what was set aside of the history is the history too.
+        self.forget_history_recovery_copies(None);
         Ok(())
+    }
+
+    /// B3: removes the set-aside copies (`set_aside`) of the history layer and
+    /// of the delete journal, which carries a deleted row — every one, or
+    /// those last written before `older_than` — and then the pictures they
+    /// alone named.
+    ///
+    /// The pinned shelf's copies stay, and the pin journal's with them: the
+    /// shelf is outside both «مسح السجل» and the retention window. A picture stays while anything else may
+    /// still name it: a row or journal in memory, a copy that stays, or a
+    /// layer or journal file on disk read leniently — one that did not parse
+    /// this launch and could not be set aside is still its only record. Only
+    /// the names read from the copies removed are candidates, never the whole
+    /// folder: a capture writes its picture before its row exists, so a sweep
+    /// of everything unnamed could take one under way.
+    fn forget_history_recovery_copies(&self, older_than: Option<std::time::SystemTime>) {
+        let mut candidates = std::collections::HashSet::new();
+        let copies = [HISTORY_FILE, PENDING_DELETE_FILE]
+            .into_iter()
+            .flat_map(|file| recovery_copies(&self.dir.join(file)));
+        for (_, copy) in copies {
+            if let Some(cutoff) = older_than {
+                let written = fs::metadata(&copy).and_then(|meta| meta.modified());
+                if !written.is_ok_and(|at| at < cutoff) {
+                    continue;
+                }
+            }
+            let Ok(bytes) = fs::read(&copy) else {
+                continue;
+            };
+            if fs::remove_file(&copy).is_ok() {
+                image_names_in(&bytes, &mut candidates);
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let mut named = referenced_by_recovery_copies(&self.dir);
+        for file in [
+            HISTORY_FILE,
+            PINNED_FILE,
+            PENDING_DELETE_FILE,
+            PENDING_PIN_FILE,
+        ] {
+            if let Ok(bytes) = fs::read(self.dir.join(file)) {
+                image_names_in(&bytes, &mut named);
+            }
+        }
+        for row in self.saved_rows() {
+            named.extend(row.image_file.iter().cloned());
+            named.extend(row.thumb_file.iter().cloned());
+        }
+        let images = self.images_dir();
+        for name in candidates.difference(&named) {
+            if let Some(path) = image_path(&images, name) {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 
     /// "مسح بيانات التعلّم" — resets the silent signals on every item.
@@ -3241,12 +3664,12 @@ impl Store {
         let old_history = self.history.clone();
         let old_pinned = self.pinned.clone();
         self.clear_learning();
-        let writes = try_save_json(&self.dir.join(HISTORY_FILE), &self.history)
+        let writes = try_save_json(&self.dir.join(HISTORY_FILE), &self.durable_history())
             .and_then(|_| try_save_json(&self.dir.join(PINNED_FILE), &self.pinned));
         if let Err(err) = writes {
             self.history = old_history;
             self.pinned = old_pinned;
-            save_json(&self.dir.join(HISTORY_FILE), &self.history);
+            save_json(&self.dir.join(HISTORY_FILE), &self.durable_history());
             save_json(&self.dir.join(PINNED_FILE), &self.pinned);
             return Err(err);
         }
@@ -5276,6 +5699,13 @@ mod tests {
             capture_enabled: false,
             respect_concealed: false,
             excluded_apps: vec!["com.bank".into()],
+            app_policies: vec![crate::capture_policy::AppPolicy {
+                bundle_id: "com.example.messages".into(),
+                name: "Messages".into(),
+                capture: true,
+                storage: crate::capture_policy::Storage::Memory,
+                retention: crate::capture_policy::Retention::Lock,
+            }],
             learning_enabled: false,
             first_run_shown: true,
             appearance: Appearance::Dark,
@@ -5302,7 +5732,11 @@ mod tests {
                 // No patch turns it off (`set_locked_confirm` does): the
                 // patch below carries it, and it stays on.
                 locked_confirm: true,
+                names: vec!["التوقيع".into()],
+                symbols: vec!["✍️".into()],
+                loops: vec![true],
             },
+            language: crate::i18n::Language::En,
             settings_recovered: false,
         };
         let json = serde_json::to_value(&wanted).unwrap();
@@ -5316,6 +5750,7 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "appPolicies",
                 "appearance",
                 "captureEnabled",
                 "excludedApps",
@@ -5323,6 +5758,7 @@ mod tests {
                 "followSystem",
                 "historyLimit",
                 "hotkey",
+                "language",
                 "launchAtLogin",
                 "learningEnabled",
                 "ocrEnabled",
@@ -6505,6 +6941,7 @@ mod audit_tests {
     fn fault_settings_write_failure_restores_settings() {
         let dir = tmp_dir("fault-set");
         let mut s = Store::load(dir.clone());
+        s.settings.capture_enabled = true;
         s.save_settings();
         fs::create_dir(dir.join("settings.json.tmp")).unwrap();
         let mut next = s.settings.clone();
@@ -7691,5 +8128,236 @@ mod data_safety_tests {
             dir.join(PENDING_DELETE_FILE).exists(),
             "its bytes are nowhere else, so it is not removed"
         );
+    }
+}
+
+/// B2 and B3 of the privacy review (6.2): what «حتى القفل», «مسح السجل» and
+/// «احذف بعد N يوم» promise holds after a restart and for set-aside copies.
+#[cfg(test)]
+mod privacy_promise_tests {
+    use super::*;
+
+    fn fresh() -> Store {
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        Store::load(dir)
+    }
+
+    fn capture_picture(s: &mut Store, name: &str) -> String {
+        let (image, thumb) = (format!("{name}.png"), format!("{name}.thumb.png"));
+        fs::write(s.images_dir().join(&image), b"image").unwrap();
+        fs::write(s.images_dir().join(&thumb), b"thumb").unwrap();
+        s.capture(
+            ItemKind::Image,
+            name.into(),
+            None,
+            None,
+            Some(image),
+            Some(thumb),
+            Some(format!("{name}-hash")),
+            ("Test".into(), "com.test".into()),
+        );
+        s.history[0].id.clone()
+    }
+
+    fn capture_words(s: &mut Store, text: &str) -> String {
+        s.capture(
+            ItemKind::Text,
+            text.into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            ("Test".into(), "com.test".into()),
+        );
+        s.history[0].id.clone()
+    }
+
+    fn on_disk(dir: &Path) -> Vec<ClipItem> {
+        serde_json::from_str(&fs::read_to_string(dir.join(HISTORY_FILE)).unwrap()).unwrap()
+    }
+
+    fn age(path: &Path, days: u64) {
+        let then =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+    }
+
+    /// A set-aside copy of a layer naming `image`, as `set_aside` leaves it.
+    fn recovery_copy(dir: &Path, file: &str, image: &str) -> PathBuf {
+        let path = dir.join(file);
+        fs::write(&path, format!(r#"[{{"type":"image","imageFile":"{image}""#)).unwrap();
+        fs::write(dir.join(IMAGES_DIR).join(image), b"kept for recovery").unwrap();
+        path
+    }
+
+    // ─── B2 ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn rows_kept_until_the_lock_do_not_outlive_a_restart() {
+        let mut s = fresh();
+        let kept = capture_words(&mut s, "kept");
+        let locked = capture_picture(&mut s, "locked");
+        s.history
+            .iter_mut()
+            .find(|i| i.id == locked)
+            .unwrap()
+            .ends_on_lock = true;
+        s.save_history();
+        let dir = s.dir.clone();
+        assert!(on_disk(&dir)
+            .iter()
+            .any(|i| i.id == locked && i.ends_on_lock));
+        drop(s); // رفّ quit, crashed or the Mac restarted: no lock event came.
+
+        let s = Store::load(dir.clone());
+
+        assert!(s.find(&locked).is_none(), "gone from memory");
+        assert!(s.find(&kept).is_some(), "other rows stay");
+        let disk = on_disk(&dir);
+        assert!(disk.iter().all(|i| i.id != locked), "gone from the disk");
+        assert!(disk.iter().any(|i| i.id == kept));
+        let images = dir.join(IMAGES_DIR);
+        assert!(!images.join("locked.png").exists(), "its picture goes too");
+        assert!(!images.join("locked.thumb.png").exists());
+    }
+
+    #[test]
+    fn an_unreadable_history_is_left_for_recovery_at_launch() {
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        let images = dir.join(IMAGES_DIR);
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("locked.png"), b"image").unwrap();
+        let cut = r#"[{"id":"a","type":"image","imageFile":"locked.png","endsOnLock":true"#;
+        fs::write(dir.join(HISTORY_FILE), cut).unwrap();
+
+        let s = Store::load(dir.clone());
+
+        assert!(s.history.is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.join("history.json.corrupt")).unwrap(),
+            cut,
+            "the copy is set aside untouched"
+        );
+        assert!(
+            images.join("locked.png").exists(),
+            "nothing proves it ended"
+        );
+    }
+
+    // ─── B3 ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn clearing_history_takes_its_set_aside_copies_and_their_pictures() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        let pinned = capture_picture(&mut s, "pinned");
+        s.set_pin_persisted(&pinned, true).unwrap();
+        let newest = recovery_copy(&dir, "history.json.corrupt", "old-a.png");
+        let stamped = recovery_copy(&dir, "history.json.1700000000000.corrupt", "old-b.png");
+        // A history copy naming the pinned row's picture must not take it.
+        fs::write(
+            dir.join("history.json.1600000000000.corrupt"),
+            r#"[{"imageFile":"pinned.png""#,
+        )
+        .unwrap();
+        let shelf = recovery_copy(&dir, "pinned.json.corrupt", "shelf.png");
+
+        s.clear_history_persisted().unwrap();
+
+        assert!(!newest.exists());
+        assert!(!stamped.exists());
+        assert!(!dir.join("history.json.1600000000000.corrupt").exists());
+        assert!(!images.join("old-a.png").exists());
+        assert!(!images.join("old-b.png").exists());
+        assert!(images.join("pinned.png").exists(), "a pinned row names it");
+        assert!(shelf.exists(), "the pinned shelf is outside «مسح السجل»");
+        assert!(images.join("shelf.png").exists());
+    }
+
+    #[test]
+    fn retention_takes_set_aside_history_copies_older_than_its_window() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        s.settings.retention_days = 7;
+        let old = recovery_copy(&dir, "history.json.1700000000000.corrupt", "old.png");
+        age(&old, 10);
+        let recent = recovery_copy(&dir, "history.json.corrupt", "recent.png");
+        age(&recent, 2);
+        let shelf = recovery_copy(&dir, "pinned.json.corrupt", "shelf.png");
+        age(&shelf, 400);
+        // A live row and the old copy name one picture: it stays.
+        let live = capture_picture(&mut s, "shared");
+        fs::write(
+            dir.join("history.json.1600000000000.corrupt"),
+            r#"[{"imageFile":"shared.png""#,
+        )
+        .unwrap();
+        age(&dir.join("history.json.1600000000000.corrupt"), 30);
+
+        s.trim_history(); // what launch and the hourly sweep run
+
+        assert!(!old.exists(), "past the window");
+        assert!(!images.join("old.png").exists());
+        assert!(!dir.join("history.json.1600000000000.corrupt").exists());
+        assert!(recent.exists(), "within the window");
+        assert!(images.join("recent.png").exists());
+        assert!(shelf.exists(), "the pinned shelf has no age limit");
+        assert!(images.join("shelf.png").exists());
+        assert!(s.find(&live).is_some());
+        assert!(images.join("shared.png").exists(), "a live row names it");
+    }
+
+    #[test]
+    fn the_delete_journal_copies_follow_the_history_rule_and_the_pin_journal_ones_stay() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        s.settings.retention_days = 7;
+        let old = recovery_copy(
+            &dir,
+            "pending-delete.json.1700000000000.corrupt",
+            "gone.png",
+        );
+        age(&old, 10);
+        let recent = recovery_copy(&dir, "pending-delete.json.corrupt", "recent.png");
+        age(&recent, 2);
+        let pin = recovery_copy(&dir, "pending-pin.json.corrupt", "pin.png");
+        age(&pin, 400);
+
+        s.trim_history();
+
+        assert!(!old.exists(), "past the window");
+        assert!(!images.join("gone.png").exists());
+        assert!(recent.exists(), "within the window");
+        assert!(images.join("recent.png").exists());
+
+        s.clear_history_persisted().unwrap();
+
+        assert!(!recent.exists(), "«مسح السجل» takes every one");
+        assert!(!images.join("recent.png").exists());
+        assert!(pin.exists(), "the pin journal belongs to the shelf");
+        assert!(images.join("pin.png").exists());
+    }
+
+    #[test]
+    fn no_retention_window_keeps_every_set_aside_copy() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        s.settings.retention_days = 0;
+        let old = recovery_copy(&dir, "history.json.corrupt", "old.png");
+        age(&old, 3000);
+
+        s.trim_history();
+
+        assert!(old.exists());
+        assert!(dir.join(IMAGES_DIR).join("old.png").exists());
     }
 }

@@ -93,7 +93,7 @@ test('update window announces state and exposes native progress semantics', asyn
   );
 
   assert.equal(byId('u-available').hidden, false, 'available release context is visible');
-  assert.equal(byId('u-new-version').textContent, 'الإصدار ٤.١.٠');
+  assert.equal(byId('u-new-version').textContent, 'الإصدار 4.1.0');
   assert.equal(byId('u-notes').hidden, false);
   assert.deepEqual(resizeCalls, [[360, 430]], 'the release context selects the expanded tier');
 
@@ -101,7 +101,8 @@ test('update window announces state and exposes native progress semantics', asyn
   assert.equal(windowEl.getAttribute('aria-busy'), 'true');
   assert.equal(progress.hidden, false);
   assert.equal(bar.getAttribute('aria-valuenow'), '25');
-  assert.equal(bar.getAttribute('aria-valuetext'), '٢٥٪');
+  // 123 digits, the percent sign as Arabic writes it (i18n-contract §3).
+  assert.match(bar.getAttribute('aria-valuetext'), /^25\u200e?%\u200e?$/u);
 
   emit('raff://update/progress', { downloaded: 30, total: null, percent: null });
   assert.equal(bar.hasAttribute('aria-valuenow'), false);

@@ -51,7 +51,16 @@ pub mod err {
     /// The picture is there — it still pastes — but no thumbnail exists and
     /// the original is too large to send to the panel.
     pub const PREVIEW_TOO_LARGE: &str = "raff/preview-too-large";
+    /// `get_item_text`: the item is longer than `ITEM_TEXT_MAX_CHARS`.
+    pub const TEXT_TOO_LONG: &str = "raff/text-too-long";
+    /// `get_item_text`: a picture has no text to give.
+    pub const NO_TEXT: &str = "raff/no-text";
 }
+
+/// The most `get_item_text` gives (2.1): the capture's own cap, so every text
+/// رفّ keeps comes whole, and anything longer (an old backup, say) is refused
+/// by name rather than cut.
+pub const ITEM_TEXT_MAX_CHARS: usize = crate::macos::MAX_TEXT_CHARS;
 
 /// Keeps the detail where it is useful — the process log — and hands the
 /// interface a kind.
@@ -86,11 +95,14 @@ impl ItemDto {
         if item.text.chars().count() > PREVIEW_MAX_CHARS {
             text.push('…');
         }
+        if item.kind == ItemKind::Image {
+            text = crate::i18n::shown_image_label(&text);
+        }
         Self {
             id: item.id.clone(),
             kind: item.kind,
             text,
-            source_app: item.source_app.clone(),
+            source_app: crate::i18n::shown_source(&item.source_app, &item.source_app_bundle_id),
             source_app_bundle_id: item.source_app_bundle_id.clone(),
             created_at: item.created_at,
             is_pinned: item.is_pinned,
@@ -277,9 +289,8 @@ fn rows_to_search(store: &Store) -> Vec<(String, String)> {
         // name an unpinned row keeps hidden — and a picture with the text
         // read in it (IMP-09).
         .map(|item| {
+            let (label, ocr_text) = searched_extras(item, ocr);
             let mut text = item.text.clone();
-            let ocr_text = if ocr { &item.ocr_text } else { &None };
-            let label = if item.is_pinned { &item.label } else { &None };
             for extra in [label, ocr_text].into_iter().flatten() {
                 text.push('\n');
                 text.push_str(extra);
@@ -287,6 +298,19 @@ fn rows_to_search(store: &Store) -> Vec<(String, String)> {
             (item.id.clone(), text)
         })
         .collect()
+}
+
+/// What a search reads beside an item's text: a pinned item's name, and the
+/// text read in its picture while reading is on. One rule for `search_items`
+/// and `find_in_item`, so the preview finds what the search found.
+fn searched_extras(item: &crate::storage::ClipItem, ocr: bool) -> (Option<&str>, Option<&str>) {
+    let label = if item.is_pinned {
+        item.label.as_deref()
+    } else {
+        None
+    };
+    let ocr_text = if ocr { item.ocr_text.as_deref() } else { None };
+    (label, ocr_text)
 }
 
 /// The query trimmed and folded the way the panel's own filter does it, then
@@ -316,6 +340,47 @@ fn matching_in(
 #[cfg(test)]
 fn matching_ids(store: &Store, query: &str) -> Vec<String> {
     matching_in(&rows_to_search(store), query, || true).unwrap_or_default()
+}
+
+/// «موضع المطابقة» (3.1, feature 13): where `query` falls in item `id` — in
+/// its whole text, else its name, else its picture's text, as `search_items`
+/// reads them — so the preview opens on the match, past the 1000 characters
+/// the panel holds (`snippet::find`).
+///
+/// The text is copied out under the lock and searched after it. An item gone
+/// meanwhile has nothing in it to find.
+#[tauri::command(async)]
+pub fn find_in_item(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+) -> Result<crate::snippet::Found, String> {
+    crate::access::require(&window, "find_in_item")?;
+    let parts = {
+        let store = crate::lock_store(&state.store);
+        searched_parts(&store, &id)
+    };
+    Ok(parts.map_or_else(crate::snippet::Found::none, |parts| {
+        find_in_parts(&parts, &query)
+    }))
+}
+
+/// An item's text, name and picture text as a search reads them, copied out.
+type SearchedParts = (String, Option<String>, Option<String>);
+
+fn searched_parts(store: &Store, id: &str) -> Option<SearchedParts> {
+    let item = store.find(id)?;
+    let (label, ocr_text) = searched_extras(item, store.settings.ocr_enabled);
+    Some((
+        item.text.clone(),
+        label.map(str::to_owned),
+        ocr_text.map(str::to_owned),
+    ))
+}
+
+fn find_in_parts((text, label, ocr_text): &SearchedParts, query: &str) -> crate::snippet::Found {
+    crate::snippet::find(text, label.as_deref(), ocr_text.as_deref(), query)
 }
 
 #[tauri::command]
@@ -372,6 +437,71 @@ pub async fn copy_item(
         crate::diagnostics::record("copy", "not-found", began);
         Err(err::NOT_FOUND.into())
     }
+}
+
+/// «النص الكامل» (2.1): an item's whole text, which the panel's rows carry
+/// only to `PREVIEW_MAX_CHARS`. For the tools and transforms that work on all
+/// of it; a picture has none (`NO_TEXT`), and one past `ITEM_TEXT_MAX_CHARS`
+/// is refused (`TEXT_TOO_LONG`).
+#[tauri::command(async)]
+pub fn get_item_text(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<String, String> {
+    crate::access::require(&window, "get_item_text")?;
+    let store = crate::lock_store(&state.store);
+    full_text(store.find(&id).ok_or_else(|| err::NOT_FOUND.to_string())?)
+}
+
+fn full_text(item: &crate::storage::ClipItem) -> Result<String, String> {
+    if item.kind == ItemKind::Image {
+        return Err(err::NO_TEXT.into());
+    }
+    if item.text.chars().count() > ITEM_TEXT_MAX_CHARS {
+        return Err(err::TEXT_TOO_LONG.into());
+    }
+    Ok(item.text.clone())
+}
+
+/// Options of `paste_text`, as the panel sends them (`{ plain }`).
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+pub struct PasteTextOptions {
+    pub plain: bool,
+}
+
+/// «الصق هذا النص» (2.1): a text the panel worked out, pasted as an item is
+/// — target, permission, fallback — and never kept in history
+/// (`paste::paste_text`). Answers as `paste_item` does.
+#[tauri::command]
+pub async fn paste_text(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    text: String,
+    options: Option<PasteTextOptions>,
+) -> Result<paste::PasteOutcome, String> {
+    crate::access::require(&window, "paste_text")?;
+    let began = std::time::Instant::now();
+    let plain = options.unwrap_or_default().plain;
+    let result = paste::paste_text(&app, &text, plain).await;
+    let outcome = match result {
+        Ok(paste::PasteOutcome::Pasted) => "ok",
+        Ok(paste::PasteOutcome::Copied) => "clipboard-only",
+        Ok(paste::PasteOutcome::CopiedOverRaff) => "clipboard-only-over-raff",
+        Ok(paste::PasteOutcome::TargetTaken) => return result,
+        Err(_) => "error",
+    };
+    crate::diagnostics::record("paste-text", outcome, began);
+    result
+}
+
+/// «انسخ هذا النص» (2.1): a worked-out text onto the clipboard, not into
+/// history. Async: the write may wait out a poll's read.
+#[tauri::command(async)]
+pub fn copy_text(window: tauri::WebviewWindow, app: AppHandle, text: String) -> Result<(), String> {
+    crate::access::require(&window, "copy_text")?;
+    paste::copy_text(&app, &text)
 }
 
 /// Rewrites the pinned shelf into the order the panel shows.
@@ -548,6 +678,10 @@ pub fn clear_learning(
         let mut store = crate::lock_store(&state.store);
         store.clear_learning_persisted().map_err(save_failed)?;
     }
+    // What was ignored in «الأكثر استخدامًا» rests on those counts too (4.2).
+    if let Some(usage) = app.try_state::<crate::usage::UsageState>() {
+        usage.forget()?;
+    }
     notify(&app);
     Ok(())
 }
@@ -583,7 +717,10 @@ pub fn learning_summary(
         .into_iter()
         .take(10)
         .map(|i| LearnDto {
-            text: i.text.chars().take(80).collect(),
+            text: match i.kind {
+                ItemKind::Image => crate::i18n::shown_image_label(&i.text),
+                _ => i.text.chars().take(80).collect(),
+            },
             kind: i.kind,
             copy_count: i.copy_count,
             paste_count: i.paste_count,
@@ -688,6 +825,9 @@ fn apply_settings(
     }
     crate::tray::note_capture_enabled(settings.capture_enabled);
     crate::tray::note_racks_enabled(settings.racks.enabled);
+    if crate::i18n::language_changed(&app, old.language, settings.language) {
+        crate::tray::relocalize();
+    }
 
     notify(&app);
     Ok(())
@@ -754,16 +894,16 @@ pub(crate) fn save_failed_code(detail: &str) -> String {
 
 fn validate_settings(settings: &Settings) -> Result<(), String> {
     if !matches!(settings.history_limit, 200 | 500 | 1000) {
-        return Err("حد السجل غير صالح".into());
+        return Err(crate::i18n::t("errors.history_limit").into());
     }
     if !matches!(settings.retention_days, 0 | 7 | 30 | 90) {
-        return Err("مدة الاحتفاظ غير صالحة".into());
+        return Err(crate::i18n::t("errors.retention").into());
     }
     if settings.hotkey.is_empty() || settings.hotkey.len() > 128 {
-        return Err("اختصار لوحة المفاتيح غير صالح".into());
+        return Err(crate::i18n::t("errors.hotkey").into());
     }
     if !crate::storage::bundle_ids_sound(&settings.excluded_apps) {
-        return Err("قائمة التطبيقات المستثناة غير صالحة".into());
+        return Err(crate::i18n::t("errors.excluded_apps").into());
     }
     settings.racks.check()?;
     Ok(())
@@ -1011,7 +1151,7 @@ const WINDOW_REVEAL_FALLBACK_MS: u64 = 1500;
 /// Every secondary window uses the native title bar in overlay mode: real
 /// traffic lights and window dragging from macOS, with the page drawing the
 /// whole content area underneath.
-fn open_window_when_ready(app: &AppHandle, label: &str, page: &str, title: &str, size: (f64, f64)) {
+fn open_window_when_ready(app: &AppHandle, label: &str, page: &str, size: (f64, f64)) {
     if let Some(w) = app.get_webview_window(label) {
         // Visible → just focus it. Hidden → it is still loading; the
         // page-load handler (or the watchdog below) will reveal it.
@@ -1021,7 +1161,7 @@ fn open_window_when_ready(app: &AppHandle, label: &str, page: &str, title: &str,
         return;
     }
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
-        .title(title)
+        .title(crate::i18n::window_title(label))
         .inner_size(size.0, size.1)
         .resizable(false)
         .maximizable(false)
@@ -1059,7 +1199,8 @@ pub fn open_repository() {
     macos::open_repository();
 }
 
-/// Opens PRIVACY.md. Takes no argument, like `open_repository`.
+/// Opens the privacy policy in the interface's language (PRIVACY.md or
+/// PRIVACY.en.md). Takes no argument, like `open_repository`.
 #[tauri::command]
 pub fn open_privacy_policy() {
     macos::open_privacy_policy();
@@ -1088,13 +1229,7 @@ pub fn open_settings_window(app: &AppHandle) {
     // inside the tray-menu callback (see open_window_when_ready).
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        open_window_when_ready(
-            &handle,
-            "settings",
-            "settings.html",
-            "إعدادات رفّ",
-            (560.0, 440.0),
-        );
+        open_window_when_ready(&handle, "settings", "settings.html", (560.0, 440.0));
     });
 }
 
@@ -1105,7 +1240,7 @@ pub fn open_settings_window(app: &AppHandle) {
 pub fn open_about_window(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        open_window_when_ready(&handle, "about", "about.html", "عن رفّ", (320.0, 420.0));
+        open_window_when_ready(&handle, "about", "about.html", (320.0, 420.0));
     });
 }
 
@@ -1119,18 +1254,12 @@ pub fn open_report_window(app: &AppHandle) {
         if handle.get_webview_window("report").is_none() {
             crate::report::reset();
         }
-        open_window_when_ready(
-            &handle,
-            "report",
-            "report.html",
-            "أبلغ عن مشكلة",
-            (460.0, 600.0),
-        );
+        open_window_when_ready(&handle, "report", "report.html", (460.0, 600.0));
     });
 }
 
 pub fn open_firstrun_window(app: &AppHandle) {
-    open_window_when_ready(app, "firstrun", "firstrun.html", "رفّ", (460.0, 520.0));
+    open_window_when_ready(app, "firstrun", "firstrun.html", (460.0, 520.0));
 }
 
 /// Small, tab-less window dedicated to the update cycle (opened by the tray's
@@ -1154,7 +1283,7 @@ pub fn open_update_window(app: &AppHandle) {
             let _ = w.set_focus();
             return;
         }
-        open_window_when_ready(&handle, "update", "update.html", "تحديث رفّ", (360.0, 280.0));
+        open_window_when_ready(&handle, "update", "update.html", (360.0, 280.0));
     });
 }
 
@@ -1317,9 +1446,112 @@ mod tests {
         assert!(ids_matching(&store, "الكهرباء").is_empty());
     }
 
+    /// 3.1: the preview finds the place where the search found the item —
+    /// the text past the preview, a pinned name, a picture's text while
+    /// reading is on — and nothing the search would not have found.
+    #[test]
+    fn find_in_item_snippet_reads_what_the_search_reads() {
+        let long = format!("{}وفي آخره مَوْعِدُ التَّسْلِيمِ.", "س ".repeat(900));
+        let mut store = store_with_rows(&[long.as_str(), "رابط"]);
+        let text_id = store
+            .history
+            .iter()
+            .find(|item| item.text == long)
+            .unwrap()
+            .id
+            .clone();
+        let found = find_in_parts(&searched_parts(&store, &text_id).unwrap(), "موعد التسليم");
+        assert_eq!(found.source, Some(crate::snippet::Source::Text));
+        assert!(found.hits[0].start > PREVIEW_MAX_CHARS);
+        assert_eq!(ids_matching(&store, "موعد التسليم"), vec![text_id.clone()]);
+
+        let link_id = store
+            .history
+            .iter()
+            .find(|item| item.text == "رابط")
+            .unwrap()
+            .id
+            .clone();
+        store
+            .history
+            .iter_mut()
+            .find(|item| item.id == link_id)
+            .unwrap()
+            .label = Some("العقد".into());
+        // A name is searched only on a pinned item.
+        let found = find_in_parts(&searched_parts(&store, &link_id).unwrap(), "العقد");
+        assert_eq!(found.source, None);
+        store
+            .history
+            .iter_mut()
+            .find(|item| item.id == link_id)
+            .unwrap()
+            .is_pinned = true;
+        let found = find_in_parts(&searched_parts(&store, &link_id).unwrap(), "العقد");
+        assert_eq!(found.source, Some(crate::snippet::Source::Label));
+
+        let ocr_id = text_id;
+        store
+            .history
+            .iter_mut()
+            .find(|item| item.id == ocr_id)
+            .unwrap()
+            .ocr_text = Some("Invoice".into());
+        store.settings.ocr_enabled = false;
+        let parts = searched_parts(&store, &ocr_id).unwrap();
+        assert_eq!(find_in_parts(&parts, "invoice").source, None);
+        store.settings.ocr_enabled = true;
+        let parts = searched_parts(&store, &ocr_id).unwrap();
+        assert_eq!(
+            find_in_parts(&parts, "invoice").source,
+            Some(crate::snippet::Source::Ocr)
+        );
+
+        assert!(
+            searched_parts(&store, "missing").is_none(),
+            "an item gone has nothing to find"
+        );
+    }
+
     /// The store-side half of `search_items`: everything except taking the lock.
     fn ids_matching(store: &Store, query: &str) -> Vec<String> {
         matching_ids(store, query)
+    }
+
+    /// 2.1: the panel's rows stop at `PREVIEW_MAX_CHARS`; the whole text
+    /// comes by `get_item_text`, every character of it.
+    #[test]
+    fn an_items_whole_text_comes_past_the_preview_cut() {
+        let long = format!("{}نهاية", "ا".repeat(PREVIEW_MAX_CHARS + 500));
+        let store = store_with_rows(&[&long]);
+        let item = &store.history[0];
+        assert!(ItemDto::from(item).text.chars().count() <= PREVIEW_MAX_CHARS + 1);
+        let whole = full_text(item).unwrap();
+        assert_eq!(whole, long);
+        assert!(whole.chars().count() > PREVIEW_MAX_CHARS);
+    }
+
+    #[test]
+    fn a_text_past_the_declared_cap_is_refused_by_name() {
+        let mut store = store_with_rows(&["short"]);
+        store.history[0].text = "x".repeat(ITEM_TEXT_MAX_CHARS + 1);
+        assert_eq!(full_text(&store.history[0]), Err(err::TEXT_TOO_LONG.into()));
+        store.history[0].text = "x".repeat(ITEM_TEXT_MAX_CHARS);
+        assert_eq!(
+            full_text(&store.history[0]).unwrap().len(),
+            ITEM_TEXT_MAX_CHARS
+        );
+        store.history[0].kind = ItemKind::Image;
+        assert_eq!(full_text(&store.history[0]), Err(err::NO_TEXT.into()));
+    }
+
+    /// The panel sends `{ plain }`, or nothing.
+    #[test]
+    fn paste_text_options_read_as_the_panel_sends_them() {
+        let plain: PasteTextOptions = serde_json::from_str(r#"{"plain":true}"#).unwrap();
+        assert!(plain.plain);
+        let empty: PasteTextOptions = serde_json::from_str("{}").unwrap();
+        assert!(!empty.plain);
     }
 
     fn store_with_rows(texts: &[&str]) -> Store {

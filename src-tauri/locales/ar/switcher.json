@@ -1,0 +1,9 @@
+{
+  "switcher.position": "{place} من {total}",
+  "switcher.line": "الرفّ {n}، {position}",
+  "switcher.line_glimpse": "الرفّ {n}، {glimpse}، {position}",
+  "switcher.cancelled": "أُلغي المبدّل.",
+  "switcher.open.held": "مبدّل الرفوف. اضغط V للتنقّل، ثم أفلت المفاتيح للّصق.",
+  "switcher.open.sticky": "مبدّل الرفوف. اضغط رقم الرفّ أو V، ثم Return للّصق.",
+  "switcher.empty_rack": "الرفّ {n} فارغ."
+}

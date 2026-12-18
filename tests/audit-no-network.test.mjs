@@ -46,9 +46,24 @@ test('فحص ساكن: لا واجهات شبكة في شيفرة الواجهة
   const hits = [];
   for (const f of files) {
     const code = stripComments(readFileSync(f, 'utf8'));
-    for (const re of banned) if (re.test(code)) hits.push(`${path.relative(src, f)}: ${re}`);
+    for (const re of banned) {
+      // The one exception: i18n.js reads the app's own locale files, shipped
+      // beside it (the next test holds it to that).
+      if (path.relative(src, f) === path.join('js', 'i18n.js') && String(re) === String(/\bfetch\s*\(/u)) continue;
+      if (re.test(code)) hits.push(`${path.relative(src, f)}: ${re}`);
+    }
   }
   assert.deepEqual(hits, []);
+});
+
+test('فحص ساكن: i18n.js لا يجلب إلا ملفات اللغة المضمّنة بجواره', () => {
+  // macOS 12's WebKit has no JSON modules, so the catalogs are read with a
+  // same-origin fetch (CSP default-src 'self'): one call, its address built
+  // from the module's own URL under ../locales/, nothing else.
+  const code = stripComments(readFileSync(path.join(src, 'js', 'i18n.js'), 'utf8'));
+  assert.equal(code.match(/\bfetch\s*\(/gu)?.length, 1);
+  assert.match(code, /new URL\(`\.\.\/locales\/\$\{lang\}\/\$\{ns\}\.json`, import\.meta\.url\)/u);
+  assert.match(code, /fetch\(url\)/u);
 });
 
 test('فحص ساكن: لا موارد خارجية في HTML', () => {

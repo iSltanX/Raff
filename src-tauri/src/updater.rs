@@ -202,11 +202,11 @@ fn classify_check_error(err: &tauri_plugin_updater::Error) -> UpdateErrorKind {
 }
 
 fn message_for(kind: UpdateErrorKind) -> String {
-    match kind {
-        UpdateErrorKind::Network => "تعذّر الاتصال بمصدر التحديث. تحقّق من اتصال الإنترنت وحاول مجددًا.",
-        UpdateErrorKind::Invalid => "بيانات التحديث غير صالحة.",
-        UpdateErrorKind::Other => "تعذّر التحقق من التحديث.",
-    }
+    crate::i18n::t(match kind {
+        UpdateErrorKind::Network => "updater.error.network",
+        UpdateErrorKind::Invalid => "updater.error.invalid",
+        UpdateErrorKind::Other => "updater.error.other",
+    })
     .to_string()
 }
 
@@ -249,7 +249,7 @@ pub async fn check_for_update(
         let state = app.state::<UpdaterState>();
         let mut inner = state.lock();
         if !inner.machine.begin_check() {
-            return Err("هناك عملية تحديث جارية بالفعل.".into());
+            return Err(crate::i18n::t("updater.busy").into());
         }
         inner.pending = None; // a fresh check supersedes any prior result
     }
@@ -312,11 +312,11 @@ pub async fn download_and_install_update(
                 .pending
                 .clone()
                 .expect("pending is Some when begin_install returns Ok"),
-            StartInstall::Busy => return Err("هناك عملية تحديث جارية بالفعل.".into()),
+            StartInstall::Busy => return Err(crate::i18n::t("updater.busy").into()),
             StartInstall::AlreadyInstalled => {
-                return Err("التحديث مثبَّت بالفعل — أعد تشغيل رفّ لتطبيقه.".into())
+                return Err(crate::i18n::t("updater.already_installed").into())
             }
-            StartInstall::NoUpdate => return Err("لا يوجد تحديث جاهز — افحص التحديثات أولًا.".into()),
+            StartInstall::NoUpdate => return Err(crate::i18n::t("updater.nothing_ready").into()),
         }
     };
 
@@ -372,7 +372,7 @@ pub async fn download_and_install_update(
             inner.machine.end_install(false);
             drop(inner);
             eprintln!("raff: update install failed: {err}");
-            let message = "تعذّر تنزيل التحديث أو تثبيته. حاول مجددًا.".to_string();
+            let message = crate::i18n::t("updater.install_failed").to_string();
             let _ = app.emit(
                 "raff://update/error",
                 ErrorPayload {
@@ -397,7 +397,7 @@ pub async fn restart_to_update(window: tauri::WebviewWindow, app: AppHandle) -> 
         let state = app.state::<UpdaterState>();
         let inner = state.lock();
         if !inner.machine.can_restart() {
-            return Err("لا يوجد تحديث مثبَّت لإعادة التشغيل.".into());
+            return Err(crate::i18n::t("updater.nothing_installed").into());
         }
     }
     crate::relaunch(&app, true)
@@ -509,7 +509,7 @@ fn prepare_rollback(bundle: &Path) -> Option<(PathBuf, (String, String))> {
 /// Puts the clone back as `bundle`, moving aside whatever the install left.
 /// On failure the clone stays where it is, and the error says where.
 fn restore(bundle: &Path, rollback: &Path) -> Result<(), String> {
-    let kept = |err: std::io::Error| format!("{err}; رفّ's copy stays at {}", rollback.display());
+    let kept = |err: std::io::Error| format!("{err}; Raff's copy stays at {}", rollback.display());
     let name = bundle
         .file_name()
         .and_then(|n| n.to_str())
@@ -580,7 +580,7 @@ fn sweep_rollback_at(bundle: &Path) {
     };
     if std::fs::symlink_metadata(&rollback).is_ok() && !remove_owned(&rollback, &id) {
         eprintln!(
-            "raff: left {} in place: not a copy of this رفّ",
+            "raff: left {} in place: not a copy of this Raff",
             rollback.display()
         );
     }

@@ -1,4 +1,4 @@
-/* The welcome — a splash, then five calm steps in a 460×520 window (Figma
+/* The welcome — a splash, then four calm steps in a 460×520 window (Figma
    XCNmucSuAe007qWHnOXQpW «01 · الترحيب» 42:4060). Each step fits without
    scrolling; the footer never moves. Flat: tone and a 1px line. */
 
@@ -17,7 +17,7 @@ body {
   padding: var(--space-32) 0 0;
 }
 
-/* ─── Splash: the mark (the word «رفّ» itself) and its line — under the
+/* ─── Splash: the word, in the interface language, and its line — under the
    native title bar ──── */
 
 .splash {
@@ -42,22 +42,14 @@ body {
   pointer-events: none;
 }
 
-.mark {
-  position: relative;
-  display: block;
-  flex: none;
-}
-
-.mark .mark-base,
-.mark .mark-card {
-  position: absolute;
-  inset: 0;
-}
-
 .splash-mark {
-  /* 9 px a unit of the mark's 26 × 16.12 frame. */
-  width: 234px;
-  height: 145px;
+  height: 112px;
+}
+
+/* The two words have different proportions; these heights give them about the
+   same width. */
+:root[lang='en'] .splash-mark {
+  height: 65px;
 }
 
 .splash-tagline {
@@ -81,12 +73,6 @@ body {
 .figure {
   width: 96px;
   height: 96px;
-}
-
-.step-mark {
-  /* 4.5 px a unit of the mark's 26 × 16.12 frame. */
-  width: 117px;
-  height: 73px;
 }
 
 .title {
@@ -113,36 +99,148 @@ body {
   color: var(--ink);
 }
 
-/* Step 1 — the two layers, as the mark draws them. */
-.layers {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-12);
-  width: 100%;
-  margin-top: var(--space-8);
+/* Step 1 — the one question: three answers, and the language under them.
+   It must fit even when an answer could not be saved. */
+.consent {
+  gap: var(--space-8);
 }
 
-.layer {
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-12);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--bg-raised);
-  text-align: start;
-  font-size: var(--text-caption);
-  line-height: var(--line-tight);
+.consent .figure {
+  width: 72px;
+  height: 72px;
+}
+
+.consent .figure.is-hidden {
+  display: none;
+}
+
+.saving-line {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--success-ink);
+}
+
+.saving-line[hidden] {
+  display: none;
+}
+
+.language {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  margin-top: var(--space-4);
+  font-size: var(--text-small);
   color: var(--ink-2);
 }
 
-.layer strong {
-  font-size: var(--text-body);
-  line-height: var(--line-body);
-  color: var(--ink);
+.language-options {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-sunken);
 }
 
-.layer.is-recent strong {
+.language-option {
+  height: 24px;
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.language-option[aria-checked='true'] {
+  background: var(--accent-soft);
   color: var(--accent-ink);
+  font-weight: 700;
+}
+
+/* The trial — made-up rows and a page to paste them into. */
+.trial {
+  gap: var(--space-8);
+  justify-content: flex-start;
+}
+
+.trial-search {
+  width: 100%;
+  max-width: 388px;
+}
+
+.trial-list {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 388px;
+  min-height: 0;
+  flex: 1;
+  text-align: start;
+}
+
+.trial-section {
+  margin: 0;
+  padding: 0 var(--space-4);
+  font-size: var(--text-caption);
+  font-weight: 700;
+  color: var(--ink-3);
+}
+
+.trial-item {
+  min-width: 0;
+  padding: var(--space-4) var(--space-12);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  font-size: var(--text-small);
+  line-height: var(--line-body);
+  color: var(--ink);
+  text-align: start;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.trial-item span {
+  unicode-bidi: isolate;
+}
+
+.trial-item:hover {
+  background: var(--bg-hover);
+}
+
+.trial-none {
+  margin: 0;
+  flex: 1;
+  font-size: var(--text-small);
+  color: var(--ink-3);
+}
+
+.trial-page {
+  width: 100%;
+  max-width: 388px;
+  min-height: 40px;
+  padding: var(--space-8) var(--space-12);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  font-size: var(--text-small);
+  line-height: var(--line-body);
+  text-align: start;
+}
+
+.trial-hint {
+  color: var(--ink-3);
+}
+
+.choices.is-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0;
+}
+
+.choices.is-row .btn {
+  width: auto;
 }
 
 /* Step 2 — the way in. Keycaps read ⇧⌘V left to right even in RTL. */
@@ -186,16 +284,16 @@ body {
 
 .legend-glyph {
   order: 2;
-  /* The menu-bar glyph at 1.5×: «الطائر الحائم», 20 × 16 pt. */
-  width: 30px;
-  height: 24px;
+  /* The menu-bar glyph at 1.5×: «المستندة», 18 × 18 pt. */
+  width: 27px;
+  height: 27px;
   flex: none;
   background: var(--ink);
   -webkit-mask: url('assets/brand/menubar.svg') center / contain no-repeat;
   mask: url('assets/brand/menubar.svg') center / contain no-repeat;
 }
 
-/* Step 3 — the decision is the way forward. */
+/* The answers, the way forward. */
 .choices {
   display: grid;
   gap: var(--space-8);
@@ -214,7 +312,7 @@ body {
   text-align: start;
 }
 
-/* Step 4 — optional permission. */
+/* Step 3 — optional permission. */
 .step-glyph {
   color: var(--accent-ink);
 }
@@ -243,7 +341,7 @@ body {
 }
 
 .steps li::before {
-  content: counter(step, arabic-indic) '. ';
+  content: counter(step) '. ';
   color: var(--ink-3);
 }
 
@@ -266,7 +364,7 @@ body {
   color: var(--ink-3);
 }
 
-/* Step 5 — what you chose, not a general promise. */
+/* Step 4 — what you chose, not a general promise. */
 .summary {
   display: grid;
   gap: var(--space-8);

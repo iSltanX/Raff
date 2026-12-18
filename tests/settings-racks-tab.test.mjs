@@ -106,6 +106,16 @@ function backend() {
               { name: 'Excel', bundleId: 'com.microsoft.Excel' },
               { name: 'Safari', bundleId: 'com.apple.Safari' },
             ]);
+          // Fix 1: the file is read and shown before anything is applied.
+          case 'inspect_backup':
+            return Promise.resolve({
+              chosen: true,
+              token: 'file',
+              pinned: 0,
+              newPinned: 0,
+              settings: nextImport.settings,
+              racksInFile: nextImport.racksInFile ?? true,
+            });
           case 'import_backup':
             return Promise.resolve(nextImport);
           case 'learning_summary':
@@ -183,10 +193,11 @@ test('settings: the «الرفوف» tab', async (t) => {
   const cards = () => [...byId('rack-list').querySelectorAll('.rack-card')];
 
   await t.test('«الرفوف» takes «التعلّم»’s place: still five tabs (ت١٠٨)', () => {
-    const tabs = [...doc.querySelectorAll('#settings-tabs [role="tab"]')];
+    // «التحويلات» (3.5) comes after «الرفوف», before «حول».
+    const tabs = [...doc.querySelectorAll('#settings-tabs [role="tab"]')].filter((tab) => !tab.hidden);
     assert.deepEqual(
       tabs.map((tab) => tab.textContent.trim()),
-      ['عام', 'الالتقاط', 'الخصوصية', 'الرفوف', 'حول']
+      ['عام', 'الالتقاط', 'الخصوصية', 'الرفوف', 'التحويلات', 'حول']
     );
     const tab = byId('settings-tab-racks');
     assert.equal(tab.getAttribute('aria-controls'), 'settings-panel-racks');
@@ -232,7 +243,7 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.equal(cards().length, 3);
     assert.deepEqual(
       cards().map((card) => card.querySelector('.rack-title').textContent.trim()),
-      ['الرفّ ١', 'الرفّ ٢', 'الرفّ ٣']
+      ['الرفّ 1', 'الرفّ 2', 'الرفّ 3']
     );
     assert.equal(byId('rack-1-paste').textContent, '⌃⌥1');
     assert.equal(byId('rack-1-copy').textContent, '⌃⌥⇧1');
@@ -283,7 +294,7 @@ test('settings: the «الرفوف» tab', async (t) => {
     const asked = fake.of('check_hotkey').at(-1).args;
     assert.deepEqual(asked, { accel: 'ctrl+alt+2', target: { kind: 'paste', n: 1 } });
     assert.equal(saves().length, before, 'nothing saved');
-    assert.match(byId('rack-1-status').textContent, /«الصق من الرفّ ٢»/u);
+    assert.match(byId('rack-1-status').textContent, /«الصق من الرفّ 2»/u);
     assert.ok(byId('rack-1-status').classList.contains('error'));
 
     fake.answerChecks(({ accel }) => [{ kind: 'duplicate', accel, with: { kind: 'panel' } }]);
@@ -428,13 +439,13 @@ test('settings: the «الرفوف» tab', async (t) => {
     const select = byId('racks-count');
     assert.equal(select.options.length, 9);
     assert.equal(select.options[0].textContent, 'رفّ واحد');
-    assert.equal(select.options[4].textContent, '٥ رفوف');
+    assert.equal(select.options[4].textContent, '5 رفوف');
     select.value = '5';
     select.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
     await flush();
     assert.deepEqual(saves().at(-1), { racks: { count: 5 } });
     assert.equal(cards().length, 5);
-    assert.equal(cards()[4].querySelector('.rack-title').textContent.trim(), 'الرفّ ٥');
+    assert.equal(cards()[4].querySelector('.rack-title').textContent.trim(), 'الرفّ 5');
   });
 
   await t.test('«الرفوف» off: the cards go, the switch and the count stay', async () => {
@@ -474,6 +485,10 @@ test('settings: the «الرفوف» tab', async (t) => {
     );
     const before = saves().length;
     await click('import-backup');
+    // The racks' settings are never chosen for the user.
+    assert.equal(byId('import-racks').getAttribute('aria-checked'), 'false');
+    await click('import-racks');
+    await click('import-accept');
     fake.refuseSaves(() => null);
     const sent = saves().slice(before);
     assert.deepEqual(sent[0], { racks: { restoreClipboard: true } }, 'the preferences first');
@@ -490,8 +505,8 @@ test('settings: the «الرفوف» tab', async (t) => {
     assert.deepEqual(now[0], shortcuts[0]);
     assert.deepEqual(now[1], here.racks.shortcuts[1]);
     assert.deepEqual(now[3], shortcuts[3]);
-    assert.match(byId('backup-status').textContent, /الرفّ ٢/u, 'the refused one is named');
-    assert.doesNotMatch(byId('backup-status').textContent, /الرفّ ١|الرفّ ٤/u);
+    assert.match(byId('backup-status').textContent, /الرفّ 2/u, 'the refused one is named');
+    assert.doesNotMatch(byId('backup-status').textContent, /الرفّ 1|الرفّ 4/u);
   });
 
   // ت١٤٣(٤): a file with fewer racks empties those past its count, and the
@@ -506,11 +521,22 @@ test('settings: the «الرفوف» tab', async (t) => {
       settings: { ...here, racks: { ...here.racks, count: 2 } },
       racksInFile: true,
     });
+    const before = saves().length;
     await click('import-backup');
+    await click('import-racks');
+    await click('import-accept');
+    // Fix 1: a separate confirmation names the racks it would empty.
+    assert.equal(byId('import-racks-overlay').hidden, false);
+    assert.equal(
+      byId('import-racks-text').textContent,
+      'سيقل عدد الرفوف من 5 إلى 2. تطبيق هذا التغيير يفرغ الرفوف 3 و4 و5.'
+    );
+    assert.equal(saves().length, before, 'nothing saved before it is confirmed');
+    await click('import-racks-empty');
     assert.deepEqual(saves().at(-1), { racks: { count: 2 } });
     assert.match(
       byId('backup-status').textContent,
-      /وطُبّقت تفضيلاته.*وعدد الرفوف في الملف ٢، فأُفرغت الرفوف من ٣ إلى ٥\./u
+      /وطُبّقت إعدادات رفوفه\. وعدد الرفوف في الملف 2، فأُفرغت الرفوف من 3 إلى 5\./u
     );
   });
 

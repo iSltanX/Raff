@@ -1,0 +1,78 @@
+/* «سياسة كل تطبيق» (4.1) in Settings › الخصوصية: each app with its three
+   choices, and what «راجع ما حُفظ» found. Loaded by
+   `js/privacy/policies-ui.js`. Tokens only (tokens.css). */
+
+.policy-region {
+  padding: var(--space-8) var(--space-16);
+}
+
+.policy-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.policy-row {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-8) 0;
+}
+
+.policy-row + .policy-row {
+  border-top: 1px solid var(--line);
+}
+
+.policy-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.policy-head .row-label {
+  flex: 1;
+}
+
+.policy-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+}
+
+.policy-capture {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--text-small);
+}
+
+.policy-controls .select-wrap {
+  min-width: 10em;
+}
+
+.policy-days {
+  width: 5.5em;
+}
+
+.policy-note,
+.policy-empty {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--line-body);
+  color: var(--ink-3);
+}
+
+.policy-saved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+}
+
+.policy-saved .label-sub {
+  flex: 1;
+}

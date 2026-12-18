@@ -163,7 +163,7 @@ test('a rate limit counts down instead of offering a retry that cannot work', as
   assert.equal(el('result-problem').dataset.tone, 'warning');
   assert.ok(!visible('retry'), 'no button that cannot work while the wait runs');
   assert.deepEqual(footerIds(), ['cancel', 'back'], 'editing is what can be done meanwhile');
-  assert.match(el('result-problem-text').textContent, /بعد ١٠ دقائق/u, 'the wait is in the sentence, with the count agreeing');
+  assert.match(el('result-problem-text').textContent, /بعد 10 دقائق/u, 'the wait is in the sentence, with the count agreeing');
   assert.equal(doc.activeElement, el('result-problem-title'), 'focus moves to what just appeared');
 });
 

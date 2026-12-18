@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <title>مرحبًا بك في رفّ</title>
+  <title>Raff</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="controls.css" />
@@ -12,92 +12,105 @@
   <!-- The overlay title bar's strip, where macOS would let the window be dragged. -->
   <div class="title-drag" data-tauri-drag-region aria-hidden="true"></div>
   <!-- Figma XCNmucSuAe007qWHnOXQpW «01 · الترحيب» 42:4060. A splash, then
-       five steps, each fitting the 460×520 window. Nothing here closes by
-       itself: the capture answer and the optional permission are separate,
-       and only «إنهاء»/«افتح رفّ الآن» end it. -->
+       four steps, each fitting the 460×520 window, and a trial beside the
+       first. Nothing here closes by itself. Nothing is saved until «ابدأ
+       الحفظ» (consent.rs). The words are in locales/*/windows.json. -->
   <main class="firstrun" id="firstrun">
     <!-- A curtain over step 1, not a step: it lifts by itself after
          data-duration ms, or at once on any key or click. -->
     <div class="splash" id="splash" data-duration="1400" aria-hidden="true">
-      <span class="mark splash-mark"><span class="mark-base"></span><span class="mark-card"></span></span>
-      <span class="splash-tagline">كل ما نسخته، على رفٍّ قريب.</span>
+      <span class="wordmark splash-mark" aria-hidden="true">
+        <svg class="wordmark-ar" viewBox="1 1 454 283.62"><path class="mark-base" d="M418.77 57.35 H455 V197.06 C455 242.58 418.43 284.62 367 284.62 V249 C395.92 249 418.77 226.55 418.77 197.06 Z M1 93.2 H37.32 V113.15 C37.32 141.82 61.54 165 89.1 165 H234.56 C228.05 154.38 224.28 141.85 224.28 129.1 C224.28 90.45 255.79 57.35 296.5 57.35 H367.28 V200.78 H89.1 C42.47 200.78 1 161.63 1 113.15 Z M296.5 93.2 C276.07 93.2 260.3 109.91 260.3 129.1 C260.3 148.33 276 165 296.5 165 H331 V93.2 Z M278.5 1 H314.58 V37.25 H278.5 Z"/><path class="mark-card" d="M88.19 93.55 H106.8 V118.9 C106.8 126.62 110.36 130.04 115.3 130.04 C120.49 130.04 123.9 126.59 123.9 118.9 V102.95 H142.31 V118.9 C142.31 126.59 145.79 130.04 150.98 130.04 C155.92 130.04 159.52 126.62 159.52 118.9 V93.55 H178.16 V118.9 C178.16 136.54 169.67 147.45 151.7 147.45 C143.75 147.45 137.07 144.68 133.25 139.35 C129.24 144.68 122.65 147.45 114.75 147.45 C96.73 147.45 88.19 136.22 88.19 118.9 Z"/></svg>
+        <svg class="wordmark-en" viewBox="1 1 479.37 173.46"><path d="M2.8 1.04 H73.5 C109.46 1.04 137.48 22.65 137.48 61.35 C137.48 86.51 124.31 105.86 105.7 114.25 L139.24 169.97 Q140.41 172 138.22 172 H102.38 Q101.03 172 100.22 170.64 L71.55 121.29 H35.97 V170.38 Q35.97 172 34.36 172 H2.69 Q1 172 1 170.32 V2.85 Q1 1.04 2.8 1.04 Z M35.97 33 V89.98 H73.5 C90.16 89.98 103 79.36 103 61.35 C103 44.48 90.99 33 73.5 33 Z M243.05 72.25 L245.03 59.96 Q245.21 58.65 246.61 58.65 H274.04 Q275.71 58.65 275.71 60.32 V170.36 Q275.71 172 274.04 172 H246.61 Q245.21 172 245.03 170.7 L243.05 158.35 C235.19 168.09 221.88 174.46 206.7 174.46 C173.8 174.46 150.38 148.43 150.38 115.15 C150.38 82.46 172.91 55.9 206.7 55.9 C221.25 55.9 234.31 60.99 243.05 72.25 Z M213.07 85.46 C196.82 85.46 183.92 98.12 183.92 115.15 C183.92 132.41 196.51 145 213.07 145 C229.56 145 242.2 133 242.2 115.15 C242.2 97.78 229.51 85.46 213.07 85.46 Z M313.2 61.36 V55.8 C313.2 18.53 335.87 1 364.1 1 C371.26 1 380.4 3.14 384.85 4.72 Q386.31 5.21 386.06 6.83 L382.02 32.24 Q381.82 33.72 380.66 33.4 C376.93 32.48 372.12 31.56 366.97 31.56 C355.81 31.56 347 39.19 347 53.4 V61.36 H376.35 Q377.9 61.36 377.9 62.9 V89.55 Q377.9 91.08 376.35 91.08 H347 V170.65 Q347 172 345.61 172 H314.57 Q313.2 172 313.2 170.65 V91.08 H295.77 Q294.2 91.08 294.2 89.55 V62.9 Q294.2 61.36 295.77 61.36 Z M407.47 61.36 V55.8 C407.47 18.53 430.14 1 458.37 1 C465.53 1 474.67 3.14 479.12 4.72 Q480.58 5.21 480.33 6.83 L476.29 32.24 Q476.09 33.72 474.93 33.4 C471.2 32.48 466.39 31.56 461.24 31.56 C450.08 31.56 441.27 39.19 441.27 53.4 V61.36 H470.62 Q472.17 61.36 472.17 62.9 V89.55 Q472.17 91.08 470.62 91.08 H441.27 V170.65 Q441.27 172 439.88 172 H408.84 Q407.47 172 407.47 170.65 V91.08 H390.04 Q388.47 91.08 388.47 89.55 V62.9 Q388.47 61.36 390.04 61.36 Z"/></svg>
+      </span>
+      <span class="splash-tagline" data-i18n="windows.app.tagline"></span>
     </div>
 
-    <section class="step" id="step-idea" data-step="1" aria-labelledby="idea-title">
-      <img class="figure" id="figure" src="assets/app-icon.png" width="96" height="96" alt="" aria-hidden="true" />
-      <h1 class="title" id="idea-title">رفّك القريب لكل ما نسخت</h1>
-      <p class="body-text">يحفظ رفّ ما تنسخه على جهازك، ويعيده إليك بضغطة من أي تطبيق.</p>
-      <div class="layers">
-        <div class="layer">
-          <strong>المثبّت</strong>
-          <span>ما تختار إبقاءه، لا يُحذف مهما طال السجل.</span>
+    <!-- The one question, first: whether رفّ may save what is copied. -->
+    <section class="step consent" id="step-idea" data-step="1" aria-labelledby="idea-title">
+      <img class="figure" id="figure" src="assets/app-icon.png" width="72" height="72" alt="" aria-hidden="true" />
+      <h1 class="title" id="idea-title" data-i18n="windows.firstrun.idea.title"></h1>
+      <p class="body-text" data-i18n="windows.firstrun.idea.body"></p>
+      <p class="privacy-line" data-i18n="windows.firstrun.idea.secrets"></p>
+      <div class="callout" data-tone="danger" id="capture-error" role="alert" hidden>
+        <span class="callout-icon" id="capture-error-icon" aria-hidden="true"></span>
+        <div class="callout-body">
+          <span class="callout-title" id="capture-error-title"></span>
+          <p class="callout-text" id="capture-error-text"></p>
         </div>
-        <div class="layer is-recent">
-          <strong>الأخير</strong>
-          <span>كل ما نسخته: نصوص وروابط وشفرات وصور.</span>
+      </div>
+      <p class="saving-line" id="saving-line" data-i18n="windows.firstrun.saving" hidden></p>
+      <div class="choices">
+        <button type="button" class="btn btn-primary" id="capture-accept" data-i18n="windows.firstrun.start"></button>
+        <button type="button" class="btn" id="try-samples" data-i18n="windows.firstrun.try"></button>
+        <button type="button" class="btn btn-quiet" id="capture-decline"></button>
+      </div>
+      <div class="language">
+        <span class="language-label" id="language-label" data-i18n="windows.firstrun.language"></span>
+        <div class="language-options" id="language-options" role="radiogroup" aria-labelledby="language-label">
+          <button type="button" class="language-option" role="radio" data-lang="ar" lang="ar" data-i18n="windows.firstrun.language.ar"></button>
+          <button type="button" class="language-option" role="radio" data-lang="en" lang="en" data-i18n="windows.firstrun.language.en"></button>
         </div>
+      </div>
+      <p class="finish-error" id="language-error" role="alert" data-i18n="windows.firstrun.language.failed" hidden></p>
+    </section>
+
+    <!-- «جرّب بأمثلة»: made-up rows held by this page alone. No command is
+         called, so neither the history nor the clipboard is touched. -->
+    <section class="step trial" id="step-trial" data-step="trial" aria-labelledby="trial-title" hidden>
+      <h2 class="title" id="trial-title" data-i18n="windows.firstrun.trial.title"></h2>
+      <p class="body-text" data-i18n="windows.firstrun.trial.note"></p>
+      <input type="search" class="text-input trial-search" id="trial-search" autocomplete="off" spellcheck="false" data-i18n-placeholder="windows.firstrun.trial.search" data-i18n-label="windows.firstrun.trial.search" />
+      <div class="trial-list scroll-pane" id="trial-list" data-i18n-label="windows.firstrun.trial.list" role="group"></div>
+      <p class="trial-none" id="trial-none" role="status" hidden data-i18n="windows.firstrun.trial.none"></p>
+      <div class="trial-page" id="trial-page" role="status" aria-live="polite">
+        <span class="trial-hint" id="trial-hint" data-i18n="windows.firstrun.trial.page"></span>
+        <span id="trial-pasted" dir="auto"></span>
+      </div>
+      <div class="choices is-row">
+        <button type="button" class="btn btn-quiet" id="trial-back" data-i18n="windows.firstrun.back"></button>
+        <button type="button" class="btn btn-primary" id="trial-accept" data-i18n="windows.firstrun.start"></button>
       </div>
     </section>
 
     <!-- رفّ has no Dock icon and no ⌘Tab entry, so the way in is taught
-         before any question. -->
+         before anything else. -->
     <section class="step" id="step-open" data-step="2" aria-labelledby="open-title" hidden>
-      <h2 class="title" id="open-title">افتحه من أي مكان</h2>
-      <div class="keys" dir="ltr" role="img" aria-label="الاختصار ⇧⌘V">
+      <h2 class="title" id="open-title" data-i18n="windows.firstrun.open.title"></h2>
+      <div class="keys" dir="ltr" role="img" data-i18n-label="windows.firstrun.open.shortcut">
         <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd>
       </div>
-      <p class="body-text">يفتح اللوحة فوق ما تعمل عليه. يمكنك تغييره من الإعدادات.</p>
+      <p class="body-text" data-i18n="windows.firstrun.open.body"></p>
       <div class="legend">
         <span class="legend-glyph" aria-hidden="true"></span>
         <ul>
-          <li>نقرة على الرمز في شريط القوائم: اللوحة</li>
-          <li>نقرة يمنى: القائمة والإيقاف المؤقت</li>
-          <li class="is-quiet">تتبدّل الشدّة في الرمز حين يتوقف الحفظ</li>
+          <li data-i18n="windows.firstrun.open.click"></li>
+          <li data-i18n="windows.firstrun.open.right_click"></li>
+          <li class="is-quiet" data-i18n="windows.firstrun.open.quiet"></li>
         </ul>
       </div>
     </section>
 
-    <!-- The monitor already runs and capture defaults to on (kept at Gate 1);
-         saying so, and offering the other answer, is what makes it a decision. -->
-    <section class="step capture-consent" id="capture-consent" data-step="3" aria-labelledby="capture-consent-title" hidden>
-      <span class="mark step-mark" aria-hidden="true"><span class="mark-base"></span><span class="mark-card"></span></span>
-      <h2 class="title" id="capture-consent-title">يلتقط رفّ ما تنسخه الآن</h2>
-      <p class="body-text">
-        كل ما تنسخه يُحفظ على جهازك وحده، ويُتجاهل تلقائيًا ما تعلّمه مديرات كلمات
-        المرور والتطبيقات بأنه سرّي أو مؤقت. أبقِه يعمل أو أوقفه؛ وتغيّر رأيك من
-        الإعدادات متى شئت.
-      </p>
-      <div class="callout" data-tone="danger" id="capture-error" role="alert" hidden>
-        <span class="callout-icon" id="capture-error-icon" aria-hidden="true"></span>
-        <div class="callout-body">
-          <span class="callout-title">لم يتوقف الالتقاط</span>
-          <p class="callout-text">لم يُحفظ قرارك، ورفّ ما زال يلتقط ما تنسخه. حاول مرة أخرى، أو أوقفه من الإعدادات.</p>
-        </div>
-      </div>
-      <div class="choices">
-        <button class="btn btn-primary" id="capture-accept">أبقِه يعمل</button>
-        <button class="btn" id="capture-decline">أوقفه</button>
-      </div>
-    </section>
-
-    <section class="step permission" id="step-permission" data-step="4" aria-labelledby="permission-title" hidden>
+    <section class="step permission" id="step-permission" data-step="3" aria-labelledby="permission-title" hidden>
       <span class="step-glyph" id="permission-glyph" aria-hidden="true"></span>
-      <h2 class="title" id="permission-title">اللصق التلقائي — اختياري</h2>
+      <h2 class="title" id="permission-title" data-i18n="windows.firstrun.permission.title"></h2>
       <p class="body-text">
-        بإذن <strong>تسهيل الوصول</strong> يلصق رفّ العنصر في التطبيق الذي كنت فيه.
-        بدونه يبقى كل شيء يعمل: يُنسخ العنصر وتلصقه أنت بـ <bdi>⌘V</bdi>.
+        <span data-i18n="windows.firstrun.permission.before"></span>
+        <strong data-i18n="windows.firstrun.permission.name"></strong>
+        <span data-i18n="windows.firstrun.permission.after"></span>
+        <bdi>⌘V</bdi>.
       </p>
       <div class="callout" data-tone="success" id="permission-granted" hidden>
         <span class="callout-icon" id="permission-granted-icon" aria-hidden="true"></span>
         <div class="callout-body">
-          <span class="callout-title" id="permission-granted-title">الإذن ممنوح</span>
-          <p class="callout-text">سيلصق رفّ نيابةً عنك.</p>
+          <span class="callout-title" id="permission-granted-title" data-i18n="windows.firstrun.permission.granted"></span>
+          <p class="callout-text" data-i18n="windows.firstrun.permission.will_paste"></p>
         </div>
       </div>
       <ol class="steps" id="permission-steps">
-        <li>افتح إعدادات النظام</li>
-        <li>الخصوصية والأمن › تسهيل الوصول</li>
-        <li>فعّل رفّ في القائمة</li>
+        <li data-i18n="windows.firstrun.permission.step1"></li>
+        <li data-i18n="windows.firstrun.permission.step2"></li>
+        <li data-i18n="windows.firstrun.permission.step3"></li>
       </ol>
       <div
         class="permission-status"
@@ -108,35 +121,38 @@
         hidden
       >
         <span id="permission-status-text"></span>
-        <button type="button" class="btn" id="permission-retry" hidden>إعادة التحقق</button>
+        <button type="button" class="btn" id="permission-retry" data-i18n="windows.firstrun.permission.retry" hidden></button>
       </div>
-      <p class="privacy-line">هذا الإذن للصق فقط، لا لرصد نشاطك.</p>
+      <p class="privacy-line" data-i18n="windows.firstrun.permission.privacy"></p>
     </section>
 
-    <section class="step completion" id="completion" data-step="5" role="status" aria-live="polite" aria-atomic="true" hidden>
+    <section class="step completion" id="completion" data-step="4" role="status" aria-live="polite" aria-atomic="true" hidden>
       <img class="figure" src="assets/app-icon.png" width="96" height="96" alt="" aria-hidden="true" />
-      <h2 class="title">رفّ جاهز</h2>
+      <h2 class="title" data-i18n="windows.firstrun.ready.title"></h2>
       <p class="body-text" id="completion-text">
-        انسخ أي شيء، ثم افتح رفّ بـ <kbd>⇧⌘V</kbd> أو من رمزه في شريط القوائم أعلى الشاشة.
+        <span id="completion-before"></span>
+        <kbd dir="ltr">⇧⌘V</kbd>
+        <span id="completion-after"></span>
       </p>
       <ul class="summary" id="completion-summary"></ul>
-      <p class="finish-error" id="finish-error" role="alert" hidden>تعذّر إكمال الإعداد. حاول مرة أخرى.</p>
+      <p class="finish-error" id="finish-error" role="alert" data-i18n="windows.firstrun.ready.error" hidden></p>
     </section>
 
     <footer class="footer">
       <div class="progress" id="progress" aria-hidden="true">
-        <span></span><span></span><span></span><span></span><span></span>
+        <span></span><span></span><span></span><span></span>
       </div>
       <div class="actions">
-        <button class="btn btn-quiet" id="back" hidden>رجوع</button>
-        <button class="btn" id="later" hidden>تخطَّ</button>
-        <button class="btn btn-primary" id="open-settings" hidden>منح الإذن…</button>
-        <button class="btn" id="finish" hidden>إنهاء</button>
-        <button class="btn btn-primary" id="next">التالي</button>
-        <button class="btn btn-primary" id="open-raff" hidden>افتح رفّ الآن</button>
+        <button type="button" class="btn btn-quiet" id="back" data-i18n="windows.firstrun.back" hidden></button>
+        <button type="button" class="btn" id="later" data-i18n="windows.firstrun.skip" hidden></button>
+        <button type="button" class="btn btn-primary" id="open-settings" data-i18n="windows.firstrun.grant" hidden></button>
+        <button type="button" class="btn" id="finish" data-i18n="windows.firstrun.finish" hidden></button>
+        <button type="button" class="btn btn-primary" id="next" data-i18n="windows.firstrun.next" hidden></button>
+        <button type="button" class="btn btn-primary" id="open-raff" data-i18n="windows.firstrun.open_raff" hidden></button>
       </div>
     </footer>
   </main>
+  <script type="module" src="js/i18n.js"></script>
   <script type="module" src="js/firstrun.js"></script>
 </body>
 </html>

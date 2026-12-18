@@ -1,0 +1,397 @@
+/* «التجميعة» (3.1): several items picked in the list, the bar of what is
+   collected, the review before one paste, and in the preview the place a
+   search matched and the text selected in it. Tokens only (tokens.css). */
+
+/* ── Picked rows: a number at the row's start, the order they paste in. */
+.row.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.pick-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--space-4);
+  box-sizing: border-box;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--font-latin);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.row.is-card .pick-badge {
+  position: absolute;
+  inset-block-start: var(--space-4);
+  inset-inline-start: var(--space-4);
+  z-index: 1;
+}
+
+/* ── The bar, above the racks. */
+.compose-shelf {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--line);
+}
+
+.compose-shelf[hidden] {
+  display: none;
+}
+
+.compose-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.compose-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.compose-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 26px;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--line-input);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--ink);
+  font-size: var(--text-small);
+  cursor: default;
+}
+
+.compose-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.compose-btn:active:not(:disabled) {
+  background: var(--bg-pressed);
+}
+
+.compose-btn-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.compose-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.compose-btn .btn-keys {
+  color: inherit;
+  opacity: 0.75;
+  font-family: var(--font-latin);
+}
+
+.compose-chips {
+  display: flex;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.compose-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 180px;
+  height: 24px;
+  padding-inline: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  font-size: var(--text-caption);
+}
+
+/* A part of an item is drawn with a dashed edge: not the whole of it. */
+.compose-chip.is-fragment {
+  border-style: dashed;
+}
+
+.compose-num {
+  flex: none;
+  font-family: var(--font-latin);
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-ink);
+}
+
+.compose-chip-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+
+.compose-chip-remove,
+.compose-icon-btn {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.compose-chip-remove:hover,
+.compose-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.compose-icon-btn:disabled {
+  color: var(--ink-disabled);
+}
+
+/* The toasts rise above the bar too while it is there (as `.has-racks`). */
+.panel.has-compose .panel-feedback {
+  transform: translateY(calc(-1 * var(--compose-shelf-height, 0px)));
+}
+
+/* ── The review: over the whole panel, the list scrolls inside it. */
+.compose-review {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: stretch;
+  padding: var(--space-12);
+  background: var(--bg-overlay);
+}
+
+.compose-review[hidden] {
+  display: none;
+}
+
+.compose-review-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-height: 0;
+  padding: var(--space-16);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.compose-review-title {
+  margin: 0;
+  font-size: var(--text-title);
+  line-height: var(--line-title);
+}
+
+.compose-review-note {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--danger-ink);
+}
+
+.compose-review-list {
+  flex: 1 1 auto;
+  min-height: 64px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.compose-review-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.compose-review-entry-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.compose-review-entry-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  unicode-bidi: plaintext;
+}
+
+.compose-review-entry-source {
+  font-size: var(--text-caption);
+  color: var(--ink-3);
+}
+
+.compose-review-tools {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.compose-formats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-small);
+}
+
+.compose-formats-legend {
+  width: 100%;
+  padding: 0;
+  margin-bottom: var(--space-4);
+  color: var(--ink-2);
+}
+
+.compose-format {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.compose-separator {
+  flex: 1 1 120px;
+  min-width: 0;
+  height: 26px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.compose-review-out-label {
+  font-size: var(--text-caption);
+  color: var(--ink-3);
+}
+
+.compose-review-out {
+  flex: 0 1 auto;
+  max-height: 120px;
+  margin: 0;
+  padding: var(--space-8);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-sunken);
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+.compose-review-actions {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.compose-review :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* ── The preview: its text is for selecting (feature 14)... */
+.preview-text {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.preview-text:focus {
+  outline: none;
+}
+
+.preview-text:focus-visible {
+  border-radius: var(--radius-xs);
+  box-shadow: 0 0 0 2px var(--focus);
+}
+
+/* ...and the place a search matched in it (feature 13). */
+.preview-hit.is-current {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.preview-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  font-size: var(--text-small);
+}
+
+.preview-find[hidden] {
+  display: none;
+}
+
+.preview-find-position {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+
+.preview-find-step {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--ink);
+  cursor: default;
+}
+
+.preview-find-step:disabled {
+  color: var(--ink-disabled);
+}
+
+.preview-find-spacer {
+  flex: 1;
+}
+
+.preview-find-action {
+  height: 24px;
+  font-size: var(--text-caption);
+}
+
+.preview-find-source {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.preview-find-where {
+  margin-inline-end: var(--space-4);
+}
+
+.preview-find-context {
+  unicode-bidi: isolate;
+}
+
+.preview-compose-row[hidden] {
+  display: none;
+}

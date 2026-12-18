@@ -71,6 +71,9 @@ body {
 }
 
 .sw-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-heading);
   font-size: var(--text-small);
   font-weight: 700;
@@ -127,10 +130,14 @@ body {
   height: 36px;
   margin: 0;
   display: flex;
+  /* A window of one card is narrow: the keys take a second line there. */
+  flex-wrap: wrap;
+  align-content: center;
   align-items: center;
   justify-content: center;
-  gap: var(--space-4);
+  column-gap: var(--space-4);
   font-size: var(--text-caption);
+  line-height: var(--line-tight);
   color: var(--ink-2);
   white-space: nowrap;
 }

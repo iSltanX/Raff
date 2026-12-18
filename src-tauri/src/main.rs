@@ -6,12 +6,16 @@
 
 mod access;
 mod backup;
-mod bird;
+mod backup_crypto;
+mod capture_policy;
 mod chord;
+mod collect;
 mod commands;
+mod consent;
 mod diagnostics;
 mod hotkeys;
 mod hud;
+mod i18n;
 mod locked_rack;
 mod login_item;
 mod macos;
@@ -20,19 +24,25 @@ mod ocr;
 mod panel;
 mod paste;
 mod pb_snapshot;
+mod presentation;
 mod rack_disk;
 mod rack_locked;
+mod rack_queue;
 mod rack_session;
 mod rack_wipe;
 mod racks;
 mod report;
 mod report_image;
 mod secrets;
+mod snippet;
 mod startup_trace;
 mod storage;
 mod switcher;
+mod templates;
+mod transforms_store;
 mod tray;
 mod updater;
+mod usage;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
@@ -229,12 +239,17 @@ pub fn relaunch(app: &tauri::AppHandle, reopen_settings: bool) -> Result<(), Str
         // Dev mode has no packaged bundle for LaunchServices.
         return app
             .run_on_main_thread(move || handle.restart())
-            .map_err(|err| format!("تعذّر جدولة إعادة تشغيل Raff: {err}"));
+            .map_err(|err| relaunch_failed(&err));
     };
     // Do not exit unless the detached relauncher really exists.
     macos::spawn_relauncher(&bundle, std::process::id(), reopen_settings)?;
     app.run_on_main_thread(move || handle.exit(0))
-        .map_err(|err| format!("تعذّر جدولة إعادة تشغيل Raff: {err}"))
+        .map_err(|err| relaunch_failed(&err))
+}
+
+/// What a restart that could not be arranged says.
+pub fn relaunch_failed(err: &dyn std::fmt::Display) -> String {
+    i18n::tf("system.relaunch_failed", &[("error", err)])
 }
 
 /// Debug builds only: `RAFF_DATA_DIR` points the store somewhere else, so a
@@ -306,8 +321,23 @@ fn main() {
             commands::get_state,
             commands::get_settings,
             commands::search_items,
+            commands::find_in_item,
             commands::paste_item,
             commands::copy_item,
+            commands::get_item_text,
+            commands::paste_text,
+            commands::copy_text,
+            transforms_store::list_transforms,
+            transforms_store::save_transforms,
+            templates::list_templates,
+            templates::save_template,
+            templates::remove_template,
+            templates::template_sources,
+            presentation::presentation_state,
+            usage::get_usage,
+            usage::set_usage_section,
+            usage::dismiss_suggestion,
+            ocr::ocr_item,
             commands::toggle_pin,
             commands::reorder_pinned,
             commands::set_label,
@@ -317,6 +347,9 @@ fn main() {
             commands::clear_history,
             backup::export_backup,
             backup::import_backup,
+            backup::inspect_backup,
+            backup::unlock_backup,
+            backup::discard_backup,
             commands::clear_learning,
             commands::learning_summary,
             commands::update_settings,
@@ -333,6 +366,7 @@ fn main() {
             commands::request_accessibility,
             commands::open_accessibility_settings,
             commands::firstrun_done,
+            consent::answer_capture_consent,
             commands::list_running_apps,
             commands::resume_capture,
             commands::restart_app,
@@ -356,6 +390,18 @@ fn main() {
             racks::seal_onto_rack,
             racks::set_locked_confirm,
             rack_session::paste_from_rack,
+            rack_queue::get_queue,
+            rack_queue::get_queue_text,
+            rack_queue::edit_queue,
+            rack_queue::add_to_queue,
+            capture_policy::saved_from_app,
+            capture_policy::forget_from_app,
+            capture_policy::exclude_app,
+            capture_policy::undo_exclude_app,
+            collect::collect_start,
+            collect::collect_state,
+            collect::collect_cancel,
+            collect::collect_finish,
             hotkeys::check_hotkey,
             switcher::switcher_key,
         ])
@@ -381,6 +427,10 @@ fn main() {
                 // A report is forgotten with its window: the frozen payload, its
                 // key and the image never outlive what the user was looking at.
                 tauri::WindowEvent::Destroyed if window.label() == "report" => report::reset(),
+                // An opened backup goes, wiped, with the Settings that showed it (5.3).
+                tauri::WindowEvent::Destroyed if window.label() == "settings" => {
+                    backup::forget_pending()
+                }
                 // Closing the welcome is an answer too: it does not come back on
                 // every launch. «تم» marks it the same way, before closing.
                 tauri::WindowEvent::Destroyed if window.label() == "firstrun" => {
@@ -423,6 +473,8 @@ fn main() {
                 Some(rack_locked::system()),
             );
             startup_trace::mark("storage_loaded");
+            // Before the menu bar, a window or a notice says anything.
+            i18n::set_lang(store.settings.language);
             let shortcuts = hotkeys::wanted(&store.settings);
             let open_welcome = should_open_welcome(store.settings.first_run_shown);
             let capture_enabled = store.settings.capture_enabled;
@@ -444,6 +496,11 @@ fn main() {
                 racks,
             });
             app.manage(updater::UpdaterState::new());
+            // The custom transforms (3.5), in a file of their own.
+            app.manage(transforms_store::TransformsState::open(&data_dir));
+            // Templates and «الأكثر استخدامًا» (4.2), each in a file of its own.
+            app.manage(templates::TemplatesState::open(&data_dir));
+            app.manage(usage::UsageState::open(&data_dir));
             startup_trace::mark("state_managed");
 
             let handle = app.handle().clone();
@@ -454,10 +511,12 @@ fn main() {
             login_item::at_launch(&handle);
             startup_trace::mark("login_item_checked");
             panel::init(&handle)?;
+            // The panel is declared in tauri.conf.json, titled in Arabic.
+            i18n::retitle_windows(&handle);
             startup_trace::mark("panel_init_done");
             // So the icon is truthful from the first frame, not from whenever
-            // something first happens to ask: the bird starts in the state
-            // known at launch rather than flying to it.
+            // something first happens to ask: the glyph starts in the state
+            // known at launch.
             tray::note_permission(macos::ax_trusted());
             tray::note_capture_enabled(capture_enabled);
             tray::note_racks_enabled(racks_enabled);

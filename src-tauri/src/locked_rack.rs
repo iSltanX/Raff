@@ -45,8 +45,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 /// the app's name ("Raff is trying to …"), so each is a verbal noun phrase.
 /// One confirmation opens every locked rack until the session ends, hence
 /// the plural.
-pub const REASON_OPEN: &str = "فتح الرفوف المقفلة";
-pub const REASON_TURN_OFF: &str = "إيقاف طلب التأكيد قبل فتح الرفوف المقفلة";
+/// Each is a catalog key (i18n.rs): the bridge words it as the dialog opens.
+pub const REASON_OPEN: &str = "system.auth.open_locked";
+pub const REASON_TURN_OFF: &str = "system.auth.turn_off_confirm";
 
 /// Which key seals an item: the position of «اطلب التأكيد قبل الفتح».
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,7 +323,7 @@ pub trait Enclave: Send + Sync {
     /// `interactive == false`: a context that fails instead of asking.
     fn context(&self, interactive: bool) -> Self::Context;
     /// Asks the owner and waits for the answer. Never on the main thread.
-    fn confirm(&self, ctx: &Self::Context, reason: &str) -> Result<(), Error>;
+    fn confirm(&self, ctx: &Self::Context, reason: &'static str) -> Result<(), Error>;
     /// Ends what the context opened; a dialog it has up closes.
     fn invalidate(&self, ctx: &Self::Context);
 }
@@ -572,7 +573,7 @@ impl<E: Enclave> LockedRack<E> {
     /// `pending` is set before `ended` is read again, and `end_session` bumps
     /// `ended` before it reads `pending`: whichever comes second sees the
     /// other, so a lock never leaves a dialog up on the locked screen.
-    fn ask(&self, reason: &str, ended: u64) -> Result<E::Context, Error> {
+    fn ask(&self, reason: &'static str, ended: u64) -> Result<E::Context, Error> {
         let ctx = self.enclave.context(true);
         *lock(&self.pending) = Some(ctx.clone());
         let answer = if self.ended.load(Ordering::SeqCst) == ended {

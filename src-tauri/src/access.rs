@@ -18,6 +18,8 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // The shelf: only the panel shows it, reads it, pastes from it, changes it.
     ("get_state", &["panel"]),
     ("search_items", &["panel"]),
+    // «موضع المطابقة» (3.1): where a search matched inside one item.
+    ("find_in_item", &["panel"]),
     ("paste_item", &["panel"]),
     ("copy_item", &["panel"]),
     ("toggle_pin", &["panel"]),
@@ -30,6 +32,28 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("hide_panel", &["panel"]),
     ("panel_preview_side", &["panel"]),
     ("set_panel_preview", &["panel"]),
+    // The content commands (2.1): an item's whole text, and a worked-out text
+    // pasted or copied without entering history.
+    ("get_item_text", &["panel"]),
+    ("paste_text", &["panel"]),
+    ("copy_text", &["panel"]),
+    // The custom transforms (3.5): the panel runs them, Settings edits them.
+    ("list_transforms", &["panel", "settings"]),
+    ("save_transforms", &["settings"]),
+    // Templates (4.2): the panel makes, fills and pastes them.
+    ("list_templates", &["panel"]),
+    ("save_template", &["panel"]),
+    ("remove_template", &["panel"]),
+    ("template_sources", &["panel"]),
+    // «وضع العرض» (5.1): the windows that draw content ask how it stands —
+    // Settings too, for what the racks hold (integration of wave 5).
+    ("presentation_state", &["panel", "switcher", "settings"]),
+    // «الأكثر استخدامًا» (4.2): the panel shows it, Settings turns it on.
+    ("get_usage", &["panel", "settings"]),
+    ("set_usage_section", &["settings"]),
+    ("dismiss_suggestion", &["panel"]),
+    // «استخرج النص» (feature 09): one picture, read on request.
+    ("ocr_item", &["panel"]),
     // Preferences and what they reach.
     ("get_settings", &["settings", "firstrun", "about"]),
     ("update_settings", &["panel", "settings", "firstrun"]),
@@ -38,10 +62,15 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("clear_history", &["settings"]),
     ("export_backup", &["settings"]),
     ("import_backup", &["settings"]),
+    ("inspect_backup", &["settings"]),
+    // 5.3: an encrypted file, opened by its password, or forgotten.
+    ("unlock_backup", &["settings"]),
+    ("discard_backup", &["settings"]),
     ("clear_learning", &["settings"]),
     ("learning_summary", &["settings"]),
     ("list_running_apps", &["settings"]),
     ("firstrun_done", &["firstrun"]),
+    ("answer_capture_consent", &["firstrun"]),
     // Updates: anyone may ask whether there is one; only its window installs.
     ("check_for_update", &["settings", "about", "update"]),
     ("download_and_install_update", &["update"]),
@@ -68,6 +97,25 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     // الفتح» are in Settings alone.
     ("seal_onto_rack", &["settings"]),
     ("set_locked_confirm", &["settings"]),
+    // A queue's values, managed, and a batch split into one (3.2): the
+    // panel alone shows and changes them.
+    ("get_queue", &["panel"]),
+    ("get_queue_text", &["panel"]),
+    ("edit_queue", &["panel"]),
+    ("add_to_queue", &["panel"]),
+    // «سياسة كل تطبيق» (4.1): what is held from one app, reviewed and
+    // forgotten on request — from Settings, and from the panel's exclusion.
+    ("saved_from_app", &["panel", "settings"]),
+    ("forget_from_app", &["panel", "settings"]),
+    // «استبعد هذا التطبيق» from an item's preview (22), and its Undo, which
+    // takes back the panel's own last exclusion and nothing else.
+    ("exclude_app", &["panel"]),
+    ("undo_exclude_app", &["panel"]),
+    // «التجميع أثناء النسخ» (4.1): the panel starts, reviews and ends it.
+    ("collect_start", &["panel"]),
+    ("collect_state", &["panel"]),
+    ("collect_cancel", &["panel"]),
+    ("collect_finish", &["panel"]),
     ("check_hotkey", &["settings"]),
     // The racks' switcher (المرحلة ١٣): its keys, from its own page alone.
     ("switcher_key", &["switcher"]),
@@ -111,6 +159,7 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
         capture_enabled: _,
         respect_concealed,
         excluded_apps,
+        app_policies,
         learning_enabled,
         first_run_shown,
         appearance,
@@ -119,13 +168,17 @@ pub fn patch_allowed(label: &str, patch: &crate::storage::SettingsPatch) -> bool
         skip_secrets,
         ocr_enabled,
         racks,
+        language,
     } = patch;
+    // The welcome offers the language beside the capture question.
     label == "settings"
-        || (hotkey.is_none()
+        || ((language.is_none() || label == "firstrun")
+            && hotkey.is_none()
             && launch_at_login.is_none()
             && history_limit.is_none()
             && respect_concealed.is_none()
             && excluded_apps.is_none()
+            && app_policies.is_none()
             && learning_enabled.is_none()
             && first_run_shown.is_none()
             && appearance.is_none()
@@ -219,8 +272,9 @@ mod tests {
 
     /// The body of `fn name` in whichever source file defines it.
     fn body_of(name: &str) -> &'static str {
-        const SOURCES: [&str; 8] = [
+        const SOURCES: [&str; 17] = [
             include_str!("commands.rs"),
+            include_str!("transforms_store.rs"),
             include_str!("report.rs"),
             include_str!("updater.rs"),
             include_str!("backup.rs"),
@@ -228,6 +282,14 @@ mod tests {
             include_str!("hotkeys.rs"),
             include_str!("rack_session.rs"),
             include_str!("switcher.rs"),
+            include_str!("consent.rs"),
+            include_str!("rack_queue.rs"),
+            include_str!("ocr.rs"),
+            include_str!("capture_policy.rs"),
+            include_str!("collect.rs"),
+            include_str!("templates.rs"),
+            include_str!("usage.rs"),
+            include_str!("presentation.rs"),
         ];
         let header = format!("fn {name}(");
         for src in SOURCES {

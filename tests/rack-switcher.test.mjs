@@ -37,7 +37,7 @@ test('it opens with nothing chosen, a card for each rack in use', async () => {
   assert.ok(cards.every((c) => c.getAttribute('aria-selected') === 'false'), 'nothing chosen');
   assert.equal(root.querySelector('#sw-cards').getAttribute('aria-activedescendant'), null);
   assert.equal(root.style.getPropertyValue('--cols'), '4');
-  assert.equal(cards[0].querySelector('.sw-name').textContent, 'الرفّ ١');
+  assert.equal(cards[0].querySelector('.sw-name').textContent, 'الرفّ 1');
   assert.equal(cards[0].querySelector('kbd').textContent, '1', 'the key stays Latin');
   assert.equal(cards[0].querySelector('.sw-text').textContent, 'رقم الحوالة');
   assert.equal(cards[0].querySelector('.sw-source').textContent, 'Notes');
@@ -56,7 +56,7 @@ test('the empty rack is dashed, disabled and says so; a picture says it is one',
 test('a queue says how many it holds, a temporary rack that it is one', async () => {
   const { root, render, kindLabel } = await page();
   render(root, { open: true, mode: 'held', chosen: null, racks: RACKS });
-  assert.equal(root.querySelector('#sw-2 .sw-kind').textContent, 'طابور ٣');
+  assert.equal(root.querySelector('#sw-2 .sw-kind').textContent, 'طابور 3');
   assert.equal(root.querySelector('#sw-4 .sw-kind').textContent, 'مؤقت');
   assert.equal(root.querySelector('#sw-1 .sw-kind'), null);
   assert.equal(kindLabel({ kind: 'queue', queued: 0 }), 'طابور');

@@ -25,9 +25,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_nspanel::{ManagerExt, WebviewWindowExt};
 
-use crate::bird::Cue;
+use crate::i18n::{t, tf};
 use crate::macos;
-use crate::rack_session::{arabic_count, arabic_number, Event, Why};
+use crate::rack_session::{Event, Why};
+use crate::tray::Cue;
 
 pub const HUD_LABEL: &str = "hud";
 const WIDTH: f64 = 300.0;
@@ -75,7 +76,7 @@ impl HudMessage {
         if name_only || self.detail.is_empty() {
             self.title.clone()
         } else if self.detail == crate::racks::LOCKED_GLIMPSE {
-            format!("{}: {}", self.title, crate::racks::LOCKED_SAID)
+            format!("{}: {}", self.title, crate::racks::locked_said())
         } else {
             format!("{}: {}", self.title, self.detail)
         }
@@ -84,18 +85,36 @@ impl HudMessage {
 
 /// The HUD's words for a rack event, or `None` for one it does not show.
 pub fn message(event: &Event) -> Option<HudMessage> {
+    message_as(event, &Named::default())
+}
+
+/// What the HUD knows of a rack beyond the event (3.2): what it is called,
+/// and a repeating queue's place after the paste.
+#[derive(Default)]
+pub struct Named {
+    /// «2 · الردود»; the number alone when empty.
+    pub label: String,
+    /// «1 من 3»: the value just pasted, and how many the queue repeats.
+    pub round: Option<(usize, usize)>,
+}
+
+/// `message`, with the rack called by its name.
+pub fn message_as(event: &Event, named: &Named) -> Option<HudMessage> {
+    let label = |n: &u8| {
+        if named.label.is_empty() {
+            n.to_string()
+        } else {
+            named.label.clone()
+        }
+    };
     match event {
         Event::Copied { n, glimpse, left } => Some(HudMessage {
             tone: "ok",
             action: "copy",
             rack: *n,
             title: match left {
-                Some(count) => format!(
-                    "على الرفّ {}، وفيه {}",
-                    arabic_number(*n),
-                    arabic_count(*count)
-                ),
-                None => format!("على الرفّ {}", arabic_number(*n)),
+                Some(count) => tf("hud.copied_count", &[("n", &label(n)), ("count", count)]),
+                None => tf("hud.copied", &[("n", &label(n))]),
             },
             detail: glimpse.clone(),
         }),
@@ -103,13 +122,16 @@ pub fn message(event: &Event) -> Option<HudMessage> {
             tone: "ok",
             action: "paste",
             rack: *n,
-            title: match left {
-                Some(count) => format!(
-                    "من الرفّ {}، بقي {}",
-                    arabic_number(*n),
-                    arabic_count(*count)
+            title: match (named.round, left) {
+                // A repeating queue: its place and its mark, never «بقي».
+                (Some((place, total)), _) => tf(
+                    "racks.loop.pasted",
+                    &[("n", &label(n)), ("place", &place), ("total", &total)],
                 ),
-                None => format!("من الرفّ {}", arabic_number(*n)),
+                (None, Some(count)) => {
+                    tf("hud.pasted_count", &[("n", &label(n)), ("count", count)])
+                }
+                (None, None) => tf("hud.pasted", &[("n", &label(n))]),
             },
             detail: glimpse.clone(),
         }),
@@ -121,11 +143,29 @@ pub fn message(event: &Event) -> Option<HudMessage> {
             },
             action: if *paste { "paste" } else { "copy" },
             rack: *n,
-            title: why.say(),
+            title: why.say_as(&|m| if m == *n { label(&m) } else { m.to_string() }),
             detail: String::new(),
         }),
         Event::PanelKey { .. } => None,
     }
+}
+
+/// What goes to the HUD and VoiceOver: while presenting (5.1) the rack is its
+/// number, and the content is not sent at all.
+pub(crate) fn message_for(event: &Event, named: Named, presenting: bool) -> Option<HudMessage> {
+    let named = Named {
+        label: if presenting {
+            String::new()
+        } else {
+            named.label
+        },
+        round: named.round,
+    };
+    let mut message = message_as(event, &named)?;
+    if presenting {
+        message.detail = crate::presentation::redact(&message.detail);
+    }
+    Some(message)
 }
 
 /// Where a rack event goes: the HUD and VoiceOver, the glyph's tooth, and the
@@ -160,7 +200,24 @@ pub fn on_rack_event(app: &AppHandle, event: Event) {
             return;
         }
     }
-    if let Some(message) = message(&event) {
+    let named = {
+        let state = app.state::<crate::AppState>();
+        let n = match &event {
+            Event::Copied { n, .. } | Event::Pasted { n, .. } | Event::Failed { n, .. } => *n,
+            Event::PanelKey { n, .. } => *n,
+        };
+        // A repeating queue's place has moved on: the value just pasted is
+        // the one before it.
+        let round = matches!(event, Event::Pasted { .. })
+            .then(|| state.racks.loop_place(n))
+            .flatten()
+            .map(|(next, total)| ((next + total - 2) % total + 1, total));
+        Named {
+            label: state.racks.label(n),
+            round,
+        }
+    };
+    if let Some(message) = message_for(&event, named, crate::presentation::active()) {
         let name_only = {
             let state = app.state::<crate::AppState>();
             let on = crate::lock_store(&state.store)
@@ -177,7 +234,7 @@ pub fn on_rack_event(app: &AppHandle, event: Event) {
 /// Makes the HUD's window, hidden, once at launch.
 pub fn init(app: &AppHandle) {
     let built = WebviewWindowBuilder::new(app, HUD_LABEL, WebviewUrl::App("hud.html".into()))
-        .title("رفّ")
+        .title(crate::i18n::window_title(HUD_LABEL))
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .maximizable(false)
@@ -265,12 +322,13 @@ pub fn chord_prompt_message(paste: bool) -> HudMessage {
         tone: "ok",
         action: if paste { "paste" } else { "copy" },
         rack: 0,
-        title: if paste {
-            "الصق من رفّ: اختر رقمه".into()
+        title: t(if paste {
+            "hud.chord.paste"
         } else {
-            "انسخ إلى رفّ: اختر رقمه".into()
-        },
-        detail: "اضغط رقم الرفّ، أو Esc للإلغاء.".into(),
+            "hud.chord.copy"
+        })
+        .into(),
+        detail: t("hud.chord.hint").into(),
     }
 }
 
@@ -298,7 +356,7 @@ pub fn chord_failed(app: &AppHandle) {
         tone: "danger",
         action: "paste",
         rack: 0,
-        title: "تعذّر بدء الوتر. استعمل اختصار الرفّ، أو قائمة رفّ.".into(),
+        title: t("hud.chord.failed").into(),
         detail: String::new(),
     };
     macos::announce(&message.title, true);
@@ -311,7 +369,7 @@ pub fn racks_empty(app: &AppHandle) {
         tone: "warning",
         action: "paste",
         rack: 0,
-        title: "الرفوف فارغة. انسخ إلى رفّ أولًا، ثم افتح المبدّل.".into(),
+        title: t("hud.racks_empty").into(),
         detail: String::new(),
     };
     macos::announce(&message.title, false);
@@ -329,6 +387,11 @@ fn present(app: &AppHandle) {
     }
     panel.set_alpha_value(1.0);
     panel.order_front_regardless();
+}
+
+/// Takes down whatever is on show (presentation mode turned on). Main thread.
+pub fn clear(app: &AppHandle) {
+    conceal(app, SHOWING.load(Ordering::SeqCst));
 }
 
 /// Hides message `id`, on the main thread — unless a newer one came since —
@@ -409,19 +472,19 @@ mod tests {
             left: None,
         })
         .unwrap();
-        assert_eq!(m.title, "على الرفّ ٢");
+        assert_eq!(m.title, "على الرفّ 2");
         assert_eq!(m.detail, "مرحبًا");
         assert_eq!(m.tone, "ok");
         assert_eq!(m.duration(), SHOWN_OK);
-        assert_eq!(m.spoken(false), "على الرفّ ٢: مرحبًا");
-        assert_eq!(m.spoken(true), "على الرفّ ٢", "the name alone, when asked");
+        assert_eq!(m.spoken(false), "على الرفّ 2: مرحبًا");
+        assert_eq!(m.spoken(true), "على الرفّ 2", "the name alone, when asked");
         let p = message(&Event::Pasted {
             n: 3,
             glimpse: "x".into(),
             left: None,
         })
         .unwrap();
-        assert_eq!(p.title, "من الرفّ ٣");
+        assert_eq!(p.title, "من الرفّ 3");
         assert_eq!(p.action, "paste");
     }
 
@@ -436,8 +499,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(m.detail, "••••");
-        assert_eq!(m.spoken(false), "من الرفّ ١: رفّ مقفل");
-        assert_eq!(m.spoken(true), "من الرفّ ١");
+        assert_eq!(m.spoken(false), "من الرفّ 1: رفّ مقفل");
+        assert_eq!(m.spoken(true), "من الرفّ 1");
     }
 
     #[test]
@@ -449,9 +512,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(m.tone, "danger");
-        assert_eq!(m.title, "الرفّ ٢ فارغ.");
+        assert_eq!(m.title, "الرفّ 2 فارغ.");
         assert_eq!(m.duration(), SHOWN_LONG);
-        assert_eq!(m.spoken(false), "الرفّ ٢ فارغ.", "the reason alone");
+        assert_eq!(m.spoken(false), "الرفّ 2 فارغ.", "the reason alone");
         let w = message(&Event::Failed {
             paste: false,
             n: 1,
@@ -489,5 +552,47 @@ mod tests {
         assert!(production.contains("set_style_mask(NON_ACTIVATING)"));
         assert!(!production.contains("make_key"));
         assert!(!production.contains(".show()"));
+    }
+
+    /// A rack is called by its name (3.2), and a repeating queue says its
+    /// place and its mark, never how many are left.
+    #[test]
+    fn a_named_rack_and_a_repeating_queue_are_said_as_such() {
+        let named = Named {
+            label: "2 · الردود".into(),
+            round: Some((1, 3)),
+        };
+        let pasted = message_as(
+            &Event::Pasted {
+                n: 2,
+                glimpse: "x".into(),
+                left: Some(3),
+            },
+            &named,
+        )
+        .unwrap();
+        assert!(pasted.title.contains("2 · الردود"), "{}", pasted.title);
+        assert!(pasted.title.contains('↻'), "{}", pasted.title);
+        let failed = message_as(
+            &Event::Failed {
+                paste: true,
+                n: 2,
+                why: Why::Empty(2),
+            },
+            &Named {
+                label: "2 · الردود".into(),
+                round: None,
+            },
+        )
+        .unwrap();
+        assert!(failed.title.contains("2 · الردود"), "{}", failed.title);
+        // Without a name: the number, as before.
+        let plain = message(&Event::Copied {
+            n: 4,
+            glimpse: String::new(),
+            left: None,
+        })
+        .unwrap();
+        assert!(plain.title.contains('4'));
     }
 }

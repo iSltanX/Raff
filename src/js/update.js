@@ -4,13 +4,15 @@
 // and the tray menu's consume-once intent.
 
 import { api, on } from './store.js';
-import { arabicDigits, releaseDate } from './logic.js';
+import { formatNumber, onLanguageChange, t } from './i18n.js';
+import { releaseDate } from './logic.js';
 import { createUpdateFlow } from './update-flow.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const el = (id) => document.getElementById(id);
+const doc = document;
+const el = (id) => doc.getElementById(id);
 const updateWindowEl = el('update-window');
 const statusEl = el('u-status');
 const subEl = el('u-sub');
@@ -28,7 +30,7 @@ const restartBtn = el('u-restart');
 const retryBtn = el('u-retry');
 
 let lastErrorFrom = 'check';
-const CHECKING_SUB = 'يتصل رفّ بإصدارات المستودع فقط.';
+let shown = null; // [state, data] on screen, to say again in another language
 
 // ─── Window sizing ─────────────────────────────────────────────────────────
 // Two fixed heights, never a continuous per-pixel resize: the "compact" tier
@@ -66,7 +68,7 @@ function setProgress(percent) {
     barEl.classList.add('indeterminate');
     barFillEl.style.width = '';
     barEl.removeAttribute('aria-valuenow');
-    barEl.setAttribute('aria-valuetext', 'جارٍ التقدّم…');
+    barEl.setAttribute('aria-valuetext', t('windows.update.progress.unknown'));
   } else {
     const numeric = Number(percent);
     if (!Number.isFinite(numeric)) {
@@ -77,11 +79,12 @@ function setProgress(percent) {
     barEl.classList.remove('indeterminate');
     barFillEl.style.width = `${normalized}%`;
     barEl.setAttribute('aria-valuenow', String(normalized));
-    barEl.setAttribute('aria-valuetext', `${arabicDigits(normalized)}٪`);
+    barEl.setAttribute('aria-valuetext', formatNumber(normalized / 100, { style: 'percent' }));
   }
 }
 
 function render(state, data = {}) {
+  shown = [state, data];
   const hadFocus = updateWindowEl.contains(document.activeElement);
   paint(state, data);
   keepFocus(hadFocus);
@@ -134,26 +137,26 @@ function paint(state, data) {
 
   switch (state) {
     case 'checking':
-      say('جارٍ التحقق من وجود تحديثات…');
-      subEl.textContent = CHECKING_SUB;
+      say(t('windows.update.checking'));
+      subEl.textContent = t('windows.update.checking.sub');
       break;
 
     case 'uptodate':
       say(data.currentVersion
-        ? `لا توجد تحديثات — الإصدار الحالي ${arabicDigits(data.currentVersion)}`
-        : 'لا توجد تحديثات');
+        ? t('windows.update.uptodate.version', { version: String(data.currentVersion) })
+        : t('windows.update.uptodate'));
       okBtn.hidden = false;
       break;
 
     case 'available':
-      say('إصدار جديد متاح');
-      subEl.textContent = 'الحزمة موقّعة، ويرفض رفّ ما لا يطابق توقيعه.';
+      say(t('windows.update.available'));
+      subEl.textContent = t('windows.update.available.sub');
       availableEl.hidden = false;
-      newVersionEl.textContent = `الإصدار ${arabicDigits(data.version)}`;
+      newVersionEl.textContent = t('windows.update.version', { version: String(data.version) });
       {
-        const published = releaseDate(data.date, document.documentElement.lang);
+        const published = releaseDate(data.date);
         dateEl.hidden = !published;
-        if (published) dateEl.textContent = `تاريخ النشر: ${published}`;
+        if (published) dateEl.textContent = t('windows.update.date', { date: published });
       }
       notesEl.hidden = !data.notes;
       notesEl.textContent = data.notes || ''; // textContent → untrusted-safe
@@ -165,19 +168,19 @@ function paint(state, data) {
       availableEl.hidden = false; // keep the version context visible
       progressEl.hidden = false;
       setProgress(data.percent ?? null);
-      say('جارٍ تنزيل التحديث…');
+      say(t('windows.update.downloading'));
       break;
 
     case 'installing':
       availableEl.hidden = false;
       progressEl.hidden = false;
       setProgress(null); // install has no byte progress
-      say('جارٍ تثبيت التحديث…');
+      say(t('windows.update.installing'));
       break;
 
     case 'installed':
-      say('اكتمل التثبيت');
-      subEl.textContent = 'أعد تشغيل رفّ لإكمال التثبيت. لا يُفقد شيء من سجلّك.';
+      say(t('windows.update.installed'));
+      subEl.textContent = t('windows.update.installed.sub');
       restartBtn.hidden = false;
       laterBtn.hidden = false;
       break;
@@ -186,7 +189,7 @@ function paint(state, data) {
       statusEl.classList.add('error');
       statusEl.setAttribute('role', 'alert');
       statusEl.setAttribute('aria-live', 'assertive');
-      say(data.message || 'حدث خطأ');
+      say(data.message || t('windows.update.error'));
       lastErrorFrom = data.from || 'check';
       if (lastErrorFrom === 'restart') {
         // The appropriate retry for a failed restart is the restart button
@@ -199,10 +202,22 @@ function paint(state, data) {
       break;
 
     default:
-      say('جارٍ التحقق من وجود تحديثات…');
-      subEl.textContent = CHECKING_SUB;
+      say(t('windows.update.checking'));
+      subEl.textContent = t('windows.update.checking.sub');
   }
 }
+
+// ─── Words ─────────────────────────────────────────────────────────────────
+
+/** The page's fixed words, then what the current state says. */
+function translate() {
+  for (const node of doc.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
+  for (const node of doc.querySelectorAll('[data-i18n-label]')) node.setAttribute('aria-label', t(node.dataset.i18nLabel));
+  doc.title = t('windows.update.title');
+  if (shown) paint(...shown);
+}
+onLanguageChange(translate);
+translate();
 
 const flow = createUpdateFlow({ onChange: render });
 

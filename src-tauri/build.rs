@@ -1,10 +1,39 @@
-use std::{env, path::PathBuf, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         locked_rack_bridge();
     }
+    locales();
     tauri_build::build()
+}
+
+/// Rust's words (i18n.rs): every `locales/{ar,en}/*.json`, compiled in, so a
+/// new namespace is a new file and nothing else.
+fn locales() {
+    println!("cargo:rerun-if-changed=locales");
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let mut code = String::new();
+    for (language, name) in [("ar", "AR_FILES"), ("en", "EN_FILES")] {
+        let dir = manifest.join("locales").join(language);
+        let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
+            .map(|entry| entry.expect("locales entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        files.sort();
+        code.push_str(&format!("const {name}: &[(&str, &str)] = &[\n"));
+        for path in files {
+            let namespace = path.file_name().expect("a file").to_string_lossy();
+            code.push_str(&format!(
+                "    ({namespace:?}, include_str!({:?})),\n",
+                path.display().to_string()
+            ));
+        }
+        code.push_str("];\n");
+    }
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    fs::write(out.join("locales.rs"), code).expect("write locales.rs");
 }
 
 /// The locked rack's bridge to CryptoKit (phase 13b): swift/LockedRack.swift

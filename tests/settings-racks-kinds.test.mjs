@@ -178,13 +178,14 @@ test('settings: «الرفوف» — الوتر، والأنواع، والمد�
     assert.equal(byId('chord-off').textContent, '');
   });
 
-  await t.test('بطاقة كل رفّ: قائمة «نوعه» بثلاثة خيارات، وقيمتها من الإعدادات', () => {
+  await t.test('بطاقة كل رفّ: قائمة «نوعه» بأربعة خيارات، وقيمتها من الإعدادات', () => {
     const select = byId('rack-2-kind');
     assert.equal(select.tagName, 'SELECT');
     assert.deepEqual([...select.options].map((o) => [o.value, o.textContent]), [
       ['normal', 'عادي'],
       ['queue', 'طابور'],
       ['temporary', 'مؤقت'],
+      ['temporaryQueue', 'طابور مؤقت'],
     ]);
     assert.equal(select.value, 'queue');
     assert.equal(byId('rack-1-kind').value, 'normal');
@@ -192,7 +193,7 @@ test('settings: «الرفوف» — الوتر، والأنواع، والمد�
     assert.equal(byId('rack-4-kind').value, 'temporary');
     const name = select.getAttribute('aria-label') ?? '';
     assert.match(name, /نوع/u);
-    assert.match(name, /الرفّ ٢/u, 'names its rack');
+    assert.match(name, /الرفّ 2/u, 'names its rack');
   });
 
   await t.test('سطر النوع: الطابور والمؤقت، والعادي بلا سطر', () => {
@@ -214,13 +215,13 @@ test('settings: «الرفوف» — الوتر، والأنواع، والمد�
     assert.equal(byId('rack-1-kind-note').hidden, true);
   });
 
-  await t.test('«مدة الرفّ المؤقت»: خيارات أربعة، ظاهرة لأن رفّ ٤ مؤقت', async () => {
+  await t.test('«مدة الرفّ المؤقت»: خيارات أربعة، ظاهرة لأن رفّ 4 مؤقت', async () => {
     const select = byId('racks-temp-minutes');
     assert.equal(byId('racks-temp-row').hidden, false);
     assert.deepEqual([...select.options].map((o) => [o.value, o.textContent]), [
       ['2', 'دقيقتان'],
-      ['10', '١٠ دقائق'],
-      ['30', '٣٠ دقيقة'],
+      ['10', '10 دقائق'],
+      ['30', '30 دقيقة'],
       ['60', 'ساعة'],
     ]);
     assert.equal(select.value, '10');
@@ -235,7 +236,7 @@ test('settings: «الرفوف» — الوتر، والأنواع، والمد�
     fake.state.settings.racks.temporaryMinutes = 45;
     await change('rack-4-kind', 'temporary');
     const options = [...byId('racks-temp-minutes').options].map((o) => [o.value, o.textContent]);
-    assert.deepEqual(options.at(-1), ['45', '٤٥ دقيقة']);
+    assert.deepEqual(options.at(-1), ['45', '45 دقيقة']);
     assert.equal(options.length, 5);
     assert.equal(byId('racks-temp-minutes').value, '45');
   });
@@ -267,15 +268,15 @@ test('settings: «الرفوف» — الوتر، والأنواع، والمد�
     );
   });
 
-  await t.test('معاينة الطابور: أوله، ومعه «وفيه ٣»؛ وغير الطابور بلا عدد', () => {
+  await t.test('معاينة الطابور: أوله، ومعه «وفيه 3»؛ وغير الطابور بلا عدد', () => {
     const queue = byId('rack-2-preview');
     assert.match(queue.textContent, /أول الطابور/u);
-    assert.match(queue.textContent, /وفيه ٣/u);
+    assert.match(queue.textContent, /وفيه 3/u);
     assert.doesNotMatch(byId('rack-1-preview').textContent, /وفيه/u);
     assert.doesNotMatch(byId('rack-4-preview').textContent, /وفيه/u);
   });
 
-  await t.test('طابور فيه واحد لا يقول «وفيه ١»', async () => {
+  await t.test('طابور فيه واحد لا يقول «وفيه 1»', async () => {
     fake.state.racks[1].queued = 1;
     await change('rack-2-kind', 'queue');
     assert.doesNotMatch(byId('rack-2-preview').textContent, /وفيه/u);

@@ -115,7 +115,7 @@ test('every asset the pages reference ships in the bundle', async () => {
   const shipped = new Set([...build.matchAll(/^\s+'([^']+)',$/gmu)].map((m) => m[1]));
   const files = [
     ...readdirSync(source).filter((f) => /\.(css|html)$/u.test(f)),
-    ...readdirSync(path.join(source, 'js')).filter((f) => f !== 'mock.js').map((f) => `js/${f}`),
+    ...readdirSync(path.join(source, 'js'), { recursive: true }).filter((f) => f !== 'mock.js' && f.endsWith('.js')).map((f) => `js/${f}`),
   ];
   for (const file of files) {
     const text = readFileSync(path.join(source, file), 'utf8');
@@ -125,4 +125,48 @@ test('every asset the pages reference ships in the bundle', async () => {
       assert.ok(candidates.some((c) => shipped.has(c)), `${file} → ${normalized} is not in the production allowlist`);
     }
   }
+});
+
+test('the extension folders ship whatever they hold, with no edit to the allowlist', async (t) => {
+  // conventions §3: later phases add modules, styles and locales under these
+  // folders; the build takes every file there. Built from a copy of src/ so
+  // the files this test invents never touch the real tree.
+  const { cpSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const copy = mkdtempSync(path.join(tmpdir(), 'raff-ext-'));
+  t.after(() => rmSync(copy, { recursive: true, force: true }));
+  cpSync(path.join(project, 'src'), path.join(copy, 'src'), { recursive: true });
+  mkdirSync(path.join(copy, 'scripts'));
+  cpSync(path.join(project, 'scripts/build-frontend.mjs'), path.join(copy, 'scripts/build-frontend.mjs'));
+  const invented = [
+    'js/panel/list.js',
+    'js/settings/transforms.js',
+    'js/actions/registry.js',
+    'js/tools/index.js',
+    'js/transforms/index.js',
+    'js/templates/index.js',
+    'js/privacy/index.js',
+    'js/presentation/index.js',
+    'css/feature.css',
+    'locales/ar/nested/extra.json',
+  ];
+  for (const file of invented) {
+    mkdirSync(path.dirname(path.join(copy, 'src', file)), { recursive: true });
+    writeFileSync(path.join(copy, 'src', file), '{}\n');
+  }
+  writeFileSync(path.join(copy, 'src/js/panel/.DS_Store'), '');
+  writeFileSync(path.join(copy, 'src/js/stray.js'), '// not on the list\n');
+
+  const dist = mkdtempSync(path.join(tmpdir(), 'raff-ext-dist-'));
+  t.after(() => rmSync(dist, { recursive: true, force: true }));
+  execFileSync(process.execPath, ['scripts/build-frontend.mjs', `--out=${dist}`], { cwd: copy, stdio: 'pipe' });
+  const shipped = filesUnder(dist);
+  for (const file of invented) assert.ok(shipped.includes(file), file);
+  assert.ok(!shipped.includes('js/panel/.DS_Store'), 'hidden files stay behind');
+  assert.ok(!shipped.includes('js/stray.js'), 'a file outside the folders still needs the allowlist');
+  for (const lang of ['ar', 'en']) {
+    for (const ns of ['core', 'panel', 'settings', 'backup']) assert.ok(shipped.includes(`locales/${lang}/${ns}.json`));
+  }
+  assert.ok(shipped.includes('js/i18n.js'));
+  const manifest = JSON.parse(readFileSync(path.join(dist, 'asset-manifest.json'), 'utf8'));
+  assert.deepEqual(manifest.files, shipped.filter((f) => f !== 'asset-manifest.json').sort());
 });

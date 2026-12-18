@@ -1,0 +1,14 @@
+{
+  "usage.tab": "الأكثر",
+  "usage.title": "الأكثر استخدامًا",
+  "usage.dismiss": "تجاهل الاقتراح",
+  "usage.dismissShort": "تجاهل",
+  "usage.dismissed": "لن يُقترح هذا العنصر، وبقي في سجلّك.",
+  "usage.empty.title": "لا اقتراحات بعد",
+  "usage.empty.sub": "يظهر هنا ما تكرّر لصقه، لتثبّته أو تتجاهله.",
+  "usage.off.title": "التعلّم متوقف",
+  "usage.off.sub": "شغّل «التعلّم» في الإعدادات لتعود الاقتراحات.",
+  "usage.settings.toggle": "قسم «الأكثر استخدامًا»",
+  "usage.settings.sub": "تبويب في اللوحة بما تكرّر لصقه، لتثبّته أو تتجاهله. ترتيب السجل لا يتغيّر.",
+  "usage.settings.failed": "تعذّر حفظ الخيار."
+}

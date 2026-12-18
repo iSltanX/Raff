@@ -1,0 +1,18 @@
+{
+  "errors.history_limit": "حد السجل غير صالح",
+  "errors.retention": "مدة الاحتفاظ غير صالحة",
+  "errors.hotkey": "اختصار لوحة المفاتيح غير صالح",
+  "errors.excluded_apps": "قائمة التطبيقات المستثناة غير صالحة",
+  "errors.prepare_failed": "تعذّر تجهيز {path} للحفظ: {error}",
+  "errors.save_failed": "تعذّر حفظ {path}: {error}",
+  "errors.create_failed": "تعذّر إنشاء {path}: {error}",
+  "errors.locked_keys_prepare": "تعذّر تجهيز مفاتيح الرفوف المقفلة للحفظ: {error}",
+  "errors.nothing_captured": "لم يُلتقط شيء",
+  "errors.capture_layer": "تعذّر تحديد طبقة الالتقاط",
+  "errors.close_delete_journal": "تعذّر إغلاق سجل الحذف المؤقت: {error}",
+  "errors.close_pin_journal": "تعذّر إغلاق سجل التثبيت المؤقت: {error}",
+  "errors.pinned_order": "ترتيب المثبتات لا يطابق المحفوظ",
+  "errors.item_missing": "العنصر غير موجود",
+  "errors.pin_failed": "تعذّر تغيير حالة التثبيت",
+  "errors.undo_expired": "انتهت مهلة التراجع عن الحذف"
+}

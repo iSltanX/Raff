@@ -418,7 +418,9 @@ pub fn choose_image_file() -> Option<String> {
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
-    panel.setPrompt(Some(&NSString::from_str("إرفاق")));
+    panel.setPrompt(Some(&NSString::from_str(crate::i18n::t(
+        "system.report.attach",
+    ))));
     // `allowedContentTypes` takes UTType, a crate رفّ does not ship; the
     // extension list filters the same, and the bytes are sniffed regardless.
     let extensions = ["png", "jpg", "jpeg"].map(NSString::from_str);
@@ -436,7 +438,9 @@ pub fn choose_backup_destination(name: &str) -> Option<String> {
     let mtm = MainThreadMarker::new()?;
     let panel = NSSavePanel::savePanel(mtm);
     panel.setNameFieldStringValue(&NSString::from_str(name));
-    panel.setPrompt(Some(&NSString::from_str("تصدير")));
+    panel.setPrompt(Some(&NSString::from_str(crate::i18n::t(
+        "system.backup.export",
+    ))));
     panel.setCanCreateDirectories(true);
     // The extension the open panel looks for: kept on the name it saves.
     let extensions = [NSString::from_str("json")];
@@ -456,7 +460,9 @@ pub fn choose_backup_file() -> Option<String> {
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
     panel.setAllowsMultipleSelection(false);
-    panel.setPrompt(Some(&NSString::from_str("استيراد")));
+    panel.setPrompt(Some(&NSString::from_str(crate::i18n::t(
+        "system.backup.import",
+    ))));
     let extensions = [NSString::from_str("json")];
     #[allow(deprecated)]
     panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&extensions)));
@@ -973,7 +979,7 @@ pub fn spawn_relauncher(
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|err| format!("تعذّر جدولة إعادة تشغيل Raff: {err}"))
+        .map_err(|err| crate::relaunch_failed(&err))
 }
 
 /// The relauncher's shell script. The bundle path travels as "$0", never
@@ -1001,13 +1007,23 @@ pub fn open_repository() {
         .spawn();
 }
 
-/// The privacy policy, in the same repository. Fixed in Rust like the
-/// repository link: the webview can only ask for this one page.
-pub const PRIVACY_POLICY_URL: &str = "https://github.com/iSltanX/Raff/blob/main/PRIVACY.md";
+/// The privacy policy, in the same repository, in each of its two languages.
+/// Fixed in Rust like the repository link: the webview can only ask for one
+/// of these two pages, and does not choose which.
+const PRIVACY_POLICY_URL_AR: &str = "https://github.com/iSltanX/Raff/blob/main/PRIVACY.md";
+const PRIVACY_POLICY_URL_EN: &str = "https://github.com/iSltanX/Raff/blob/main/PRIVACY.en.md";
+
+/// The policy in the language the interface speaks; Arabic is the default.
+pub fn privacy_policy_url(language: crate::i18n::Language) -> &'static str {
+    match language {
+        crate::i18n::Language::Ar => PRIVACY_POLICY_URL_AR,
+        crate::i18n::Language::En => PRIVACY_POLICY_URL_EN,
+    }
+}
 
 pub fn open_privacy_policy() {
     let _ = std::process::Command::new("open")
-        .arg(PRIVACY_POLICY_URL)
+        .arg(privacy_policy_url(crate::i18n::lang()))
         .spawn();
 }
 
@@ -1236,6 +1252,25 @@ pub fn announce(text: &str, urgent: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B7: the policy is written in both languages; the link opens the one the
+    /// interface speaks, Arabic unless English was chosen.
+    #[test]
+    fn privacy_policy_link_follows_the_interface_language() {
+        use crate::i18n::Language;
+        assert_eq!(
+            privacy_policy_url(Language::Ar),
+            "https://github.com/iSltanX/Raff/blob/main/PRIVACY.md"
+        );
+        assert_eq!(
+            privacy_policy_url(Language::En),
+            "https://github.com/iSltanX/Raff/blob/main/PRIVACY.en.md"
+        );
+        assert_eq!(
+            privacy_policy_url(Language::default()),
+            privacy_policy_url(Language::Ar)
+        );
+    }
 
     /// The hypothesis behind the SIGSEGV of 2026-10-22 (05:45), tested on its
     /// own: AppKit pasteboards — private ones too — used from several threads

@@ -1,0 +1,22 @@
+{
+  "actions.menu.title": "Actions",
+  "actions.menu.label": "Item actions",
+  "actions.menu.none": "No actions for this item",
+  "actions.group.paste": "Paste",
+  "actions.group.item": "Item",
+  "actions.group.transform": "Paste Transformed",
+  "actions.paste": "Paste",
+  "actions.pastePlain": "Paste as Plain Text",
+  "actions.copy": "Copy",
+  "actions.pin": "Pin",
+  "actions.unpin": "Unpin",
+  "actions.name": "Name",
+  "actions.rename": "Rename",
+  "actions.delete": "Delete",
+  "actions.sendToQueue": "Send to a Queue",
+  "actions.ocrFirst": "Read the Pictures’ Text First",
+  "actions.textsOnly": "Texts Only (pictures left out: {count})",
+  "actions.asText": "Treat as Text",
+  "actions.note.mixed": "Pictures: {pictures} · Texts: {texts} · Choose what to do with the pictures",
+  "actions.note.asText": "Treated as text"
+}

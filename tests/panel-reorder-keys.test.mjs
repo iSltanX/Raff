@@ -60,7 +60,7 @@ test('panel: ⌥↑ and ⌥↓ move the selected pinned item in «مثبّت»',
     assert.deepEqual(fake.invocationArgs('reorder_pinned'), [{ ids: ['p-b', 'p-a', 'p-c'] }]);
     assert.deepEqual(rowIds(dom), ['p-b', 'p-a', 'p-c']);
     assert.equal(doc.querySelector('.row.selected').dataset.id, 'p-a', 'the selection travels with it');
-    assert.equal(doc.getElementById('feedback-announcer').textContent, 'نُقل إلى الموضع ٢ من ٣');
+    assert.equal(doc.getElementById('feedback-announcer').textContent, 'نُقل إلى الموضع 2 من 3');
   });
 
   await t.test('⌥↑ moves it back; at the top it stays and nothing is sent', async () => {

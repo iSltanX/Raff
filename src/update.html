@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8" />
-  <title>تحديث رفّ</title>
+  <title>Raff</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="tokens.css" />
   <link rel="stylesheet" href="controls.css" />
@@ -15,7 +15,7 @@
        two-line head, the progress bar, then the actions at the row's end. -->
   <main class="update-window" id="update-window" aria-busy="true">
     <!-- Read, not drawn: the window's name for a screen reader's headings (021 ج4). -->
-    <h1 class="sr-only">تحديث رفّ</h1>
+    <h1 class="sr-only" data-i18n="windows.update.title"></h1>
     <div class="update-head">
       <img class="update-icon" src="assets/app-icon.png" alt="" aria-hidden="true" width="48" height="48" />
       <div class="update-text">
@@ -25,8 +25,8 @@
           role="status"
           aria-live="polite"
           aria-atomic="true"
-        >جارٍ التحقق من وجود تحديثات…</div>
-        <div class="update-sub" id="u-sub">يتصل رفّ بإصدارات المستودع فقط.</div>
+         data-i18n="windows.update.checking"></div>
+        <div class="update-sub" id="u-sub" data-i18n="windows.update.checking.sub"></div>
       </div>
     </div>
 
@@ -41,21 +41,22 @@
         class="update-bar"
         id="u-bar"
         role="progressbar"
-        aria-label="تقدّم تنزيل التحديث"
+        data-i18n-label="windows.update.progress"
         aria-valuemin="0"
         aria-valuemax="100"
       ><div class="update-bar-fill" id="u-bar-fill"></div></div>
     </div>
 
     <div class="update-actions">
-      <!-- RTL: the primary action ends the row (leftmost), as everywhere. -->
-      <button type="button" class="btn btn-quiet" id="u-ok" hidden>حسنًا</button>
-      <button type="button" class="btn btn-quiet" id="u-later" hidden>لاحقًا</button>
-      <button type="button" class="btn" id="u-retry" hidden>إعادة المحاولة</button>
-      <button type="button" class="btn btn-primary" id="u-download" hidden>تنزيل وتثبيت</button>
-      <button type="button" class="btn btn-primary" id="u-restart" hidden>إعادة التشغيل</button>
+      <!-- The primary action ends the row, as everywhere. -->
+      <button type="button" class="btn btn-quiet" id="u-ok" data-i18n="windows.update.ok" hidden></button>
+      <button type="button" class="btn btn-quiet" id="u-later" data-i18n="windows.update.later" hidden></button>
+      <button type="button" class="btn" id="u-retry" data-i18n="windows.update.retry" hidden></button>
+      <button type="button" class="btn btn-primary" id="u-download" data-i18n="windows.update.download" hidden></button>
+      <button type="button" class="btn btn-primary" id="u-restart" data-i18n="windows.update.restart" hidden></button>
     </div>
   </main>
+  <script type="module" src="js/i18n.js"></script>
   <script type="module" src="js/update.js"></script>
 </body>
 </html>

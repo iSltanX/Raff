@@ -8,12 +8,26 @@
 // so leaving the main thread does not reorder them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file) => readFileSync(path.join(here, '..', file), 'utf8');
+/** The panel's source since 2.1: panel.js and its modules under src/js/panel/
+ *  and src/js/actions/, read in full. */
+const panelSource = () =>
+  [
+    'src/js/panel.js',
+    ...['panel', 'actions'].flatMap((dir) =>
+      readdirSync(new URL(`../src/js/${dir}`, import.meta.url), { recursive: true })
+        .filter((f) => f.endsWith('.js'))
+        .sort()
+        .map((f) => `src/js/${dir}/${f}`)
+    ),
+  ]
+    .map(read)
+    .join('\n');
 
 /** name → whether the command leaves the main thread. */
 function commandThreads(source) {
@@ -46,7 +60,7 @@ test('the deep search leaves the main thread and the store lock', () => {
 });
 
 test('and the panel still sends them one at a time', () => {
-  const panel = read('src/js/panel.js');
+  const panel = panelSource();
   for (const call of ['api.deleteItem(', 'api.undoDelete(', 'api.commitDelete(', 'api.togglePin(']) {
     let at = panel.indexOf(call);
     assert.ok(at >= 0, call);

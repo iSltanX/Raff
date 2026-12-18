@@ -11,6 +11,20 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.join(here, '..');
 const read = (file) => readFileSync(path.join(project, file), 'utf8');
+/** The panel's source since 2.1: panel.js and its modules under src/js/panel/
+ *  and src/js/actions/, read in full. */
+const panelSource = () =>
+  [
+    'src/js/panel.js',
+    ...['panel', 'actions'].flatMap((dir) =>
+      readdirSync(new URL(`../src/js/${dir}`, import.meta.url), { recursive: true })
+        .filter((f) => f.endsWith('.js'))
+        .sort()
+        .map((f) => `src/js/${dir}/${f}`)
+    ),
+  ]
+    .map(read)
+    .join('\n');
 
 const CSS = ['tokens.css', 'controls.css', 'panel.css', 'settings.css', 'about.css', 'update.css', 'firstrun.css', 'report.css'];
 const HTML = ['index.html', 'settings.html', 'about.html', 'update.html', 'firstrun.html', 'report.html'];
@@ -104,7 +118,7 @@ test('findings of the independent UI review stay fixed', () => {
   // float over the row's end on its own tone, so nothing shows through them
   // and no time slot is reserved for them.
   assert.match(read('src/panel.css'), /\.row-actions\s*\{[^}]*background:[^;]*var\(--bg-glass\);/u);
-  assert.match(read('src/js/panel.js'), /row\.classList\.add\('has-reorder'\)/u);
+  assert.match(panelSource(), /row\.classList\.add\('has-reorder'\)/u);
   // Reduced motion: an install with no progress must not read as a fixed 30%.
   assert.match(
     read('src/update.css'),
@@ -259,7 +273,7 @@ test('every icon and brand asset the UI references exists', () => {
 test('icons are drawn as masks and never injected as markup', () => {
   const icons = read('src/js/icons.js');
   assert.match(icons, /icon\.style\.setProperty\('--icon', `url\(\$\{source\}\)`\)/u);
-  for (const file of readdirSync(path.join(project, 'src/js'))) {
+  for (const file of readdirSync(path.join(project, 'src/js'), { recursive: true }).filter((f) => f.endsWith('.js'))) {
     assert.doesNotMatch(read(`src/js/${file}`), /innerHTML\s*=/u, `${file} must not assign innerHTML`);
   }
   for (const file of readdirSync(path.join(project, 'src/assets/icons'))) {
@@ -323,13 +337,13 @@ test('quick-paste slots are always on the row, and held ⌘ marks them', () => {
   const css = read('src/panel.css');
   assert.doesNotMatch(block(css, '.row-index'), /display:\s*none;/u);
   assert.match(css, /\.panel\.show-slots \.row-index\s*\{[^}]*color:\s*var\(--accent-ink\);/u);
-  const js = read('src/js/panel.js');
+  const js = panelSource();
   assert.match(js, /const QUICK_SLOTS = 9;/u);
   assert.match(js, /\/\^Digit\[1-9\]\$\/\.test\(e\.code\)/u);
 });
 
 test('history rows never resolve application artwork', () => {
-  const panel = read('src/js/panel.js');
+  const panel = panelSource();
   assert.match(panel, /createIcon\(presentation\.asset, 'content-type-glyph'\)/u);
   assert.doesNotMatch(panel, /sourceAppIcon|appIcon\(|get_app_icon/u);
   for (const file of readdirSync(path.join(project, 'src-tauri/src'))) {
@@ -337,17 +351,17 @@ test('history rows never resolve application artwork', () => {
   }
 });
 
-test('the menu-bar glyph is the hovering bird, a 20 × 16 pt template drawn natively', () => {
-  // «الطائر الحائم» (phase 6): the shadda of «المدّ» over a plank, 20 × 16 pt.
-  // tests/menubar-bird.test.mjs holds its geometry, motion and frames.
+test('the menu-bar glyph is «المستندة», an 18 × 18 pt template from bundled images', () => {
+  // ج٣ (Sultan, 18/12/2026): tests/brand/menubar-glyph.test.mjs holds its
+  // drawing, states and motion frames.
   const tray = read('src-tauri/src/tray.rs');
   assert.match(tray, /include_bytes!\("\.\.\/icons\/tray\.png"\)/u);
   assert.match(tray, /\.setTemplate\(true\)/u);
-  assert.match(tray, /NSSize::new\(20\.0, 16\.0\)/u);
+  assert.match(tray, /NSSize::new\(18\.0, 18\.0\)/u);
   for (const file of ['tray.png', 'tray-paused.png', 'tray-off.png', 'tray-fault.png']) {
     const png = readFileSync(path.join(project, `src-tauri/icons/${file}`));
-    assert.equal(png.readUInt32BE(16), 40, `${file} is 40 px wide, @2x of 20 pt`);
-    assert.equal(png.readUInt32BE(20), 32, `${file} is 32 px high, @2x of 16 pt`);
+    assert.equal(png.readUInt32BE(16), 36, `${file} is 36 px wide, @2x of 18 pt`);
+    assert.equal(png.readUInt32BE(20), 36, `${file} is 36 px high, @2x of 18 pt`);
   }
 });
 

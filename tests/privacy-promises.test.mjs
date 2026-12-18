@@ -43,17 +43,20 @@ test('nothing a launch was handed is logged', () => {
   }
 });
 
-test('the policy says capture starts before the welcome asks', () => {
-  // Capture defaults to on and the monitor starts before the welcome window
-  // opens (ق٢١، إ٣). While both hold, PRIVACY.md has to say so, and that «أوقفه»
-  // stops what follows without erasing what came before (Sultan, 2026-10-21).
+test('the policy says nothing is saved before «ابدأ الحفظ»', () => {
+  // A new install starts with capture off (storage.rs) and only a yes turns it
+  // on (consent.rs). While that holds, PRIVACY.md says so; an update keeps the
+  // choice made before it.
   const storage = read('src-tauri/src/storage.rs');
-  const main = read('src-tauri/src/main.rs');
-  const started = main.indexOf('monitor::start(');
-  const welcome = main.indexOf('if open_welcome', started);
-  const startsBefore = started >= 0 && welcome > started && /capture_enabled: true/u.test(storage);
-  assert.ok(startsBefore, 'the behaviour this sentence describes changed: update PRIVACY.md with it');
+  const consent = read('src-tauri/src/consent.rs');
+  assert.ok(
+    /capture_enabled: false/u.test(storage) && /fn hold_until_answered/u.test(consent),
+    'the behaviour these sentences describe changed: update PRIVACY.md with it'
+  );
   const privacy = read('PRIVACY.md');
-  present(privacy, /يبدأ رفّ الحفظ عند أول تشغيل، قبل أن تجيب سؤال الترحيب/u, 'PRIVACY.md');
-  present(privacy, /«أوقفه» يوقف الحفظ مما بعده، ولا يمسح ما نُسخ قبله/u, 'PRIVACY.md');
+  present(privacy, /لا يحفظ رفّ شيئًا في أول تشغيل قبل أن تختار «ابدأ الحفظ»/u, 'PRIVACY.md');
+  present(privacy, /من أول نسخ بعد موافقتك/u, 'PRIVACY.md');
+  present(privacy, /«جرّب بأمثلة» لا يحفظ شيئًا/u, 'PRIVACY.md');
+  present(privacy, /التحديث لا يغيّر اختيارك السابق/u, 'PRIVACY.md');
+  absent(privacy, /قبل أن تجيب سؤال الترحيب/u, 'PRIVACY.md');
 });

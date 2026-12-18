@@ -8,7 +8,7 @@
 // It answers the way Rust answers, `raff://changed` included: a page under
 // review in a state the app never reaches is reviewing the wrong page.
 
-import { normalizeArabic } from './logic.js';
+import { highlightRanges, normalizeArabic } from './logic.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -48,6 +48,15 @@ const RECENT = [
 // `?settings=unreadable` shows a settings.json that did not parse.
 const params = new URLSearchParams(globalThis.location?.search ?? '');
 let MOCK_PAUSE = params.get('pause') ?? 'off';
+// One saved custom transform (3.5), «للنشر», written as escapes.
+let MOCK_TRANSFORMS = [
+  {
+    id: 'publish',
+    name: '\u0644\u0644\u0646\u0634\u0631',
+    shortcut: 1,
+    steps: [{ step: 'tashkeel', enabled: true }, { step: 'tatweel', enabled: true }, { step: 'collapse-spaces', enabled: true }],
+  },
+];
 let MOCK_UNREADABLE_SETTINGS = params.get('settings') === 'unreadable';
 // Design review (review of RA-002): `?racks-settings=unreadable` says the
 // racks' own settings did not read, as Rust does in `unreadableRacks`.
@@ -71,8 +80,8 @@ export function mockListen(event, handler) {
   return Promise.resolve(() => listeners.get(event)?.delete(handler));
 }
 
-function announce(event = 'raff://changed') {
-  for (const handler of [...(listeners.get(event) ?? [])]) handler({ event, payload: null });
+function announce(event = 'raff://changed', payload = null) {
+  for (const handler of [...(listeners.get(event) ?? [])]) handler({ event, payload });
 }
 
 // What Rust follows with `raff://changed` once it succeeds; a paste or copy
@@ -92,7 +101,19 @@ const CHANGES = new Set([
   'clear_rack',
   'seal_onto_rack',
   'set_locked_confirm',
+  'answer_capture_consent',
+  'edit_queue',
+  'add_to_queue',
+  'forget_from_app',
+  'exclude_app',
+  'undo_exclude_app',
 ]);
+
+// «التجميع أثناء النسخ» (4.1): the pieces of a collection under way, or null.
+// The preview has no clipboard: `?collect=demo` starts one with three pieces.
+let MOCK_COLLECTION = null;
+// The panel's own last exclusion, while its Undo may take it back.
+let MOCK_LAST_EXCLUDED = null;
 
 // «الرفوف» (م-ر١), as previews only (`racks.rs`): rack n → its items, first
 // first. A queue holds up to MOCK_MAX_QUEUE; the others one.
@@ -121,6 +142,9 @@ if (params.get('racks') === 'demo') {
   }]);
 }
 const MOCK_AX_TRUSTED = params.get('ax') !== 'off';
+let MOCK_TEMPLATES = [];
+let mockUsageOn = params.get('used') === 'demo';
+const MOCK_DISMISSED = new Set();
 // `?paste=needed`: macOS asks before every read of the clipboard (phase 4).
 const MOCK_PASTE_PERMISSION_NEEDED = params.get('paste') === 'needed';
 
@@ -147,7 +171,9 @@ function reconfigureRacks(before) {
     const kind = rackKind(n);
     if (was === kind) continue;
     const items = MOCK_RACKS.get(n) ?? [];
-    if (was === 'temporary' || was === 'locked') {
+    MOCK_LAST_OUT.delete(n);
+    MOCK_CURSOR.delete(n);
+    if (was === 'temporary' || was === 'temporaryQueue' || was === 'locked') {
       // A temporary rack never reaches the disk; a locked one would take its
       // owner to open: both are emptied (المرحلة ١٣ب).
       MOCK_RACKS.delete(n);
@@ -156,9 +182,90 @@ function reconfigureRacks(before) {
       // Sealed as it stands, a queue's first alone: «••••» from here on.
       if (items.length) MOCK_RACKS.set(n, [lockedItem(items[0].placedAt)]);
     } else if (was === 'queue' && kind === 'normal') MOCK_RACKS.set(n, items.slice(0, 1));
-    else if (kind === 'temporary' && items.length) {
+    else if ((kind === 'temporary' || kind === 'temporaryQueue') && items.length) {
+      if (kind === 'temporary') MOCK_RACKS.set(n, items.slice(0, 1));
       MOCK_EXPIRES.set(n, Date.now() + SETTINGS.racks.temporaryMinutes * 60_000);
     }
+  }
+}
+
+// 3.2: a queue's values managed, its last out kept once, a repeating
+// queue's place (`rack_queue.rs`).
+const MOCK_LAST_OUT = new Map();
+const MOCK_CURSOR = new Map();
+let mockQueueIds = 0;
+const isQueueKind = (kind) => kind === 'queue' || kind === 'temporaryQueue';
+const rackLooping = (n) => rackKind(n) === 'queue' && SETTINGS.racks.loops?.[n - 1] === true;
+const rackLabelPart = (list, n) => (typeof list?.[n - 1] === 'string' && list[n - 1].trim()) || null;
+
+function queueItems(n) {
+  const items = MOCK_RACKS.get(n) ?? [];
+  for (const item of items) item.id ??= `q${(mockQueueIds += 1)}`;
+  return items;
+}
+
+function queueView(n) {
+  const items = queueItems(n);
+  const looping = rackLooping(n);
+  const cursor = looping && items.length ? Math.min(MOCK_CURSOR.get(n) ?? 0, items.length - 1) : 0;
+  return structuredClone({
+    n,
+    kind: rackKind(n),
+    name: rackLabelPart(SETTINGS.racks.names, n),
+    symbol: rackLabelPart(SETTINGS.racks.symbols, n),
+    looping,
+    position: looping && items.length ? cursor + 1 : null,
+    items: items.map(({ id, type, text, hasImage }) => ({ id, type, text, hasImage })),
+    room: MOCK_MAX_QUEUE - items.length,
+    max: MOCK_MAX_QUEUE,
+    canRestore: MOCK_LAST_OUT.has(n),
+    expiresAt: items.length ? (MOCK_EXPIRES.get(n) ?? null) : null,
+  });
+}
+
+function editQueue(n, edit) {
+  const items = queueItems(n);
+  const at = (id) => items.findIndex((item) => item.id === id);
+  switch (edit?.op) {
+    case 'move': {
+      const from = at(edit.id);
+      if (from < 0) return 'raff/no-such-item';
+      const [item] = items.splice(from, 1);
+      items.splice(Math.min(edit.to, items.length), 0, item);
+      return null;
+    }
+    case 'remove': {
+      const from = at(edit.id);
+      if (from < 0) return 'raff/no-such-item';
+      items.splice(from, 1);
+      return null;
+    }
+    case 'reverse':
+      items.reverse();
+      return null;
+    case 'firstToEnd':
+      if (items.length > 1) items.push(items.shift());
+      return null;
+    case 'restoreLast':
+      if (!MOCK_LAST_OUT.has(n)) return 'raff/nothing-to-restore';
+      if (items.length >= MOCK_MAX_QUEUE) return 'raff/queue-full';
+      items.unshift(MOCK_LAST_OUT.get(n));
+      MOCK_LAST_OUT.delete(n);
+      MOCK_RACKS.set(n, items);
+      return null;
+    case 'rewind':
+      MOCK_CURSOR.delete(n);
+      return null;
+    case 'loop': {
+      if (rackKind(n) !== 'queue') return 'raff/not-queue';
+      const loops = Array.from({ length: 9 }, (_, i) => SETTINGS.racks.loops?.[i] === true);
+      loops[n - 1] = edit.on === true;
+      SETTINGS.racks.loops = loops;
+      MOCK_CURSOR.delete(n);
+      return null;
+    }
+    default:
+      return 'raff/not-queue';
   }
 }
 
@@ -173,6 +280,7 @@ function expireRacks() {
     if (at <= Date.now()) {
       MOCK_RACKS.delete(n);
       MOCK_EXPIRES.delete(n);
+      MOCK_LAST_OUT.delete(n);
     }
   }
 }
@@ -195,10 +303,14 @@ const SETTINGS = {
   skipSecrets: false,
   ocrEnabled: false,
   excludedApps: ['com.1password.1password'],
+  // «سياسة كل تطبيق» (4.1).
+  appPolicies: [],
   learningEnabled: true,
   firstRunShown: false,
   appearance: 'light',
   followSystem: true,
+  // The interface language (i18n-contract.md): `?lang=en` previews English.
+  language: params.get('lang') === 'en' ? 'en' : 'ar',
   retentionDays: 0,
   // The defaults `storage.rs` gives (ت١١٢، ت١١٠).
   racks: {
@@ -221,6 +333,27 @@ const SETTINGS = {
     lockedConfirm: true,
   },
 };
+
+// 3.2 design review: `?racks=queues` names the racks (`&names=a,b,c`,
+// `&symbols=…`) and fills a repeating queue (rack 2) and a temporary one
+// (rack 3), with `&values=…` as the queues' values.
+if (params.get('racks') === 'queues') {
+  const list = (key, fallback) => (params.get(key) ?? fallback).split(',');
+  const values = list('values', 'Sultan,Rafha,12345,sultan@example.com');
+  Object.assign(SETTINGS.racks, {
+    kinds: ['normal', 'queue', 'temporaryQueue', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'],
+    names: list('names', 'Signature,Form,Visit'),
+    symbols: list('symbols', ',,'),
+    loops: [false, true],
+  });
+  const value = (text) => ({ type: 'text', text, sourceApp: 'Numbers', placedAt: now - 2 * MIN, hasImage: false });
+  MOCK_RACKS.set(1, [value(values[0])]);
+  MOCK_RACKS.set(2, values.map(value));
+  MOCK_RACKS.set(3, values.slice(0, 3).map(value));
+  MOCK_CURSOR.set(2, 1);
+  MOCK_LAST_OUT.set(3, value(values[3] ?? values[0]));
+  MOCK_EXPIRES.set(3, now + 10 * MIN);
+}
 
 // Design review (المرحلة ١٣ب): `?locked=none` is a Mac with no Secure Enclave;
 // `?away=N` says rack N was locked on another Mac.
@@ -340,6 +473,26 @@ function answer(cmd, args) {
     case 'copy_item':
       countUse(args.id, 'copyCount');
       return Promise.resolve(null);
+    // The content commands (2.1), as Rust: the whole text, and a worked-out
+    // text pasted or copied with nothing added to history.
+    case 'get_item_text': {
+      const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
+      if (!entry) return Promise.reject('raff/not-found');
+      if (entry.type === 'image') return Promise.reject('raff/no-text');
+      return Promise.resolve(entry.text);
+    }
+    case 'paste_text':
+      return Promise.resolve(true);
+    case 'ocr_item':
+      return Promise.resolve({ text: 'Invoice #80421\nTotal 165 SAR\nRef 00412', arabic: true });
+    case 'copy_text':
+      return Promise.resolve(null);
+    // The custom transforms (3.5), held for the page's life.
+    case 'list_transforms':
+      return Promise.resolve(structuredClone(MOCK_TRANSFORMS));
+    case 'save_transforms':
+      MOCK_TRANSFORMS = structuredClone(args.transforms ?? []);
+      return Promise.resolve(structuredClone(MOCK_TRANSFORMS));
     // The full text, folded and trimmed the way the panel's own filter does.
     case 'search_items': {
       const needle = normalizeArabic(String(args.query ?? '').trim());
@@ -350,13 +503,83 @@ function answer(cmd, args) {
           .map((entry) => entry.id)
       );
     }
-    // IMP-05: the browser has no save or open panel; a sample answer.
-    case 'export_backup':
-      return Promise.resolve({ saved: true, items: PINNED.length, pictures: 0 });
+    // «موضع المطابقة» (3.1), as snippet.rs answers it: the places in the
+    // text, else in a pinned name. Sentence and paragraph are the line.
+    case 'find_in_item': {
+      const entry = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
+      if (!entry) return Promise.resolve({ source: null, context: null, hits: [], total: 0 });
+      const phrase = normalizeArabic(String(args.query ?? '').trim());
+      const where = (text) => {
+        const ranges = phrase ? highlightRanges(text, phrase) : [];
+        return ranges.map(([start, end]) => {
+          const from = text.lastIndexOf('\n', start - 1) + 1;
+          const next = text.indexOf('\n', end);
+          const to = next < 0 ? text.length : next;
+          return { start, end, sentence: [from, to], paragraph: [from, to] };
+        });
+      };
+      for (const [source, text] of [['text', entry.text], ['label', entry.isPinned ? entry.label : null]]) {
+        if (!text) continue;
+        const hits = where(text);
+        if (hits.length) {
+          return Promise.resolve({ source, context: source === 'text' ? null : text, hits, total: hits.length });
+        }
+      }
+      return Promise.resolve({ source: null, context: null, hits: [], total: 0 });
+    }
+    // IMP-05: the browser has no save or open panel; a sample answer. 5.3:
+    // as Rust, a short password is refused before the panel.
+    case 'export_backup': {
+      if (typeof args?.password === 'string' && [...args.password].length < 8) return Promise.reject('raff/backup-password-short');
+      const parts = args?.parts ?? {};
+      return Promise.resolve({
+        saved: true,
+        items: parts.pinned ? PINNED.length : 0,
+        pictures: 0,
+        picturesLeft: 0,
+        templates: 0,
+        transforms: 0,
+        settings: Boolean(parts.settings),
+      });
+    }
+    // Fix 1: the sample file is encrypted (5.3): sealed until `unlock_backup`
+    // opens it with the sample password, «12345678».
+    case 'inspect_backup':
+      return Promise.resolve({ chosen: true, token: 'mock-backup', encrypted: true, locked: true });
+    case 'unlock_backup':
+      if (typeof args?.password === 'string' && args.password !== '12345678') return Promise.reject('raff/backup-wrong-password');
+      return Promise.resolve({
+        chosen: true,
+        token: 'mock-backup',
+        encrypted: true,
+        locked: false,
+        parts: { pinned: true, pictures: true, settings: true, transforms: true },
+        pinned: 2,
+        newPinned: 1,
+        templates: 1,
+        newTemplates: 1,
+        pictures: 2,
+        newPictures: 2,
+        transforms: 1,
+        newTransforms: 1,
+        settings: { ...SETTINGS, appearance: 'dark', followSystem: false, racks: { ...(SETTINGS.racks ?? {}), count: 2 } },
+        racksInFile: true,
+      });
+    case 'discard_backup':
+      return Promise.resolve(null);
     // As Rust, it announces when it added something: the sample adds one.
-    case 'import_backup':
+    case 'import_backup': {
+      const extra = {
+        templatesAdded: args.pinned === false ? 0 : 1,
+        picturesAdded: args.pictures ? 2 : 0,
+        picturesSkipped: 0,
+        transformsAdded: args.transforms ? 1 : 0,
+        transformsSkipped: 0,
+      };
+      if (args.pinned === false) return Promise.resolve({ imported: true, added: 0, skipped: 0, ...extra, settings: { ...SETTINGS }, racksInFile: true });
       PINNED.push({ ...PINNED[0], id: `imported-${PINNED.length}`, text: 'عنصر مستورد', label: undefined });
-      return Promise.resolve({ imported: true, added: 1, skipped: 0, settings: { ...SETTINGS }, racksInFile: true });
+      return Promise.resolve({ imported: true, added: 1, skipped: 0, ...extra, settings: { ...SETTINGS }, racksInFile: true });
+    }
     // IMP-07, as Rust: pinned items only, trimmed, capped, blank clears.
     case 'set_label': {
       const entry = PINNED.find((item) => item.id === args.id);
@@ -386,6 +609,7 @@ function answer(cmd, args) {
       RECENT.length = 0;
       return Promise.resolve(null);
     case 'clear_learning':
+      MOCK_DISMISSED.clear();
       for (const entry of [...PINNED, ...RECENT]) {
         entry.copyCount = 0;
         entry.pasteCount = 0;
@@ -450,6 +674,50 @@ function answer(cmd, args) {
     case 'commit_delete':
       if (pendingDelete?.token === args.token) pendingDelete = null;
       return Promise.resolve(null);
+    // Templates (4.2), held for the page's life.
+    case 'list_templates':
+      return Promise.resolve(structuredClone(MOCK_TEMPLATES.filter((t) => PINNED.some((entry) => entry.id === t.itemId))));
+    case 'save_template':
+      if (!args?.template) return Promise.resolve(null);
+      MOCK_TEMPLATES = [...MOCK_TEMPLATES.filter((t) => t.itemId !== args.template.itemId), structuredClone(args.template)];
+      announce('raff://templates-changed');
+      return Promise.resolve(structuredClone(args.template));
+    case 'remove_template':
+      MOCK_TEMPLATES = MOCK_TEMPLATES.filter((t) => t.itemId !== args.itemId);
+      announce('raff://templates-changed');
+      return Promise.resolve(null);
+    case 'template_sources':
+      return Promise.resolve({
+        clipboard: args.clipboard ? 'INV-80421' : null,
+        racks: (args.racks ?? [])
+          .filter((n) => MOCK_RACKS.get(n)?.[0]?.type !== 'image' && MOCK_RACKS.has(n))
+          .map((n) => ({ n, text: MOCK_RACKS.get(n)[0].text })),
+      });
+    // «الأكثر استخدامًا» (4.2): `?used=demo` starts with the section on. The
+    // ranking is Rust's (usage.rs); here the most pasted come first.
+    // «وضع العرض» (5.1): `?presenting=1` shows the preview as it is shared.
+    case 'presentation_state':
+      return Promise.resolve(new URLSearchParams(globalThis.location?.search ?? '').get('presenting') === '1');
+    case 'get_usage':
+      return Promise.resolve({
+        enabled: mockUsageOn,
+        learning: SETTINGS.learningEnabled,
+        ids:
+          mockUsageOn && SETTINGS.learningEnabled
+            ? [...PINNED, ...RECENT]
+                .filter((e) => e.type !== 'image' && (e.pasteCount >= 2 || e.copyCount >= 3) && !MOCK_DISMISSED.has(e.id))
+                .sort((a, b) => b.pasteCount * 5 + b.copyCount - (a.pasteCount * 5 + a.copyCount))
+                .map((e) => e.id)
+            : [],
+      });
+    case 'set_usage_section':
+      mockUsageOn = Boolean(args.enabled);
+      announce('raff://usage-changed');
+      return Promise.resolve(null);
+    case 'dismiss_suggestion':
+      MOCK_DISMISSED.add(args.id);
+      announce('raff://usage-changed');
+      return Promise.resolve(null);
     case 'learning_summary':
       return Promise.resolve(
         [...PINNED, ...RECENT].slice(0, 5).map((i) => ({
@@ -460,6 +728,50 @@ function answer(cmd, args) {
           lastUsedAt: i.lastUsedAt,
         }))
       );
+    case 'saved_from_app': {
+      const from = (item) => item.sourceAppBundleId === args.bundleId;
+      return Promise.resolve({ onDisk: RECENT.filter(from).length, inMemory: 0, pinned: PINNED.filter(from).length });
+    }
+    case 'forget_from_app': {
+      const before = RECENT.length;
+      for (let i = RECENT.length - 1; i >= 0; i--) if (RECENT[i].sourceAppBundleId === args.bundleId) RECENT.splice(i, 1);
+      return Promise.resolve(before - RECENT.length);
+    }
+    case 'exclude_app': {
+      if (!args.bundleId) return Promise.reject('raff/no-source');
+      const added = !SETTINGS.excludedApps.includes(args.bundleId);
+      if (added) SETTINGS.excludedApps = [...SETTINGS.excludedApps, args.bundleId];
+      MOCK_LAST_EXCLUDED = added ? args.bundleId : null;
+      const from = (item) => item.sourceAppBundleId === args.bundleId;
+      return Promise.resolve({ added, saved: { onDisk: RECENT.filter(from).length, inMemory: 0, pinned: PINNED.filter(from).length } });
+    }
+    case 'undo_exclude_app': {
+      if (MOCK_LAST_EXCLUDED !== args.bundleId) return Promise.resolve(false);
+      SETTINGS.excludedApps = SETTINGS.excludedApps.filter((id) => id !== args.bundleId);
+      MOCK_LAST_EXCLUDED = null;
+      return Promise.resolve(true);
+    }
+    case 'collect_start':
+      MOCK_COLLECTION ??=
+        params.get('collect') === 'demo'
+          ? [
+              { text: 'Raff — a keyboard-first clipboard', type: 'text', sourceApp: 'Safari' },
+              { text: 'A quote from the article', type: 'text', sourceApp: 'Notes' },
+              { text: 'Raff — a keyboard-first clipboard', type: 'text', sourceApp: 'Safari' },
+            ]
+          : [];
+      announce('raff://collect', { active: true, count: MOCK_COLLECTION.length, full: false });
+      return Promise.resolve({ active: true, count: MOCK_COLLECTION.length, full: false });
+    case 'collect_state':
+      return Promise.resolve({ active: MOCK_COLLECTION !== null, count: MOCK_COLLECTION?.length ?? 0, full: false });
+    case 'collect_cancel':
+    case 'collect_finish': {
+      const pieces = MOCK_COLLECTION ?? [];
+      const had = MOCK_COLLECTION !== null;
+      MOCK_COLLECTION = null;
+      announce('raff://collect', { active: false, count: 0, full: false });
+      return Promise.resolve(cmd === 'collect_finish' ? pieces : had);
+    }
     case 'list_running_apps':
       return Promise.resolve([
         { name: 'Safari', bundleId: 'com.apple.Safari' },
@@ -468,7 +780,15 @@ function answer(cmd, args) {
     case 'update_settings': {
       // The racks are patched field by field, as in Rust (`RackPatch`).
       const { racks, ...rest } = args.settings ?? {};
+      const languageBefore = SETTINGS.language;
+      if ('language' in rest && rest.language !== 'ar' && rest.language !== 'en') {
+        return Promise.reject('raff/invalid-language');
+      }
       Object.assign(SETTINGS, rest);
+      // Rust tells every window once, with the new language (i18n-contract §1).
+      if (SETTINGS.language !== languageBefore) {
+        announce('language-changed', { language: SETTINGS.language });
+      }
       const kindsBefore = [...SETTINGS.racks.kinds];
       if (racks) Object.assign(SETTINGS.racks, racks);
       reconfigureRacks(kindsBefore);
@@ -483,12 +803,22 @@ function answer(cmd, args) {
         racks: Array.from({ length: SETTINGS.racks.count }, (_, i) => {
           const items = MOCK_RACKS.get(i + 1) ?? [];
           const kind = rackKind(i + 1);
+          const looping = rackLooping(i + 1);
+          const cursor = looping && items.length ? Math.min(MOCK_CURSOR.get(i + 1) ?? 0, items.length - 1) : 0;
+          // 3.2's fields only where they say something: a page reads an
+          // absent one as Rust's null or false.
+          const named = rackLabelPart(SETTINGS.racks.names, i + 1);
+          const symbol = rackLabelPart(SETTINGS.racks.symbols, i + 1);
           return {
             n: i + 1,
             kind,
+            ...(named ? { name: named } : {}),
+            ...(symbol ? { symbol } : {}),
+            ...(looping ? { looping, position: items.length ? cursor + 1 : null } : {}),
+            ...(MOCK_LAST_OUT.has(i + 1) ? { canRestore: true } : {}),
             queued: items.length,
             expiresAt: items.length ? (MOCK_EXPIRES.get(i + 1) ?? null) : null,
-            item: items[0] ?? null,
+            item: items[cursor] ?? null,
             sealState: kind === 'locked' && items.length ? (MOCK_AWAY.has(i + 1) ? 'otherDevice' : 'ok') : null,
           };
         }),
@@ -511,11 +841,14 @@ function answer(cmd, args) {
         if (!MOCK_LOCKED_AVAILABLE) return Promise.reject('raff/locked-unavailable');
         MOCK_RACKS.set(args.n, [lockedItem()]);
         MOCK_AWAY.delete(args.n);
-      } else if (kind === 'queue') {
+      } else if (isQueueKind(kind)) {
         // Added at the end; a full queue refuses, nothing is dropped.
         const items = MOCK_RACKS.get(args.n) ?? [];
         if (items.length >= MOCK_MAX_QUEUE) return Promise.reject('raff/queue-full');
         MOCK_RACKS.set(args.n, [...items, placed]);
+        if (kind === 'temporaryQueue') {
+          MOCK_EXPIRES.set(args.n, Date.now() + SETTINGS.racks.temporaryMinutes * 60_000);
+        }
       } else {
         MOCK_RACKS.set(args.n, [placed]);
         if (kind === 'temporary') {
@@ -529,6 +862,8 @@ function answer(cmd, args) {
       MOCK_RACKS.delete(args.n);
       MOCK_EXPIRES.delete(args.n);
       MOCK_AWAY.delete(args.n);
+      MOCK_LAST_OUT.delete(args.n);
+      MOCK_CURSOR.delete(args.n);
       return Promise.resolve(null);
     // المرحلة ١٣ب: the secret field, sealed onto a locked rack; nothing of
     // its text is kept, here as in Rust.
@@ -558,9 +893,52 @@ function answer(cmd, args) {
       if (!(MOCK_RACKS.get(args.n)?.length > 0)) return Promise.reject('raff/rack-empty');
       if (rackKind(args.n) === 'locked' && MOCK_AWAY.has(args.n)) return Promise.reject('raff/locked-elsewhere');
       if (!MOCK_AX_TRUSTED) return Promise.reject('raff/needs-accessibility');
-      // A queue lets go of its first once it is pasted.
-      if (rackKind(args.n) === 'queue') MOCK_RACKS.get(args.n).shift();
+      // A queue lets go of its first once it is pasted, kept for «استعد»; a
+      // repeating one moves its place on (3.2).
+      if (rackLooping(args.n)) {
+        const length = MOCK_RACKS.get(args.n).length;
+        MOCK_CURSOR.set(args.n, ((MOCK_CURSOR.get(args.n) ?? 0) + 1) % length);
+      } else if (isQueueKind(rackKind(args.n))) {
+        MOCK_LAST_OUT.set(args.n, MOCK_RACKS.get(args.n).shift());
+      }
       return Promise.resolve(true);
+    // 3.2: a queue's values, managed (`rack_queue.rs`).
+    case 'get_queue':
+    case 'get_queue_text':
+    case 'edit_queue':
+    case 'add_to_queue': {
+      if (!SETTINGS.racks.enabled) return Promise.reject('raff/racks-off');
+      if (!(args.n >= 1 && args.n <= SETTINGS.racks.count)) return Promise.reject('raff/no-such-rack');
+      expireRacks();
+      if (!isQueueKind(rackKind(args.n))) return Promise.reject('raff/not-queue');
+      if (cmd === 'get_queue_text') {
+        const items = queueItems(args.n);
+        const start = rackLooping(args.n) ? (MOCK_CURSOR.get(args.n) ?? 0) : 0;
+        return Promise.resolve(
+          [...items.slice(start), ...items.slice(0, start)].filter((i) => i.type !== 'image').map((i) => i.text)
+        );
+      }
+      if (cmd === 'edit_queue') {
+        const refused = editQueue(args.n, args.edit);
+        if (refused) return Promise.reject(refused);
+      }
+      if (cmd === 'add_to_queue') {
+        const values = Array.isArray(args.values) ? args.values : [];
+        if (!values.length || values.length > MOCK_MAX_QUEUE) return Promise.reject('raff/batch-invalid');
+        const items = queueItems(args.n);
+        if (values.length > MOCK_MAX_QUEUE - items.length) return Promise.reject('raff/queue-room');
+        const source = [...PINNED, ...RECENT].find((candidate) => candidate.id === args.id);
+        const placedAt = Date.now();
+        MOCK_RACKS.set(args.n, [
+          ...items,
+          ...values.map((text) => ({ type: 'text', text, sourceApp: source?.sourceApp ?? '', placedAt, hasImage: false })),
+        ]);
+        if (rackKind(args.n) === 'temporaryQueue') {
+          MOCK_EXPIRES.set(args.n, placedAt + SETTINGS.racks.temporaryMinutes * 60_000);
+        }
+      }
+      return Promise.resolve(queueView(args.n));
+    }
     // Nothing clashes in the browser: no other shortcuts to meet.
     case 'check_hotkey':
       return Promise.resolve([]);
@@ -629,6 +1007,9 @@ function answer(cmd, args) {
       return new Promise((resolve) => setTimeout(() => resolve(MOCK_IMAGE), 400));
     case 'report_remove_image':
       mockImage = null;
+      return Promise.resolve(null);
+    case 'answer_capture_consent':
+      SETTINGS.captureEnabled = Boolean(args.start);
       return Promise.resolve(null);
 
     default:

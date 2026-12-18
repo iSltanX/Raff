@@ -258,7 +258,7 @@ impl Enclave for FakeEnclave {
         id
     }
 
-    fn confirm(&self, ctx: &u64, reason: &str) -> Result<(), Error> {
+    fn confirm(&self, ctx: &u64, reason: &'static str) -> Result<(), Error> {
         let hook = {
             let mut s = self.state();
             s.calls.push("confirm");

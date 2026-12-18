@@ -17,6 +17,8 @@ const TABS = [
   { name: 'الخصوصية', suffix: 'privacy' },
   // «الرفوف» in «التعلّم»'s place: still five (ت١٠٨).
   { name: 'الرفوف', suffix: 'racks' },
+  // «التحويلات» (3.5), before «حول».
+  { name: 'التحويلات', suffix: 'transforms' },
   { name: 'حول', suffix: 'about' },
 ];
 
@@ -116,7 +118,10 @@ async function mountSettings() {
 }
 
 const byId = (dom, id) => dom.window.document.getElementById(id);
-const tabs = (dom) => [...dom.window.document.querySelectorAll('#settings-tabs [role="tab"]')];
+// «التحويلات» is registered hidden for a later phase (settings/transforms.js):
+// the tabs are the ones shown.
+const tabs = (dom) =>
+  [...dom.window.document.querySelectorAll('#settings-tabs [role="tab"]')].filter((tab) => !tab.hidden);
 const panels = (dom) => [...dom.window.document.querySelectorAll('[role="tabpanel"]')];
 const selectedTabs = (dom) =>
   tabs(dom).filter((tab) => tab.getAttribute('aria-selected') === 'true');
@@ -149,7 +154,7 @@ test('compact tabbed Settings contract and interactions', async (t) => {
   // production. Mount it once and drive every assertion through that session.
   const { dom, fake, uncaught } = await mountSettings();
 
-  await t.test('exactly five labelled ARIA tabs expose one initial page', async (tabTest) => {
+  await t.test('exactly six labelled ARIA tabs expose one initial page', async (tabTest) => {
     const tablist = byId(dom, 'settings-tabs');
     assert.ok(tablist, 'the Settings tab list exists');
     assert.equal(tablist.getAttribute('role'), 'tablist');
@@ -158,8 +163,8 @@ test('compact tabbed Settings contract and interactions', async (t) => {
 
     const actualTabs = tabs(dom);
     const actualPanels = panels(dom);
-    assert.equal(actualTabs.length, 5, 'there are exactly five tabs');
-    assert.equal(actualPanels.length, 5, 'there are exactly five tab panels');
+    assert.equal(actualTabs.length, TABS.length, 'there are exactly six tabs');
+    assert.equal(actualPanels.length, TABS.length, 'there are exactly six tab panels');
 
     for (const [index, expected] of TABS.entries()) {
       await tabTest.test(expected.name, () => {

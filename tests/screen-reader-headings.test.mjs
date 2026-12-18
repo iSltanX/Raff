@@ -17,7 +17,9 @@ test('the update window has a heading a screen reader can reach', () => {
   const doc = new JSDOM(read('src/update.html')).window.document;
   const h1 = doc.querySelector('main h1');
   assert.ok(h1, 'a top-level heading in the window');
-  assert.equal(h1.textContent.trim(), 'تحديث رفّ');
+  // The words come from the catalog once the page runs (js/update.js).
+  const words = JSON.parse(read('src/locales/ar/windows.json'));
+  assert.equal(words[h1.dataset.i18n], 'تحديث رفّ');
   assert.ok(h1.classList.contains('sr-only'), 'read, not drawn');
 });
 

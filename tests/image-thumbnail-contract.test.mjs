@@ -1,12 +1,26 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const project = path.join(here, '..');
 const read = (file) => readFileSync(path.join(project, file), 'utf8');
+/** The panel's source since 2.1: panel.js and its modules under src/js/panel/
+ *  and src/js/actions/, read in full. */
+const panelSource = () =>
+  [
+    'src/js/panel.js',
+    ...['panel', 'actions'].flatMap((dir) =>
+      readdirSync(new URL(`../src/js/${dir}`, import.meta.url), { recursive: true })
+        .filter((f) => f.endsWith('.js'))
+        .sort()
+        .map((f) => `src/js/${dir}/${f}`)
+    ),
+  ]
+    .map(read)
+    .join('\n');
 
 test('native and CSS thumbnail contracts agree at 2x without cropping', () => {
   const monitor = read('src-tauri/src/monitor.rs');
@@ -21,7 +35,7 @@ test('native and CSS thumbnail contracts agree at 2x without cropping', () => {
 });
 
 test('image rows expose a designed loading/fallback surface', () => {
-  const panel = read('src/js/panel.js');
+  const panel = panelSource();
   assert.match(panel, /placeholder\.append\(createIcon\(IMAGE, 'preview-thumb-icon'\)\)/u);
   assert.match(panel, /thumb\.dataset\.state = 'loading'/u);
   assert.match(panel, /thumb\.dataset\.state = 'ready'/u);

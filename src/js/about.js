@@ -3,29 +3,39 @@
 // Everything on this window is static except three things: the compact version
 // label (read from the running app), the repository control (the URL
 // lives in Rust — nothing but the command name crosses IPC), and the update
-// check, which reports its outcome as one Arabic line under the button. The
+// check, which reports its outcome as one short line under the button. The
 // full download/install/restart cycle is deliberately NOT reimplemented here;
 // that lives in the update window (js/update-flow.js).
 
 import { api } from './store.js';
-import { arabicDigits } from './logic.js';
+import { onLanguageChange, syncLanguage, t } from './i18n.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const el = (id) => document.getElementById(id);
+const doc = document;
+const el = (id) => doc.getElementById(id);
 const shellEl = el('about');
 const versionEl = el('app-version');
 const statusEl = el('update-status');
 const updateBtn = el('update-btn');
 
-// The outcome is always one of these three short lines. A raw message from the
+// The outcome is always one of these short lines. A raw message from the
 // updater is never rendered: it can be long enough to upset the designed
-// vertical rhythm, and it is not written in Arabic. Same rule as the panel's
-// failure view.
-const CHECKING = 'جارٍ التحقق…';
-const UP_TO_DATE = 'أنت على أحدث إصدار من رفّ.';
-const CHECK_FAILED = 'تعذّر التحقق من التحديث.';
+// vertical rhythm, and it is not the interface's wording. Same rule as the
+// panel's failure view.
+let version = '';
+let status = null; // { key, params } of the line under the button
+
+/** Every word of the page, in the interface language. */
+function translate() {
+  for (const node of doc.querySelectorAll('[data-i18n]')) node.textContent = t(node.dataset.i18n);
+  for (const node of doc.querySelectorAll('[data-i18n-label]')) node.setAttribute('aria-label', t(node.dataset.i18nLabel));
+  for (const node of doc.querySelectorAll('[data-i18n-title]')) node.setAttribute('title', t(node.dataset.i18nTitle));
+  doc.title = t('windows.about.title');
+  if (version) versionEl.textContent = t('windows.about.version', { version });
+  if (status) statusEl.textContent = t(status.key, status.params);
+}
 
 // ─── Window chrome ────────────────────────────────────────────────────────
 
@@ -46,9 +56,11 @@ async function loadVersion() {
   try {
     // The settings payload carries the version; the state would bring every
     // clip along with it.
-    const { version } = (await api.getSettings()) ?? {};
-    if (!version) return; // no version, no line — never a fake number
-    versionEl.textContent = `الإصدار \u2066${version}\u2069`;
+    const payload = (await api.getSettings()) ?? {};
+    syncLanguage(payload.settings);
+    if (!payload.version) return; // no version, no line — never a fake number
+    version = payload.version;
+    translate();
   } catch {
     // A version we could not read is simply not shown.
   }
@@ -75,11 +87,12 @@ el('report-btn').addEventListener('click', () => {
 // filled in the same tick is often missed by VoiceOver.
 // Its tone repeats what the words say (Figma 45:6180): success, danger, or
 // none while checking.
-function setStatus(text, tone = '') {
-  statusEl.textContent = text;
+function setStatus(key, tone = '', params) {
+  status = { key, params };
+  statusEl.textContent = t(key, params);
   if (tone) statusEl.dataset.tone = tone;
   else delete statusEl.dataset.tone;
-  shellEl.classList.toggle('has-status', Boolean(text));
+  shellEl.classList.toggle('has-status', Boolean(key));
 }
 
 let checking = false;
@@ -88,23 +101,25 @@ updateBtn.addEventListener('click', async () => {
   if (checking) return;
   checking = true;
   updateBtn.disabled = true;
-  setStatus(CHECKING);
+  setStatus('windows.about.update.checking');
   try {
     const result = await api.checkForUpdate();
     if (result?.status === 'available' && result.version) {
-      setStatus(`يتوفّر إصدار جديد: ${arabicDigits(result.version)}`, 'accent');
+      setStatus('windows.about.update.available', 'accent', { version: result.version });
       api.openUpdates?.().catch(() => {});
     } else if (result?.status === 'upToDate') {
-      setStatus(UP_TO_DATE, 'success');
+      setStatus('windows.about.update.uptodate', 'success');
     } else {
-      setStatus(CHECK_FAILED, 'danger');
+      setStatus('windows.about.update.failed', 'danger');
     }
   } catch {
-    setStatus(CHECK_FAILED, 'danger');
+    setStatus('windows.about.update.failed', 'danger');
   } finally {
     checking = false;
     updateBtn.disabled = false;
   }
 });
 
+onLanguageChange(translate);
+translate();
 loadVersion();

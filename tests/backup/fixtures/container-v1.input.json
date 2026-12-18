@@ -1,0 +1,10 @@
+{
+  "comment": "The inputs of container-v1.json: backup_crypto.rs seals these into exactly that file, and tests/backup/container-vector.test.mjs opens it with Node's own Argon2id and ChaCha20-Poly1305. The password is NFC.",
+  "password": "كلمة مرور تجريبية 2026",
+  "saltHex": "000102030405060708090a0b0c0d0e0f",
+  "nonceHex": "101112131415161718191a1b1c1d1e1f2021222324252627",
+  "memoryKib": 65536,
+  "iterations": 3,
+  "parallelism": 4,
+  "plaintext": "{\"format\":\"raff-backup\",\"version\":2,\"exportedAt\":0,\"pinned\":[{\"type\":\"text\",\"text\":\"مرحبًا 123\",\"label\":\"تحية\",\"createdAt\":0}]}"
+}

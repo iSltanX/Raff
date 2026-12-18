@@ -1,0 +1,14 @@
+{
+  "hud.copied": "على الرفّ {n}",
+  "hud.copied_count": "على الرفّ {n}، وفيه {count}",
+  "hud.pasted": "من الرفّ {n}",
+  "hud.pasted_count": "من الرفّ {n}، بقي {count}",
+  "hud.chord.paste": "الصق من رفّ: اختر رقمه",
+  "hud.chord.copy": "انسخ إلى رفّ: اختر رقمه",
+  "hud.chord.hint": "اضغط رقم الرفّ، أو Esc للإلغاء.",
+  "hud.chord.failed": "تعذّر بدء الوتر. استعمل اختصار الرفّ، أو قائمة رفّ.",
+  "hud.chord.cancelled": "أُلغي الوتر.",
+  "hud.racks_empty": "الرفوف فارغة. انسخ إلى رفّ أولًا، ثم افتح المبدّل.",
+  "hud.locked_rack": "رفّ مقفل",
+  "hud.image": "صورة"
+}

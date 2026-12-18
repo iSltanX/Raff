@@ -105,6 +105,12 @@
   --accent-on-inverse: #90d8db;
   --brand-ink: #111919;
   --brand-accent: #158186;
+  /* The app icon's teal/50 plate is 1.05:1 on the window: a 1px line of
+     neutral 200 (#ced5d5, 1.47:1) round the plate parts the two, flat. It is
+     the plate's own outline (brand-geometry.mjs squirclePath), drawn behind
+     the icon, so only its outer half shows. Dark needs none: the light plate
+     stands out by itself. */
+  --icon-edge: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'><path d='M627.36 100c103.834 0 155.751 0 195.41 20.207a185.4 185.4 0 0 1 81.023 81.023c20.207 39.659 20.207 91.576 20.207 195.41L924 627.36c0 103.834 0 155.751 -20.207 195.41a185.4 185.4 0 0 1 -81.023 81.023c-39.659 20.207 -91.576 20.207 -195.41 20.207L396.64 924c-103.834 0 -155.751 0 -195.41 -20.207a185.4 185.4 0 0 1 -81.023 -81.023c-20.207 -39.659 -20.207 -91.576 -20.207 -195.41L100 396.64c0 -103.834 0 -155.751 20.207 -195.41a185.4 185.4 0 0 1 81.023 -81.023c39.659 -20.207 91.576 -20.207 195.41 -20.207Z' fill='none' stroke='%23ced5d5' stroke-width='2' vector-effect='non-scaling-stroke'/></svg>");
   /* The installer window (src-tauri/dmg/background.html), light in every
      appearance, so these have no dark counterpart. Its ground is neutral 200,
      so the icon's teal/50 plate stands out by its own colour (1.39:1), not by
@@ -183,6 +189,7 @@
   --accent-on-inverse: #90d8db;
   --brand-ink: #f8fafa;
   --brand-accent: #62bfc4;
+  --icon-edge: none;
   --focus: #62bfc4;
   /* oklch(0.45 0.09 100): ink on it 7.0:1. */
   --highlight: #615608;
@@ -200,6 +207,74 @@
 
   --toggle-off: #879090;
   --knob: #f8fafa;
+}
+
+/* The ramps «المدّ», every step of docs/brand/tokens.json (tests/brand/ keeps
+   the two equal). macOS 12's WebKit has no oklch(), so each step is written
+   in hex first and restated in OKLCH where it is understood. The roles below
+   stay in hex, the same values. */
+:root {
+  --teal-50: #edfafa;
+  --teal-75: #e2f6f7;
+  --teal-100: #d8f3f4;
+  --teal-200: #b6e7e9;
+  --teal-300: #90d8db;
+  --teal-400: #62bfc4;
+  --teal-500: #3fa0a5;
+  --teal-600: #158186;
+  --teal-700: #04666b;
+  --teal-800: #044e51;
+  --teal-900: #00383b;
+  --teal-950: #032729;
+  --neutral-0: #ffffff;
+  --neutral-50: #f8fafa;
+  --neutral-100: #eff3f3;
+  --neutral-150: #e2e7e8;
+  --neutral-200: #ced5d5;
+  --neutral-300: #acb4b5;
+  --neutral-400: #99a2a2;
+  --neutral-500: #879090;
+  --neutral-550: #767f80;
+  --neutral-600: #666f70;
+  --neutral-700: #4d5656;
+  --neutral-800: #3b4445;
+  --neutral-850: #2a3333;
+  --neutral-900: #1f2828;
+  --neutral-925: #182021;
+  --neutral-950: #111919;
+}
+
+@supports (color: oklch(0% 0 0)) {
+  :root {
+    --teal-50: oklch(0.9755 0.0137 196.9);
+    --teal-75: oklch(0.9588 0.0211 200.4);
+    --teal-100: oklch(0.9449 0.0283 199.4);
+    --teal-200: oklch(0.895 0.05 200);
+    --teal-300: oklch(0.836 0.0718 199.2);
+    --teal-400: oklch(0.75 0.089 200);
+    --teal-500: oklch(0.65 0.089 200);
+    --teal-600: oklch(0.55 0.089 200);
+    --teal-700: oklch(0.4645 0.078 200.8);
+    --teal-800: oklch(0.385 0.064 200);
+    --teal-900: oklch(0.3098 0.0527 200.7);
+    --teal-950: oklch(0.25 0.04 200);
+    --neutral-0: oklch(1 0 0);
+    --neutral-50: oklch(0.9836 0.0021 197.1);
+    --neutral-100: oklch(0.9611 0.0043 197.1);
+    --neutral-150: oklch(0.9244 0.0056 211);
+    --neutral-200: oklch(0.8676 0.0076 197);
+    --neutral-300: oklch(0.7639 0.0091 205.9);
+    --neutral-400: oklch(0.705 0.01 200);
+    --neutral-500: oklch(0.646 0.0105 196.9);
+    --neutral-550: oklch(0.5893 0.0108 204.9);
+    --neutral-600: oklch(0.5344 0.0111 204.8);
+    --neutral-700: oklch(0.4452 0.0114 196.7);
+    --neutral-800: oklch(0.38 0.012 200);
+    --neutral-850: oklch(0.3127 0.0123 196.5);
+    --neutral-900: oklch(0.2682 0.0126 196.4);
+    --neutral-925: oklch(0.2361 0.0117 205.7);
+    --neutral-950: oklch(0.2054 0.0118 196.3);
+  }
 }
 
 *,
@@ -313,9 +388,9 @@ bdi,
   background: var(--line-strong) padding-box;
 }
 
-/* The mark «المدّ»: two masks sharing one 26 × 16.12 frame, the word in ink
+/* The word «رفّ»: two masks sharing one 454 × 283.62 frame, the word in ink
    and its shadda in teal. Its box sets the size; the drawing keeps its
-   proportions (26 : 16, a golden rectangle). */
+   proportions (1.601 : 1). */
 .mark-base,
 .mark-card {
   display: block;
@@ -333,6 +408,61 @@ bdi,
   background: var(--brand-accent);
   -webkit-mask-image: url('assets/brand/mark-card.svg');
   mask-image: url('assets/brand/mark-card.svg');
+}
+
+/* The app icon wherever a page shows it, with its edge (--icon-edge) behind. */
+img[src='assets/app-icon.png'] {
+  background: var(--icon-edge) center / 100% 100% no-repeat;
+}
+
+/* The word in the interface language, drawn inline in the page: Arabic in ink
+   with its shadda in teal, English in ink alone. The `lang` of the document
+   picks one, so a live language change swaps it.
+
+   The icon rule (BRAND.md §8, Sultan, 18/12/2026): where the word stands with
+   the app icon, the Arabic interface shows the icon alone — the Arabic word is
+   already on it — and the English one adds «Raff» under it, at 14 px, about
+   40% under its earlier size. Such a word is `.wordmark.with-icon` and carries
+   the English drawing only. Where the word stands alone (the welcome's
+   splash), both are drawn, at full size. */
+.wordmark {
+  display: block;
+  flex: none;
+}
+
+.wordmark svg {
+  display: block;
+  height: 100%;
+  width: auto;
+  fill: var(--brand-ink);
+  fill-rule: evenodd;
+}
+
+/* The same two halves as the masks above, drawn as paths: no mask on them. */
+.wordmark path {
+  -webkit-mask: none;
+  mask: none;
+}
+
+.wordmark .mark-card {
+  fill: var(--brand-accent);
+}
+
+.wordmark .wordmark-en,
+:root[lang='en'] .wordmark .wordmark-ar {
+  display: none;
+}
+
+:root[lang='en'] .wordmark .wordmark-en {
+  display: block;
+}
+
+.wordmark.with-icon {
+  height: 14px;
+}
+
+:root:not([lang='en']) .wordmark.with-icon {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

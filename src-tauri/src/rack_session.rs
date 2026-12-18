@@ -50,6 +50,7 @@ use std::time::{Duration, Instant};
 use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 
+use crate::i18n::{plural, t, tf};
 use crate::locked_rack::Error as LockError;
 use crate::macos::{FocusedField, FrontApp, PasteAccess, KEY_C, KEY_V};
 use crate::monitor::OwnWrites;
@@ -303,6 +304,9 @@ pub struct Rules {
     /// next copy the user makes, and a rack's copy gives the clipboard back.
     pub paused: bool,
     pub excluded_apps: Vec<String>,
+    /// The apps kept in memory alone (4.1): what is copied in one goes on a
+    /// temporary rack or queue alone.
+    pub memory_apps: Vec<String>,
     /// «أعد حافظة النظام كما كانت».
     pub restore: bool,
     /// «لا تحفظ ما يشبه مفتاحًا سريًا» (IMP-10): what looks like a key is
@@ -321,6 +325,7 @@ impl Default for Rules {
             capture_enabled: true,
             paused: false,
             excluded_apps: Vec::new(),
+            memory_apps: Vec::new(),
             restore: true,
             skip_secrets: false,
             no_restore_apps: Vec::new(),
@@ -341,6 +346,13 @@ pub trait Platform: Send + Sync + 'static {
     fn focused_field(&self) -> FocusedField;
     fn paste_access(&self) -> PasteAccess;
     fn rules(&self) -> Rules;
+    /// One of `apps` held the front at some moment since `since` (4.1), as
+    /// the capture judges its window. None by default: the tests' platform
+    /// has no activations.
+    fn memory_app_since(&self, apps: &[String], since: Instant) -> Option<String> {
+        let _ = (apps, since);
+        None
+    }
     fn panel_shown(&self) -> bool;
     fn gate(&self) -> &OwnWrites;
     fn racks(&self) -> &RackStore;
@@ -400,6 +412,9 @@ pub enum Why {
     Paused,
     CaptureOff,
     Excluded,
+    /// The app is kept in memory alone (4.1) and the rack is written to
+    /// disk: a temporary rack or queue alone takes its copy.
+    MemoryOnly(u8),
     KeysHeld,
     Busy,
     Snapshot(SnapError),
@@ -452,84 +467,61 @@ fn locked_why(n: u8, err: LockError) -> Why {
     }
 }
 
-/// Western digits → Arabic-Indic, as the interface writes numbers.
-pub fn arabic_number(n: u8) -> String {
-    n.to_string()
-        .chars()
-        .map(|c| char::from_u32(0x0660 + c.to_digit(10).unwrap_or(0)).unwrap_or(c))
-        .collect()
-}
-
-/// A count of items in Arabic-Indic digits (a queue holds up to 20).
-pub fn arabic_count(n: usize) -> String {
-    n.to_string()
-        .chars()
-        .map(|c| char::from_u32(0x0660 + c.to_digit(10).unwrap_or(0)).unwrap_or(c))
-        .collect()
-}
-
 impl Why {
+    /// The reason and its step, in the language in use.
     pub fn say(&self) -> String {
-        match self {
-            Why::RacksOff => "الرفوف معطّلة. فعّلها من الإعدادات ← الرفوف.".into(),
-            Why::NoSuchRack(n) => format!(
-                "لا رفّ برقم {}. زِد عدد الرفوف من الإعدادات ← الرفوف.",
-                arabic_number(*n)
-            ),
-            Why::Empty(n) => format!("الرفّ {} فارغ.", arabic_number(*n)),
-            Why::QueueFull(n) => format!(
-                "طابور الرفّ {} ممتلئ ({} عنصرًا). الصق منه أو أفرغه، ثم أعد النسخ.",
-                arabic_number(*n),
-                arabic_number(u8::try_from(crate::storage::MAX_QUEUE).unwrap_or(u8::MAX))
-            ),
-            Why::ClipboardOff => "هذه نسخة تجربة من رفّ، فلا تلمس الحافظة.".into(),
+        self.say_as(&|n| n.to_string())
+    }
+
+    /// The same, with each rack called what `label` calls it — its name
+    /// beside its number (3.2).
+    pub fn say_as(&self, label: &dyn Fn(u8) -> String) -> String {
+        let (key, rack) = match self {
+            Why::RacksOff => ("racks.why.off", None),
+            Why::NoSuchRack(n) => ("racks.why.no_such_rack", Some(n)),
+            Why::Empty(n) => ("racks.why.empty", Some(n)),
+            Why::QueueFull(n) => {
+                let max = plural("racks.count.items", crate::storage::MAX_QUEUE as u64);
+                return tf("racks.why.queue_full", &[("n", &label(*n)), ("max", &max)]);
+            }
+            Why::ClipboardOff => ("racks.why.clipboard_off", None),
             // ت١١١: dropped after an update, or never granted — the one
             // step that covers both.
-            Why::NoAccessibility => {
-                "تحتاج الرفوف إذن تسهيل الوصول. أضف رفّ إلى قائمته، أو أزله ثم أضفه.".into()
-            }
-            Why::SecureField => "لا يُنسخ إلى الرفوف من حقل كلمة مرور.".into(),
-            Why::FieldUnknown => {
-                "تعذّر معرفة الحقل المركَّز، فلم يُنسخ شيء. أعد المحاولة بعد لحظة.".into()
-            }
-            Why::PasteDenied => {
-                "يحتاج رفّ إذن «اللصق من تطبيقات أخرى». اختر «سماح» في الخصوصية والأمن.".into()
-            }
-            Why::Paused => "الالتقاط موقوف، فلا يُنسخ شيء إلى الرفوف. استأنفه من قائمة رفّ.".into(),
-            Why::CaptureOff => "الالتقاط معطّل، فلا يُنسخ شيء إلى الرفوف. فعّله من قائمة رفّ.".into(),
-            Why::Excluded => "هذا التطبيق مستبعَد، فلا يُنسخ منه شيء إلى الرفوف.".into(),
-            Why::KeysHeld => "المفاتيح ما زالت مضغوطة. أفلتها ثم أعد المحاولة.".into(),
-            Why::Busy => "ما زالت عملية رفّ سابقة تجري. أعد المحاولة بعد لحظة.".into(),
-            Why::Snapshot(SnapError::FilePromise) => {
-                "حافظتك تحمل ملفًا لا يُحفظ مؤقتًا، فلم يُمسّ شيء.".into()
-            }
+            Why::NoAccessibility => ("racks.why.no_accessibility", None),
+            Why::SecureField => ("racks.why.secure_field", None),
+            Why::FieldUnknown => ("racks.why.field_unknown", None),
+            Why::PasteDenied => ("racks.why.paste_denied", None),
+            Why::Paused => ("racks.why.paused", None),
+            Why::CaptureOff => ("racks.why.capture_off", None),
+            Why::Excluded => ("racks.why.excluded", None),
+            Why::MemoryOnly(n) => ("racks.why.memory_only", Some(n)),
+            Why::KeysHeld => ("racks.why.keys_held", None),
+            Why::Busy => ("racks.why.busy", None),
+            Why::Snapshot(SnapError::FilePromise) => ("racks.why.file_promise", None),
             Why::Snapshot(SnapError::OverBytes | SnapError::OverTime) => {
-                "حافظتك أكبر من أن تُحفظ مؤقتًا، فلم يُمسّ شيء.".into()
+                ("racks.why.clipboard_too_big", None)
             }
-            Why::Snapshot(_) => "تعذّر حفظ حافظتك مؤقتًا، فلم يُمسّ شيء.".into(),
-            Why::FrontChanged => "تغيّر التطبيق الأمامي قبل الإرسال، فلم يُمسّ شيء.".into(),
-            Why::NotSent => "لم تصل الضغطة إلى التطبيق. أعد المحاولة.".into(),
-            Why::NothingCopied => "لم يُنسخ شيء: لا تحديد في التطبيق.".into(),
-            Why::Moved => "تغيّرت الحافظة أثناء النسخ، فتُركت كما هي.".into(),
-            Why::Concealed => "المحتوى سرّي، فلم يُحفظ على الرفّ.".into(),
-            Why::WriteFailed => "تعذّرت الكتابة على الحافظة. أعد المحاولة.".into(),
-            Why::RestoreFailed => "تعذّرت إعادة حافظتك كما كانت، فبقي عليها محتوى الرفّ.".into(),
-            Why::LockCancelled => "أُلغي التأكيد، فلم يُلصق شيء ولم تُمسّ الحافظة.".into(),
-            Why::LockNotConfirmed => "لم يُتحقَّق منك، فلم يُلصق شيء.".into(),
-            Why::LockedElsewhere(n) => format!(
-                "قُفل الرفّ {} على جهاز آخر، فلا يُفتح هنا. أفرغه من الإعدادات ← الرفوف.",
-                arabic_number(*n)
-            ),
-            Why::LockDamaged(n) => format!(
-                "تلف ما على الرفّ {} المقفل، فلا يُفتح. أفرغه من الإعدادات ← الرفوف.",
-                arabic_number(*n)
-            ),
-            Why::LockUnusable(n) => format!(
-                "تعذّر فتح الرفّ {} المقفل على هذا الجهاز، فلم يُلصق شيء.",
-                arabic_number(*n)
-            ),
-            Why::LockUnavailable => "لا يدعم هذا الجهاز الرفّ المقفل، فلم يُحفظ شيء.".into(),
-            Why::LockFailed => "تعذّر فتح الرفّ المقفل أو قفله، فلم يُمسّ شيء. أعد المحاولة.".into(),
+            Why::Snapshot(_) => ("racks.why.snapshot_failed", None),
+            Why::FrontChanged => ("racks.why.front_changed", None),
+            Why::NotSent => ("racks.why.not_sent", None),
+            Why::NothingCopied => ("racks.why.nothing_copied", None),
+            Why::Moved => ("racks.why.moved", None),
+            Why::Concealed => ("racks.why.concealed", None),
+            Why::WriteFailed => ("racks.why.write_failed", None),
+            Why::RestoreFailed => ("racks.why.restore_failed", None),
+            Why::LockCancelled => ("racks.why.lock_cancelled", None),
+            Why::LockNotConfirmed => ("racks.why.lock_not_confirmed", None),
+            Why::LockedElsewhere(n) => ("racks.why.locked_elsewhere", Some(n)),
+            Why::LockDamaged(n) => ("racks.why.lock_damaged", Some(n)),
+            Why::LockUnusable(n) => ("racks.why.lock_unusable", Some(n)),
+            Why::LockUnavailable => ("racks.why.lock_unavailable", None),
+            Why::LockFailed => ("racks.why.lock_failed", None),
+        };
+        match rack {
+            // No such rack has no name: its number alone.
+            Some(n) if matches!(self, Why::NoSuchRack(_)) => tf(key, &[("n", n)]),
+            Some(n) => tf(key, &[("n", &label(*n))]),
+            None => t(key).to_string(),
         }
     }
 
@@ -548,6 +540,7 @@ impl Why {
             Why::LockedElsewhere(_) => crate::racks::LOCKED_ELSEWHERE,
             Why::LockDamaged(_) => crate::racks::LOCKED_DAMAGED,
             Why::LockUnavailable => crate::racks::LOCKED_UNAVAILABLE,
+            Why::MemoryOnly(_) => crate::capture_policy::MEMORY_ONLY_RACK,
             _ => crate::commands::err::PASTE_FAILED,
         }
     }
@@ -557,12 +550,12 @@ impl Why {
     pub fn is_warning(&self) -> bool {
         matches!(
             self,
-            Why::Paused | Why::CaptureOff | Why::Excluded | Why::LockCancelled
+            Why::Paused | Why::CaptureOff | Why::Excluded | Why::MemoryOnly(_) | Why::LockCancelled
         )
     }
 }
 
-/// What a rack operation came to, for the HUD, VoiceOver, the menu-bar bird
+/// What a rack operation came to, for the HUD, VoiceOver, the menu-bar glyph
 /// and the windows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -713,6 +706,9 @@ impl<P: Platform> Engine<P> {
             }
         }
         self.session_ended();
+        // رفّ quits: what is in memory alone goes now, overwritten, with a
+        // temporary queue's undo memory (3.2).
+        self.platform.racks().wipe_temporary();
     }
 
     /// The screen locked, the Mac is going to sleep, another user switched in
@@ -845,7 +841,7 @@ impl<P: Platform> Engine<P> {
     /// How many a queue rack holds, `None` for any other kind.
     fn queue_count(&self, n: u8) -> Option<usize> {
         let racks = self.platform.racks();
-        (racks.kind_of(n) == crate::storage::RackKind::Queue).then(|| racks.queued(n))
+        crate::rack_queue::is_queue(racks.kind_of(n)).then(|| racks.queued(n))
     }
 
     fn board(&self) -> Result<Retained<NSPasteboard>, Why> {
@@ -919,6 +915,18 @@ impl<P: Platform> Engine<P> {
         }
         if rules.excluded_apps.contains(&press.front.bundle_id) {
             return Err(Why::Excluded);
+        }
+        // An app kept in memory alone in front since the press (4.1, as the
+        // capture judges its window): a rack written to disk refuses it
+        // before anything is sent.
+        if !crate::capture_policy::rack_takes_memory(self.platform.racks().kind_of(n))
+            && (rules.memory_apps.contains(&press.front.bundle_id)
+                || self
+                    .platform
+                    .memory_app_since(&rules.memory_apps, press.at)
+                    .is_some())
+        {
+            return Err(Why::MemoryOnly(n));
         }
         let board = self.board()?;
         let cfg = self.cfg();
@@ -1392,12 +1400,14 @@ impl Platform for SystemPlatform {
     fn rules(&self) -> Rules {
         use tauri::Manager;
         let state = self.app.state::<crate::AppState>();
-        let (racks, capture_enabled, excluded_apps, skip_secrets) = {
+        let (racks, capture_enabled, excluded_apps, memory_apps, skip_secrets) = {
             let store = crate::lock_store(&state.store);
             (
                 store.settings.racks.clone(),
                 store.settings.capture_enabled,
-                store.settings.excluded_apps.clone(),
+                // With the apps whose policy refuses capture (4.1).
+                crate::capture_policy::blocked_apps(&store.settings),
+                crate::capture_policy::memory_apps(&store.settings),
                 store.settings.skip_secrets,
             )
         };
@@ -1408,10 +1418,24 @@ impl Platform for SystemPlatform {
             capture_enabled,
             paused,
             excluded_apps,
+            memory_apps,
             restore: racks.restore_clipboard,
             skip_secrets,
             no_restore_apps: racks.no_restore_apps,
         }
+    }
+    fn memory_app_since(&self, apps: &[String], since: Instant) -> Option<String> {
+        if apps.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        crate::monitor::memory_app_in_window(
+            &crate::macos::activation_snapshot(),
+            apps,
+            "",
+            now,
+            now.saturating_duration_since(since),
+        )
     }
     fn panel_shown(&self) -> bool {
         crate::panel::is_shown()
@@ -2113,7 +2137,7 @@ mod tests {
                 ..
             })
         ));
-        assert!(Why::QueueFull(1).say().contains("٢٠"));
+        assert!(Why::QueueFull(1).say().contains("20"));
     }
 
     #[test]
@@ -2308,6 +2332,41 @@ mod tests {
         );
     }
 
+    /// 4.1 (Sultan's decision): a copy from an app kept in memory alone goes
+    /// on a temporary rack or queue alone; a rack written to disk refuses it
+    /// before ⌘C is sent, with the panel's own code.
+    #[test]
+    fn a_memory_app_copies_to_a_temporary_rack_alone() {
+        let r = rig(quick());
+        let c = r.user("RAFF-USER-M");
+        r.e.platform.select("رسالة في الذاكرة", false);
+        r.e.platform
+            .rules(|rules| rules.memory_apps = vec!["com.example.target".into()]);
+        assert_eq!(r.e.copy(1, r.press()), Err(Why::MemoryOnly(1)));
+        assert_eq!(r.cmds(), 0, "no ⌘C");
+        assert_eq!(r.p.board.changeCount(), c);
+        assert!(r.e.platform.racks.get(1).is_none());
+        assert_eq!(
+            Why::MemoryOnly(1).code(),
+            crate::capture_policy::MEMORY_ONLY_RACK
+        );
+        assert!(Why::MemoryOnly(1).is_warning());
+        for kind in [
+            crate::storage::RackKind::Temporary,
+            crate::storage::RackKind::TemporaryQueue,
+        ] {
+            r.e.platform.racks.configure(&crate::storage::RackSettings {
+                kinds: vec![kind],
+                ..Default::default()
+            });
+            assert_eq!(r.e.copy(1, r.press()), Ok(Done::Copied), "{kind:?}");
+        }
+        r.e.platform
+            .racks
+            .configure(&crate::storage::RackSettings::default());
+        r.e.platform.rules(|rules| *rules = Rules::default());
+    }
+
     #[test]
     fn the_racks_off_or_a_rack_past_the_count_is_refused_first() {
         let r = rig(quick());
@@ -2388,7 +2447,7 @@ mod tests {
         );
         assert_eq!(r.p.board.changeCount(), c);
         assert_eq!(r.cmds(), 0);
-        assert_eq!(Why::Empty(3).say(), "الرفّ ٣ فارغ.");
+        assert_eq!(Why::Empty(3).say(), "الرفّ 3 فارغ.");
     }
 
     #[test]
@@ -2815,16 +2874,17 @@ mod tests {
     }
 
     #[test]
-    fn every_reason_is_said_in_arabic_with_its_number_in_arabic_digits() {
-        assert_eq!(Why::Empty(2).say(), "الرفّ ٢ فارغ.");
-        assert!(Why::NoSuchRack(4).say().contains('٤'));
-        assert_eq!(arabic_number(9), "٩");
-        for why in [
+    fn every_reason_is_said_in_both_languages_with_its_number_in_123() {
+        use crate::i18n::{set_lang, Language};
+        assert_eq!(Why::Empty(2).say(), "الرفّ 2 فارغ.");
+        assert!(Why::NoSuchRack(4).say().contains('4'));
+        let reasons = [
             Why::RacksOff,
             Why::NoSuchRack(4),
             Why::Paused,
             Why::CaptureOff,
             Why::Excluded,
+            Why::MemoryOnly(2),
             Why::Snapshot(SnapError::FilePromise),
             Why::Snapshot(SnapError::OverBytes),
             Why::ClipboardOff,
@@ -2849,17 +2909,26 @@ mod tests {
             Why::LockUnusable(9),
             Why::LockUnavailable,
             Why::LockFailed,
-        ] {
-            let said = why.say();
-            assert!(said.ends_with('.'), "{said}");
-            // Two lines of the HUD at most: it clamps there (hud.css).
-            assert!(
-                said.chars().count() <= 72,
-                "{} {said}",
-                said.chars().count()
-            );
-            assert!(!said.chars().any(|c| c.is_ascii_digit()), "{said}");
+        ];
+        for language in [Language::Ar, Language::En] {
+            set_lang(language);
+            for why in &reasons {
+                let said = why.say();
+                assert!(said.ends_with('.'), "{said}");
+                // Two lines of the HUD at most: it clamps there (hud.css).
+                assert!(
+                    said.chars().count() <= 72,
+                    "{} {said}",
+                    said.chars().count()
+                );
+                assert!(
+                    !said.chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c)),
+                    "{said}"
+                );
+            }
         }
+        set_lang(Language::En);
+        assert_eq!(Why::Empty(2).say(), "Rack 2 is empty.");
     }
 
     // ─── The locked rack (المرحلة ١٣ب) ───────────────────────────────────

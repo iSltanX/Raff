@@ -420,7 +420,10 @@ mod tests {
         assert_eq!(Transform::from_id(""), None);
         let js = include_str!("../../src/js/logic.js");
         for id in ids {
-            assert!(js.contains(&format!("id: '{id}'")), "logic.js offers {id}");
+            assert!(
+                js.contains(&format!("transform('{id}'")),
+                "logic.js offers {id}"
+            );
         }
     }
 

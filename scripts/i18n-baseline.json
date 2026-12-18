@@ -1,0 +1,8 @@
+{
+  "about": "Lines of Arabic text still written in src/js/** and src/*.html, per file (scripts/i18n-check.mjs). Lowered as text moves to src/locales; never raised.",
+  "files": {
+    "src/js/icons.js": 5,
+    "src/js/logic.js": 11,
+    "src/js/mock.js": 13
+  }
+}

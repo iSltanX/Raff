@@ -1,6 +1,6 @@
 [package]
 name = "raff"
-version = "8.0.0"
+version = "9.0.0"
 description = "رفّ — personal, keyboard-first clipboard manager for macOS; your clipboard stays on your Mac"
 authors = ["Raff"]
 edition = "2021"
@@ -23,7 +23,8 @@ tauri-plugin-single-instance = "2"
 # 0367..0369) and no patched 4.x. The macOS path unpacks Raff.app.tar.gz with
 # tar and flate2, which the plugin depends on for macOS regardless of features.
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls"] }
-tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2" }
+# Pinned to the revision Cargo.lock holds (the v2 branch moves).
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", rev = "18ffb9a201fbf6fedfaa382fd4b92315ea30ab1a" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Reads the LaunchAgent an earlier رفّ wrote and an installed bundle's Info.plist.
@@ -46,8 +47,8 @@ core-foundation = "0.10"
 dispatch2 = "0.3"
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
-# The menu-bar bird is drawn at run time (bird_geom.rs). Both are already in
-# the tree through objc2-app-kit, so Cargo.lock gains no package.
+# Core Graphics, for the images رفّ draws itself. Both are already in the
+# tree through objc2-app-kit, so Cargo.lock gains no package.
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
@@ -72,8 +73,29 @@ objc2-app-kit = { version = "0.3", features = [
     "NSWorkspace",
     "NSRunningApplication",
 ] }
+# اشتقاق Argon2id وختم XChaCha20-Poly1305 للنسخ الاحتياطية (backup_crypto.rs)،
+# من RustCrypto. الميزات الافتراضية مطفأة: العشوائية من getrandom الموجود أصلًا.
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+# محو الذاكرة بعد الاستعمال في backup_crypto.rs. موجود أصلًا عبر rustls.
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+getrandom = "0.2"
+
+# Argon2 at 64 MiB is a fraction of a second optimised and many seconds not:
+# the backup's own tests run it, so these few crates are optimised in tests too.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 codegen-units = 1
 lto = true
 strip = true
+
+# Keep proc macros unstripped: rustc strips them with rust-objcopy, which
+# mis-aligns the LINKEDIT string pool of macOS 12+ dylibs, and macOS 27's dyld
+# refuses to load them (surfacing as E0463 "can't find crate for `tauri_macros`").
+# Only build-time crates are affected; the shipped app stays stripped.
+[profile.release.build-override]
+strip = false

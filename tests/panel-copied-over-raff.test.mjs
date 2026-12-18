@@ -5,12 +5,8 @@
 // to grant one they may already have.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
-import { click, flush, mountPanel, sampleItem } from './helpers/panel-harness.mjs';
+import { click, flush, mountPanel, panelSources, sampleItem } from './helpers/panel-harness.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
 
 test('a copy made because رفّ was in front says so', async () => {
   const { dom, fake } = await mountPanel({
@@ -31,7 +27,7 @@ test('a copy made because رفّ was in front says so', async () => {
 });
 
 test('and it stays long enough to read', () => {
-  const panel = readFileSync(path.join(here, '../src/js/panel.js'), 'utf8');
+  const panel = panelSources();
   const call = panel.slice(panel.indexOf("pasted === 'copiedOverRaff'"));
   assert.match(call.slice(0, call.indexOf(');')), /ACCESS_TOAST_MS/u);
 });
