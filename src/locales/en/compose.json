@@ -76,5 +76,6 @@
   "compose.queue.choose": "Queue to send to",
   "compose.queue.send": "Send to Queue",
   "compose.queue.sent": {"one": "Sent 1 copy to {rack}", "other": "Sent {n} copies to {rack}"},
-  "compose.queue.noRoom": "{rack} has no room for {count} copies: empty some or choose another queue"
+  "compose.queue.noRoom": "{rack} has no room for {count} copies: empty some or choose another queue",
+  "compose.queue.memoryOnly": "The collection holds copies kept in memory only by their app’s policy, so they can’t go to {rack}, which is written to this Mac: choose a temporary queue"
 }

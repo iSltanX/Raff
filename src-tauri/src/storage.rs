@@ -764,6 +764,9 @@ pub struct Store {
     /// Why the last unpin did not take its row back (`return_to_history`),
     /// so the panel can say it. Cleared by every move.
     unpin_removal: Option<UnpinRemoval>,
+    /// The next capture is kept by this app's policy (4.1): an app kept in
+    /// memory alone was in front in the copy's window. Taken by `capture`.
+    pub(crate) memory_for: Option<String>,
 }
 
 /// Which layers are carrying unwritten learning-counter bumps.
@@ -1618,6 +1621,7 @@ impl Store {
             pending_pin,
             dirty_signals: DirtySignals::default(),
             unpin_removal: None,
+            memory_for: None,
         };
 
         // 005: before anything reads, sends or deletes a file a row names.
@@ -1850,6 +1854,9 @@ impl Store {
     /// «احذف ما حُفظ منه» (4.1): every history row from one app. Answers how
     /// many went; a failed write puts them back.
     pub(crate) fn forget_source(&mut self, bundle_id: &str) -> Result<usize, String> {
+        // A delete waiting in its Undo window ends first: its journal must
+        // not keep a row from this app, nor «تراجع» bring one back.
+        self.commit_any_pending_delete()?;
         let before = self.history.clone();
         let (removed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history)
             .into_iter()
@@ -2104,7 +2111,14 @@ impl Store {
         }
         let now = self.next_stamp();
         let learning = self.settings.learning_enabled;
-        let place = crate::capture_policy::placement(&self.settings, &source.1, now);
+        let forced = self.memory_for.take();
+        let mut place = crate::capture_policy::placement(&self.settings, &source.1, now);
+        if let Some(app) = forced.filter(|_| !place.memory) {
+            let theirs = crate::capture_policy::placement(&self.settings, &app, now);
+            if theirs.memory {
+                place = theirs;
+            }
+        }
         if place.memory {
             return self.capture_in_memory(kind, text, html, rtf, source, now, place);
         }
@@ -3188,13 +3202,16 @@ impl Store {
             DeletedLayer::History => &self.history,
             DeletedLayer::Pinned => &self.pinned,
         };
-        let before = location
-            .1
-            .checked_sub(1)
-            .and_then(|index| source.get(index))
+        // The neighbours the journal names: never a row kept in memory
+        // alone (4.1), whose id and date must not reach the file.
+        let before = source[..location.1]
+            .iter()
+            .rev()
+            .find(|item| !item.memory_only)
             .map(|item| (item.id.clone(), item.created_at));
-        let after = source
-            .get(location.1 + 1)
+        let after = source[location.1 + 1..]
+            .iter()
+            .find(|item| !item.memory_only)
             .map(|item| (item.id.clone(), item.created_at));
         let item = match location.0 {
             DeletedLayer::History => self.history.remove(location.1),

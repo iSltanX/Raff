@@ -35,5 +35,6 @@
   "privacy.policies.forgetTitle": "تحذف كل ما حُفظ من {app} في السجل؟",
   "privacy.policies.forgetBody": "يُحذف {count} من السجل نهائيًا، وتبقى المثبّتات. لا يمكن التراجع عن هذا.",
   "privacy.policies.forgot": "حُذف {count} من السجل",
-  "privacy.policies.reviewFailed": "تعذّرت قراءة المحفوظ من هذا التطبيق"
+  "privacy.policies.reviewFailed": "تعذّرت قراءة المحفوظ من هذا التطبيق",
+  "privacy.rack.memoryOnly": "هذا العنصر يُحفظ في الذاكرة وحدها بحسب سياسة تطبيقه، فلا يوضع إلا على رفّ مؤقت أو طابور مؤقت، لأن غيرهما يُكتب على الجهاز"
 }

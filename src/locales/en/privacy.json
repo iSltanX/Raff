@@ -35,5 +35,6 @@
   "privacy.policies.forgetTitle": "Delete everything saved from {app} in history?",
   "privacy.policies.forgetBody": "{count} will be deleted from history for good; pinned items stay. This can’t be undone.",
   "privacy.policies.forgot": "Deleted {count} from history",
-  "privacy.policies.reviewFailed": "Couldn’t read what was saved from this app"
+  "privacy.policies.reviewFailed": "Couldn’t read what was saved from this app",
+  "privacy.rack.memoryOnly": "This item is kept in memory only by its app’s policy, so it can go only on a temporary rack or temporary queue: the others are written to this Mac"
 }

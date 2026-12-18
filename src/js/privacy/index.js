@@ -82,8 +82,17 @@ export async function undoExclusion(target) {
   }
 }
 
+/** What a rack that writes to disk says to a row kept in memory alone
+ *  (4.1), in the panel's words for Rust's refusals. */
+export const MEMORY_ONLY_RACK = 'raff/memory-only-rack';
+
 /** Adds this area's actions to `registry`. */
 export function register(registry) {
+  void feedback()
+    .then(({ ERROR_MESSAGES }) => {
+      ERROR_MESSAGES[MEMORY_ONLY_RACK] ??= () => t('privacy.rack.memoryOnly');
+    })
+    .catch(() => {});
   registry.registerAction({
     id: 'privacy:exclude-app',
     group: 'privacy',

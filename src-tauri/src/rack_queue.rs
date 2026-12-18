@@ -536,6 +536,10 @@ fn set_queue_loop(state: &AppState, n: u8, on: bool) -> Result<(), String> {
 /// The values «قسّم إلى طابور» made, added to queue `n` all together or not
 /// at all (02). An empty value stays, in its place. `id` names the row they
 /// came from, for where they were copied. Nothing of them enters history.
+///
+/// What is kept in memory alone (4.1) goes on a temporary queue alone: the
+/// row `id` or any of `from`, or a batch the panel marks `memory` (pieces
+/// collected from such an app), is refused by a queue written to disk.
 #[tauri::command(async)]
 pub fn add_to_queue(
     window: tauri::WebviewWindow,
@@ -544,9 +548,23 @@ pub fn add_to_queue(
     n: u8,
     values: Vec<String>,
     id: Option<String>,
+    from: Option<Vec<String>>,
+    memory: Option<bool>,
 ) -> Result<QueueView, String> {
     crate::access::require(&window, "add_to_queue")?;
     rack_in_use(&state, n)?;
+    {
+        let store = crate::lock_store(&state.store);
+        let rows_in_memory = id
+            .iter()
+            .chain(from.iter().flatten())
+            .any(|row| store.find(row).is_some_and(|item| item.memory_only));
+        if (memory == Some(true) || rows_in_memory)
+            && !crate::capture_policy::rack_takes_memory(store.settings.racks.kind_for(n))
+        {
+            return Err(crate::capture_policy::MEMORY_ONLY_RACK.into());
+        }
+    }
     if values.is_empty()
         || values.len() > MAX_QUEUE
         || values

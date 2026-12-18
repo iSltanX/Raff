@@ -83,6 +83,11 @@ test('no known source: the panel says it cannot tell, and calls nothing', async 
   assert.match(toastText(), /تعذّر تحديد التطبيق/u);
 });
 
+test('4.1: a rack written to disk refuses a row kept in memory, in words', async () => {
+  const { errorMessage } = await import('../../src/js/panel/feedback.js');
+  assert.match(errorMessage('raff/memory-only-rack'), /رفّ مؤقت أو طابور مؤقت/u);
+});
+
 test('no uncaught errors', () => {
   assert.deepEqual(uncaught, []);
 });

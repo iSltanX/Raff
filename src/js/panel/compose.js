@@ -103,6 +103,15 @@ export function createComposition() {
       entries = entries.filter((_, i) => i !== index);
       changed();
     },
+    /** Takes out every entry `gone` picks. Returns how many went. */
+    removeWhere(gone) {
+      const kept = entries.filter((entry) => !gone(entry));
+      const count = entries.length - kept.length;
+      if (count === 0) return 0;
+      entries = kept;
+      changed();
+      return count;
+    },
     move(index, delta) {
       const to = index + delta;
       if (index < 0 || index >= entries.length || to < 0 || to >= entries.length) return false;
@@ -150,7 +159,15 @@ export function fragmentEntry(item, text, range) {
 /** An entry for a piece collected while copying (06): a snapshot of the
  *  copy, not of any row — history may have merged it with an earlier one. */
 export function collectedEntry(piece) {
-  return { sourceId: null, kind: 'collected', text: piece.text, type: piece.type ?? 'text', sourceApp: piece.sourceApp || null };
+  return {
+    sourceId: null,
+    kind: 'collected',
+    text: piece.text,
+    type: piece.type ?? 'text',
+    sourceApp: piece.sourceApp || null,
+    // From an app kept in memory alone (4.1): a temporary queue alone takes it.
+    memory: piece.memory === true,
+  };
 }
 
 /** The panel's composition: the bar above the racks. */
@@ -462,6 +479,16 @@ function renderCollectRow() {
   barCollectEl.hidden = !collecting.active;
   const words = collecting.full ? t('compose.collect.full', { count: String(collecting.count) }) : plural('compose.collect.counting', collecting.count);
   barCollectEl.querySelector('#compose-collect-words').textContent = words;
+}
+
+/** The screen locked (`raff://collect-ended`): the collected pieces leave the
+ *  panel's memory too, as the collection left Rust's — from the composition
+ *  and from a review open on it. */
+export function forgetCollected() {
+  const gone = composition.removeWhere((entry) => entry.kind === 'collected');
+  syncCollecting({ active: false, count: 0 });
+  if (gone > 0 && review?.mode === 'composition' && composition.size === 0) closeReview();
+  return gone;
 }
 
 /** «ابدأ التجميع»: from now on every copy رفّ may keep is collected too. */
@@ -785,16 +812,23 @@ function syncQueueChoice() {
  *  not at all (`add_to_queue`). Nothing enters history. */
 export async function sendToQueue(n = Number(reviewEl?.querySelector('#compose-queue-select')?.value)) {
   if (!review || !Number.isInteger(n) || n < 1) return false;
-  const values = review.list.texts().map((text) => String(text).trim()).filter((text) => text.length > 0);
+  const entries = review.list.entries.filter((entry) => String(entry.text).trim().length > 0);
+  const values = entries.map((entry) => String(entry.text).trim());
   if (values.length === 0) return false;
   const mode = review.mode;
+  // Rust asks the rows they came from whether they are kept in memory alone.
+  const from = [...new Set(entries.map((entry) => entry.sourceId).filter(Boolean))];
+  const memory = entries.some((entry) => entry.memory === true);
   try {
-    await api.addToQueue(n, values);
+    await api.addToQueue(n, values, null, { from, memory });
   } catch (err) {
     const code = String(err);
-    const words = code === 'raff/queue-room' || code === 'raff/queue-full' || code === 'raff/batch-invalid'
-      ? t('compose.queue.noRoom', { rack: rackName(n), count: String(values.length) })
-      : errorMessage(err);
+    const words =
+      code === 'raff/memory-only-rack'
+        ? t('compose.queue.memoryOnly', { rack: rackName(n) })
+        : code === 'raff/queue-room' || code === 'raff/queue-full' || code === 'raff/batch-invalid'
+          ? t('compose.queue.noRoom', { rack: rackName(n), count: String(values.length) })
+          : errorMessage(err);
     showToast(words, ACCESS_TOAST_MS, 'error');
     return false;
   }
@@ -993,6 +1027,7 @@ export function installCompose(bound = {}) {
   window.addEventListener('keydown', composeKey, true);
   // The collection lives in Rust; the bar follows what it says.
   void Promise.resolve(on('raff://collect', (event) => syncCollecting(event?.payload))).catch(() => {});
+  void Promise.resolve(on('raff://collect-ended', () => forgetCollected())).catch(() => {});
   void Promise.resolve()
     .then(() => api.collectState())
     .then(syncCollecting)

@@ -1618,6 +1618,11 @@ pub fn put_on_rack(
             .find(&id)
             .cloned()
             .ok_or(crate::commands::err::NOT_FOUND)?;
+        // Kept in memory alone by its app's policy (4.1): never on a rack
+        // that is written to disk.
+        if item.memory_only && !crate::capture_policy::rack_takes_memory(racks.kind_for(n)) {
+            return Err(crate::capture_policy::MEMORY_ONLY_RACK.into());
+        }
         let picture = item
             .image_file
             .as_deref()

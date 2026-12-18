@@ -128,6 +128,33 @@ test('finishing with nothing collected says so, and opens nothing', async () => 
   assert.match(doc.getElementById('toast').textContent, /لم يُجمع شيء/u);
 });
 
+test('4.1: pieces from an app kept in memory alone ask for a temporary queue', async () => {
+  collecting = null;
+  await getAction('compose:collect-start').run(ctx());
+  copied({ text: 'من الرسائل', type: 'text', sourceApp: 'Messages', memory: true });
+  await getAction('compose:collect-finish').run(ctx());
+  await flush(6);
+  fake.failCommand('add_to_queue', 'raff/memory-only-rack');
+  assert.equal(await compose.sendToQueue(1), false);
+  await flush(4);
+  const args = fake.invocationArgs('add_to_queue').at(-1);
+  assert.equal(args.memory, true, 'Rust is told');
+  assert.match(doc.getElementById('toast').textContent, /الذاكرة وحدها/u);
+  assert.match(doc.getElementById('toast').textContent, /طابورًا مؤقتًا/u);
+  assert.equal(doc.getElementById('compose-review').hidden, false, 'the review stays');
+});
+
+test('4.1: the screen locked — the collected pieces leave the panel too', async () => {
+  compose.composition.add({ sourceId: 'a', kind: 'item', text: 'أ', type: 'text' });
+  assert.ok(compose.composition.entries.some((entry) => entry.kind === 'collected'));
+  fake.emit('raff://collect-ended', null);
+  await flush(6);
+  assert.deepEqual(compose.composition.entries.map((entry) => entry.kind), ['item'], 'the rest of the composition stays');
+  assert.deepEqual(compose.collectingState(), { active: false, count: 0, full: false });
+  compose.closeReview();
+  compose.resetCompositionForTests();
+});
+
 test('no uncaught errors', () => {
   assert.deepEqual(uncaught, []);
 });

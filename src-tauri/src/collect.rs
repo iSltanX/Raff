@@ -31,6 +31,8 @@ pub struct Collected {
     #[serde(rename = "type")]
     pub kind: ItemKind,
     pub source_app: String,
+    /// From an app kept in memory alone (4.1): a temporary queue alone takes it.
+    pub memory: bool,
 }
 
 /// What the panel and the menu bar show of a collection.
@@ -69,7 +71,13 @@ impl Collection {
 
     /// Notes a copy the capture allowed. The count after it, while
     /// collecting; `None` when not.
-    pub fn offer(&self, text: &str, kind: ItemKind, source_app: &str) -> Option<usize> {
+    pub fn offer(
+        &self,
+        text: &str,
+        kind: ItemKind,
+        source_app: &str,
+        memory: bool,
+    ) -> Option<usize> {
         let mut held = self.held();
         let pieces = held.as_mut()?;
         if kind != ItemKind::Image && !text.trim().is_empty() && pieces.len() < MAX_COLLECTED {
@@ -77,6 +85,7 @@ impl Collection {
                 text: text.to_string(),
                 kind,
                 source_app: source_app.to_string(),
+                memory,
             });
         }
         Some(pieces.len())
@@ -113,17 +122,19 @@ fn tell(app: &AppHandle) {
 }
 
 /// A copy the capture kept (`monitor`), noted while collecting.
-pub fn note_copy(app: &AppHandle, text: &str, kind: ItemKind, source_app: &str) {
-    if COLLECTION.offer(text, kind, source_app).is_some() {
+pub fn note_copy(app: &AppHandle, text: &str, kind: ItemKind, source_app: &str, memory: bool) {
+    if COLLECTION.offer(text, kind, source_app, memory).is_some() {
         tell(app);
     }
 }
 
-/// The screen locked: a collection under way ends with nothing kept.
+/// The screen locked: a collection under way ends with nothing kept, and
+/// the panel forgets the pieces it holds from an earlier one.
 pub fn end_at_lock(app: &AppHandle) {
     if COLLECTION.cancel() {
         tell(app);
     }
+    let _ = app.emit("raff://collect-ended", ());
 }
 
 /// «ابدأ التجميع».
@@ -171,14 +182,14 @@ mod tests {
     fn a_b_a_stays_three_pieces_in_order() {
         let c = Collection::new();
         assert_eq!(
-            c.offer("أ", ItemKind::Text, "Safari"),
+            c.offer("أ", ItemKind::Text, "Safari", false),
             None,
             "not collecting"
         );
         assert!(c.start());
         assert!(!c.start(), "one at a time");
         for (text, app) in [("أ", "Safari"), ("ب", "Notes"), ("أ", "Safari")] {
-            c.offer(text, ItemKind::Text, app);
+            c.offer(text, ItemKind::Text, app, false);
         }
         assert_eq!(c.state().count, 3);
         let pieces = c.finish().unwrap();
@@ -191,12 +202,22 @@ mod tests {
     fn pictures_and_blanks_are_left_out_and_a_cancel_keeps_nothing() {
         let c = Collection::new();
         c.start();
-        c.offer("صورة 10×10", ItemKind::Image, "Preview");
-        c.offer("   ", ItemKind::Text, "Notes");
-        c.offer("https://example.com", ItemKind::Link, "Safari");
+        c.offer("صورة 10×10", ItemKind::Image, "Preview", false);
+        c.offer("   ", ItemKind::Text, "Notes", false);
+        c.offer("https://example.com", ItemKind::Link, "Safari", false);
         assert_eq!(c.state().count, 1);
         assert!(c.cancel());
         assert_eq!(c.finish(), None);
+    }
+
+    /// The lock ends it, and tells the panel to forget the pieces it holds.
+    #[test]
+    fn the_lock_tells_the_panel() {
+        let src = include_str!("collect.rs");
+        let end = &src[src.find("pub fn end_at_lock").unwrap()..];
+        let end = &end[..end.find("\n}\n").unwrap()];
+        assert!(end.contains("COLLECTION.cancel()"));
+        assert!(end.contains("\"raff://collect-ended\""));
     }
 
     #[test]
@@ -204,7 +225,7 @@ mod tests {
         let c = Collection::new();
         c.start();
         for n in 0..MAX_COLLECTED + 5 {
-            c.offer(&n.to_string(), ItemKind::Text, "Notes");
+            c.offer(&n.to_string(), ItemKind::Text, "Notes", false);
         }
         let state = c.state();
         assert_eq!(state.count, MAX_COLLECTED);

@@ -141,6 +141,29 @@ pub fn blocked_apps(settings: &Settings) -> Vec<String> {
     blocked
 }
 
+/// A row kept in memory alone, refused by a rack that writes to disk (4.1,
+/// Sultan's decision): it goes on a temporary rack or a temporary queue alone.
+pub const MEMORY_ONLY_RACK: &str = "raff/memory-only-rack";
+
+/// Whether rack kind `kind` may hold what is kept in memory alone: the two
+/// kinds that are never written to disk.
+pub fn rack_takes_memory(kind: crate::storage::RackKind) -> bool {
+    matches!(
+        kind,
+        crate::storage::RackKind::Temporary | crate::storage::RackKind::TemporaryQueue
+    )
+}
+
+/// Every app whose copies are kept in memory alone and still captured.
+pub fn memory_apps(settings: &Settings) -> Vec<String> {
+    settings
+        .app_policies
+        .iter()
+        .filter(|policy| policy.capture && policy.storage == Storage::Memory)
+        .map(|policy| policy.bundle_id.clone())
+        .collect()
+}
+
 /// Where a copy from `bundle_id`, made at `now`, is kept.
 pub fn placement(settings: &Settings, bundle_id: &str, now: u64) -> Placement {
     let Some(policy) = policy_for(settings, bundle_id) else {
@@ -535,6 +558,120 @@ mod tests {
         assert!(s.history.iter().any(|i| i.memory_only), "undo still works");
         assert!(!everything_on_disk(dir.path()).contains("سرّ الذاكرة"));
         assert!(dir.path().join(HISTORY_FILE).exists());
+    }
+
+    /// 4.1 (review): deleting a disk row between two memory rows, with Undo,
+    /// names neither of them in the journal — no id, no date.
+    #[test]
+    fn the_undo_journal_names_no_memory_neighbour() {
+        let (dir, store) = store_with(vec![memory_policy()]);
+        copy(&store, "قبله على القرص", BROWSER);
+        copy(&store, "جار في الذاكرة أ", MESSAGES);
+        copy(&store, "المحذوف", BROWSER);
+        copy(&store, "جار في الذاكرة ب", MESSAGES);
+        let mut s = store.lock().unwrap();
+        let memory_ids: Vec<String> = s
+            .history
+            .iter()
+            .filter(|i| i.memory_only)
+            .map(|i| i.id.clone())
+            .collect();
+        let id = s
+            .history
+            .iter()
+            .find(|i| i.text == "المحذوف")
+            .unwrap()
+            .id
+            .clone();
+        let token = s.delete_reversible(&id).unwrap();
+        let journal = everything_on_disk(dir.path());
+        assert!(journal.contains("المحذوف"), "the journal is written");
+        for memory_id in &memory_ids {
+            assert!(
+                !journal.contains(memory_id.as_str()),
+                "a memory neighbour's id"
+            );
+        }
+        let disk_neighbour = s
+            .history
+            .iter()
+            .find(|i| i.text == "قبله على القرص")
+            .unwrap()
+            .id
+            .clone();
+        assert!(
+            journal.contains(disk_neighbour.as_str()),
+            "the nearest disk row stands in"
+        );
+        assert!(s.undo_delete(&token).is_ok());
+        let texts: Vec<_> = s.history.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "جار في الذاكرة ب",
+                "المحذوف",
+                "جار في الذاكرة أ",
+                "قبله على القرص"
+            ]
+        );
+    }
+
+    /// 4.1 (review): forgetting an app ends a delete waiting in its Undo
+    /// window first, so the journal keeps no row from it and Undo brings none
+    /// back.
+    #[test]
+    fn forgetting_an_app_ends_a_pending_delete_first() {
+        let (dir, store) = store_with(Vec::new());
+        copy(&store, "من البريد يُحذف", MESSAGES);
+        copy(&store, "من البريد يبقى للنسيان", MESSAGES);
+        let mut s = store.lock().unwrap();
+        let id = s
+            .history
+            .iter()
+            .find(|i| i.text == "من البريد يُحذف")
+            .unwrap()
+            .id
+            .clone();
+        let token = s.delete_reversible(&id).unwrap();
+        assert!(
+            everything_on_disk(dir.path()).contains("من البريد يُحذف"),
+            "journaled"
+        );
+        assert_eq!(s.forget_source(MESSAGES.1).unwrap(), 1);
+        assert!(s.undo_delete(&token).is_err(), "nothing left to undo");
+        assert!(s.history.is_empty());
+        let on_disk = everything_on_disk(dir.path());
+        assert!(!on_disk.contains("من البريد"), "{on_disk}");
+    }
+
+    /// 4.1 (Sultan's decision): what is kept in memory alone goes on a
+    /// temporary rack or queue alone — the two kinds never written to disk —
+    /// and every way onto a rack from the panel asks.
+    #[test]
+    fn memory_rows_go_on_temporary_racks_alone() {
+        use crate::storage::RackKind;
+        assert!(rack_takes_memory(RackKind::Temporary));
+        assert!(rack_takes_memory(RackKind::TemporaryQueue));
+        for kind in [RackKind::Normal, RackKind::Queue, RackKind::Locked] {
+            assert!(!rack_takes_memory(kind), "{kind:?}");
+        }
+        let body = |src: &'static str, name: &str| {
+            let at = src.find(&format!("pub fn {name}(")).unwrap();
+            let rest = &src[at..];
+            rest[..rest.find("\n}\n").unwrap()].to_string()
+        };
+        for (src, name) in [
+            (include_str!("racks.rs"), "put_on_rack"),
+            (include_str!("rack_queue.rs"), "add_to_queue"),
+        ] {
+            let body = body(src, name);
+            assert!(body.contains("memory_only"), "{name} asks the row");
+            assert!(body.contains("rack_takes_memory("), "{name} asks the rack");
+            assert!(body.contains("MEMORY_ONLY_RACK"), "{name} refuses by name");
+        }
+        assert!(
+            body(include_str!("rack_queue.rs"), "add_to_queue").contains("memory == Some(true)")
+        );
     }
 
     /// The lock ends what is kept until it, on disk or in memory; the rest stays.

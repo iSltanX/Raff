@@ -133,7 +133,11 @@ export const api = {
   getQueue: (n) => invoke('get_queue', { n }),
   getQueueText: (n) => invoke('get_queue_text', { n }),
   editQueue: (n, edit) => invoke('edit_queue', { n, edit }),
-  addToQueue: (n, values, id = null) => invoke('add_to_queue', { n, values, id }),
+  // From a composition (4.1): `from`, the rows its values came from, and
+  // `memory`, pieces collected from an app kept in memory alone — what is
+  // kept in memory goes on a temporary queue alone (raff/memory-only-rack).
+  addToQueue: (n, values, id = null, { from = null, memory = false } = {}) =>
+    invoke('add_to_queue', from || memory ? { n, values, id, from, memory } : { n, values, id }),
   // «سياسة كل تطبيق» (4.1): what is held from one app — `{ onDisk, inMemory,
   // pinned }` — and every history row from it forgotten (the count gone).
   savedFromApp: (bundleId) => invoke('saved_from_app', { bundleId }),
