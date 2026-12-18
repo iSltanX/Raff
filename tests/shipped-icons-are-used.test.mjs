@@ -17,7 +17,7 @@ test('every shipped icon is drawn somewhere', () => {
     [...icons.matchAll(/export const (\w+) = asset\('([\w-]+)'\)/gu)].map((m) => [m[2], m[1]])
   );
   const inTables = icons.replace(/^export const \w+ = asset\('[\w-]+'\);$/gmu, '');
-  const pages = readdirSync(path.join(here, '../src/js'))
+  const pages = readdirSync(path.join(here, '../src/js'), { recursive: true })
     .filter((f) => f.endsWith('.js') && f !== 'icons.js')
     .map((f) => read(`src/js/${f}`))
     .join('\n');
