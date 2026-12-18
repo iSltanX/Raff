@@ -28,6 +28,7 @@ import { backupImpact, racksEmptiedLine, rackShortcutList } from '../logic.js';
 import { openDialog } from './dialog.js';
 import { el, fill, racksOf, save, setChecked, setText, state, withRackKeys } from './core.js';
 import { rackName } from './racks.js';
+import { presenting } from '../presentation/state.js';
 
 const GROUPS = ['pinned', 'pictures', 'transforms', 'preferences', 'racks'];
 const box = (group) => el(`import-${group}`);
@@ -406,6 +407,12 @@ export async function importFromFile() {
   if (file.locked) {
     file = await unlock(file);
     if (!file) return t('settings.import.cancelled');
+  }
+  // «وضع العرض» (5.1): what the file would change is not reviewed while the
+  // screen is shared; the opened file is forgotten, as on cancel.
+  if (presenting()) {
+    await forget(file);
+    return t('presentation.blocked');
   }
   const parts = partsOf(file);
   const impact = backupImpact(state.settings, parts.settings ? file : { ...file, settings: null, racksInFile: false });

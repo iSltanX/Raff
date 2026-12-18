@@ -72,6 +72,12 @@ export function openDialog(overlay, { focus } = {}) {
   });
 }
 
+/** Cancels the open dialog if it is one of `ids` (presentation mode closes
+ *  the import's own two: what a file holds is not drawn while sharing). */
+export function cancelDialog(ids) {
+  if (settle && openOverlay && ids.includes(openOverlay.id)) settle('cancel');
+}
+
 /** Opens a two-button confirmation; true only when the user confirms. */
 export async function askConfirm(overlay) {
   return (await openDialog(overlay)) === 'accept';

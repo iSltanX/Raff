@@ -1581,6 +1581,9 @@ html[dir='ltr'] .card-label {
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
   overflow: hidden;
+  /* The whole actions menu (5.2) can be taller than the panel: it stays
+     inside it, and its list scrolls. */
+  max-height: calc(100% - 2 * var(--space-4));
 }
 
 .transform-pop[hidden] {
@@ -1610,6 +1613,8 @@ html[dir='ltr'] .card-label {
 .transform-menu {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
   padding: var(--space-4);
   outline: none;
 }

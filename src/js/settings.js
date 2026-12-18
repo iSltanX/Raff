@@ -23,6 +23,8 @@ import * as backup from './settings/backup.js';
 import * as importer from './settings/import.js';
 import * as about from './settings/about.js';
 import * as transforms from './settings/transforms.js';
+import { cancelDialog } from './settings/dialog.js';
+import { followPresentation, onPresentationChange, presenting } from './presentation/state.js';
 
 // The native WKWebView menu is English ("Reload") — never shown in Raff.
 window.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -59,6 +61,15 @@ hooks.languageOff = onLanguageChange(() => {
 });
 
 tabs.openInitialTab();
+
+// «وضع العرض» (5.1): Settings follows the switch as the panel does. The racks'
+// cards redraw masked, and the import's review closes — cancelled, so the
+// opened file is forgotten.
+void followPresentation({ listen: on, query: api.presentationState });
+onPresentationChange(() => {
+  racks.redrawRackCards();
+  if (presenting()) cancelDialog(['import-overlay', 'import-racks-overlay']);
+});
 
 // The red traffic light and «تم» both close the window. Settings are saved as
 // they change, so closing is never a commit point — there is nothing to lose.

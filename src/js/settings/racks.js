@@ -7,6 +7,7 @@ import { api } from '../store.js';
 import { formatNumber, getLanguage, plural, t } from '../i18n.js';
 import { MAX_RACKS, hotkeyDisplay, hotkeyRefusal, metaLine, rackShortcutList } from '../logic.js';
 import { ACCESSIBILITY, ALERT, LOCK, createIcon } from '../icons.js';
+import { masked, maskedWords, sensitive } from '../presentation/state.js';
 import { appListManager } from './apps.js';
 import {
   HOTKEY_ERRORS,
@@ -402,13 +403,23 @@ function drawRackCard(n) {
     meta.textContent = away ? t(away) : metaLine({ createdAt: item.placedAt, sourceApp: '' });
     parts.preview.replaceChildren(createIcon(LOCK, 'rack-lock'), dots, said, ' ', meta);
   } else {
+    // «وضع العرض» (5.1): while the screen is shared, the kind in place of the
+    // content and no source app; otherwise the content, marked for the
+    // stylesheet so it hides the moment the mode turns on.
+    const hide = masked();
     const text = document.createElement('span');
-    text.className = 'rack-text';
+    text.className = hide ? 'rack-text is-masked' : 'rack-text';
     text.dir = 'auto';
-    text.textContent = String(item.text ?? '').replace(/\s+/gu, ' ').trim(); // clip content → textContent
+    if (hide) {
+      text.textContent = maskedWords(item.hasImage || item.kind === 'image' ? 'image' : 'text');
+    } else {
+      text.textContent = String(item.text ?? '').replace(/\s+/gu, ' ').trim(); // clip content → textContent
+      sensitive(text);
+    }
     const meta = document.createElement('span');
     meta.className = 'rack-meta';
-    meta.textContent = metaLine({ createdAt: item.placedAt, sourceApp: item.sourceApp ?? '' });
+    meta.textContent = metaLine({ createdAt: item.placedAt, sourceApp: hide ? '' : item.sourceApp ?? '' });
+    if (!hide) sensitive(meta);
     parts.preview.replaceChildren(text, ' ', meta);
     // A queue's first, and how many follow it (المرحلة ١٣).
     if ((kind === 'queue' || kind === 'temporaryQueue') && rack.queued > 1) {
@@ -667,6 +678,11 @@ async function showRackContents() {
   const racks = racksOf(state.settings);
   await refreshRackItems(racks);
   drawRackCards(racks);
+}
+
+/** Presentation mode turned: every card again, masked or not. */
+export function redrawRackCards() {
+  drawRackCards();
 }
 
 function drawRackCards(racks = racksOf(state.settings)) {

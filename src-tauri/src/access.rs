@@ -45,8 +45,9 @@ pub const WINDOWS: &[(&str, &[&str])] = &[
     ("save_template", &["panel"]),
     ("remove_template", &["panel"]),
     ("template_sources", &["panel"]),
-    // «وضع العرض» (5.1): the windows that draw content ask how it stands.
-    ("presentation_state", &["panel", "switcher"]),
+    // «وضع العرض» (5.1): the windows that draw content ask how it stands —
+    // Settings too, for what the racks hold (integration of wave 5).
+    ("presentation_state", &["panel", "switcher", "settings"]),
     // «الأكثر استخدامًا» (4.2): the panel shows it, Settings turns it on.
     ("get_usage", &["panel", "settings"]),
     ("set_usage_section", &["settings"]),

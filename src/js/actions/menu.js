@@ -49,7 +49,11 @@ export function createActionMenu({ pop, menu, title, note, foot, host }) {
   function setActive(index) {
     active = index;
     entries.forEach((entry, i) => entry.el.classList.toggle('is-active', i === index));
-    if (index >= 0) menu.setAttribute('aria-activedescendant', entries[index].el.id);
+    if (index >= 0) {
+      menu.setAttribute('aria-activedescendant', entries[index].el.id);
+      // A long menu scrolls: the active command stays in view.
+      entries[index].el.scrollIntoView?.({ block: 'nearest' });
+    }
   }
 
   function move(step) {
