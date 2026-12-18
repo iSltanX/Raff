@@ -1007,13 +1007,23 @@ pub fn open_repository() {
         .spawn();
 }
 
-/// The privacy policy, in the same repository. Fixed in Rust like the
-/// repository link: the webview can only ask for this one page.
-pub const PRIVACY_POLICY_URL: &str = "https://github.com/iSltanX/Raff/blob/main/PRIVACY.md";
+/// The privacy policy, in the same repository, in each of its two languages.
+/// Fixed in Rust like the repository link: the webview can only ask for one
+/// of these two pages, and does not choose which.
+const PRIVACY_POLICY_URL_AR: &str = "https://github.com/iSltanX/Raff/blob/main/PRIVACY.md";
+const PRIVACY_POLICY_URL_EN: &str = "https://github.com/iSltanX/Raff/blob/main/PRIVACY.en.md";
+
+/// The policy in the language the interface speaks; Arabic is the default.
+pub fn privacy_policy_url(language: crate::i18n::Language) -> &'static str {
+    match language {
+        crate::i18n::Language::Ar => PRIVACY_POLICY_URL_AR,
+        crate::i18n::Language::En => PRIVACY_POLICY_URL_EN,
+    }
+}
 
 pub fn open_privacy_policy() {
     let _ = std::process::Command::new("open")
-        .arg(PRIVACY_POLICY_URL)
+        .arg(privacy_policy_url(crate::i18n::lang()))
         .spawn();
 }
 
@@ -1242,6 +1252,25 @@ pub fn announce(text: &str, urgent: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// B7: the policy is written in both languages; the link opens the one the
+    /// interface speaks, Arabic unless English was chosen.
+    #[test]
+    fn privacy_policy_link_follows_the_interface_language() {
+        use crate::i18n::Language;
+        assert_eq!(
+            privacy_policy_url(Language::Ar),
+            "https://github.com/iSltanX/Raff/blob/main/PRIVACY.md"
+        );
+        assert_eq!(
+            privacy_policy_url(Language::En),
+            "https://github.com/iSltanX/Raff/blob/main/PRIVACY.en.md"
+        );
+        assert_eq!(
+            privacy_policy_url(Language::default()),
+            privacy_policy_url(Language::Ar)
+        );
+    }
 
     /// The hypothesis behind the SIGSEGV of 2026-10-22 (05:45), tested on its
     /// own: AppKit pasteboards — private ones too — used from several threads

@@ -1109,7 +1109,6 @@ pub fn detect_kind(text: &str) -> ItemKind {
 /// Arabic letter leaves bytes that are not UTF-8, and the names around them
 /// (plain ASCII) are still worth every image they keep.
 fn referenced_by_recovery_copies(dir: &Path) -> std::collections::HashSet<String> {
-    const KEYS: [&str; 2] = ["\"imageFile\"", "\"thumbFile\""];
     let mut found = std::collections::HashSet::new();
     let Ok(entries) = fs::read_dir(dir) else {
         return found;
@@ -1122,18 +1121,26 @@ fn referenced_by_recovery_copies(dir: &Path) -> std::collections::HashSet<String
         let Ok(bytes) = fs::read(&path) else {
             continue;
         };
-        let text = String::from_utf8_lossy(&bytes);
-        for key in KEYS {
-            let mut rest = text.as_ref();
-            while let Some(at) = rest.find(key) {
-                rest = &rest[at + key.len()..];
-                if let Some(name) = json_string_value(rest) {
-                    found.insert(name);
-                }
+        image_names_in(&bytes, &mut found);
+    }
+    found
+}
+
+/// Every `"imageFile"` / `"thumbFile"` value still recoverable from `bytes`,
+/// read leniently (`referenced_by_recovery_copies`): the file may not parse,
+/// or not even be UTF-8.
+fn image_names_in(bytes: &[u8], found: &mut std::collections::HashSet<String>) {
+    const KEYS: [&str; 2] = ["\"imageFile\"", "\"thumbFile\""];
+    let text = String::from_utf8_lossy(bytes);
+    for key in KEYS {
+        let mut rest = text.as_ref();
+        while let Some(at) = rest.find(key) {
+            rest = &rest[at + key.len()..];
+            if let Some(name) = json_string_value(rest) {
+                found.insert(name);
             }
         }
     }
-    found
 }
 
 /// The string literal a `"key"` is assigned, when the text right after the key
@@ -1663,6 +1670,14 @@ impl Store {
         // deliberate (ت٤٦(د)): the user asked for this item to go, and a
         // recovery copy is not a reason to keep its files.
         store.resolve_interrupted_delete();
+        // B2: a row its app keeps «حتى القفل» ends with the session, and a
+        // session does not outlive رفّ — quit, crashed or the Mac restarted,
+        // no lock event may ever have come for it. Before anything is shown.
+        // A history that did not read holds no rows here, so its set-aside
+        // copy is left as it is, for recovery. With the shelf unread, the
+        // rows go but their pictures wait for the next launch's collection:
+        // the shelf's copy may name one of them and is not read here.
+        store.remove_history_rows(|item| item.ends_on_lock, pinned_metadata_loaded);
         // Before anything is shown: the age limit has no capture to ride on.
         store.trim_history();
         // Before anything compares fingerprints, and written down so the next
@@ -1848,7 +1863,7 @@ impl Store {
     /// from memory and from disk. Pinned rows were kept on purpose and stay.
     /// True when anything went.
     pub(crate) fn end_at_lock(&mut self) -> bool {
-        self.remove_history_rows(|item| item.ends_on_lock)
+        self.remove_history_rows(|item| item.ends_on_lock, true)
     }
 
     /// «احذف ما حُفظ منه» (4.1): every history row from one app. Answers how
@@ -1876,8 +1891,14 @@ impl Store {
     }
 
     /// Takes the rows `gone` picks out of history, writes the layer when one
-    /// of them was on disk, and deletes their files once it is written.
-    fn remove_history_rows(&mut self, gone: impl Fn(&ClipItem) -> bool) -> bool {
+    /// of them was on disk, and deletes their files once it is written — when
+    /// `delete_files` says so; otherwise the orphan collection at a launch
+    /// with both layers readable takes them.
+    fn remove_history_rows(
+        &mut self,
+        gone: impl Fn(&ClipItem) -> bool,
+        delete_files: bool,
+    ) -> bool {
         if !self.history.iter().any(&gone) {
             return false;
         }
@@ -1887,8 +1908,10 @@ impl Store {
         self.history = kept;
         if removed.iter().any(|i| !i.memory_only) {
             save_json(&self.dir.join(HISTORY_FILE), &self.durable_history());
-            for item in &removed {
-                self.delete_files(item);
+            if delete_files {
+                for item in &removed {
+                    self.delete_files(item);
+                }
             }
         }
         true
@@ -2807,6 +2830,11 @@ impl Store {
     /// Returns whether anything went, so the hourly sweep only tells the
     /// windows when there is something new to show.
     pub fn trim_history(&mut self) -> bool {
+        // B3: the window covers what was set aside of the history too.
+        if let Some(oldest) = self.oldest_allowed_ms() {
+            let cutoff = std::time::UNIX_EPOCH + std::time::Duration::from_millis(oldest);
+            self.forget_history_recovery_copies(Some(cutoff));
+        }
         let dropped = self.prune_history();
         if dropped.is_empty() {
             return false;
@@ -3559,7 +3587,67 @@ impl Store {
         for item in &old_history {
             self.delete_files(item);
         }
+        // B3: what was set aside of the history is the history too.
+        self.forget_history_recovery_copies(None);
         Ok(())
+    }
+
+    /// B3: removes the set-aside copies (`set_aside`) of the history layer and
+    /// of the delete journal, which carries a deleted row — every one, or
+    /// those last written before `older_than` — and then the pictures they
+    /// alone named.
+    ///
+    /// The pinned shelf's copies stay, and the pin journal's with them: the
+    /// shelf is outside both «مسح السجل» and the retention window. A picture stays while anything else may
+    /// still name it: a row or journal in memory, a copy that stays, or a
+    /// layer or journal file on disk read leniently — one that did not parse
+    /// this launch and could not be set aside is still its only record. Only
+    /// the names read from the copies removed are candidates, never the whole
+    /// folder: a capture writes its picture before its row exists, so a sweep
+    /// of everything unnamed could take one under way.
+    fn forget_history_recovery_copies(&self, older_than: Option<std::time::SystemTime>) {
+        let mut candidates = std::collections::HashSet::new();
+        let copies = [HISTORY_FILE, PENDING_DELETE_FILE]
+            .into_iter()
+            .flat_map(|file| recovery_copies(&self.dir.join(file)));
+        for (_, copy) in copies {
+            if let Some(cutoff) = older_than {
+                let written = fs::metadata(&copy).and_then(|meta| meta.modified());
+                if !written.is_ok_and(|at| at < cutoff) {
+                    continue;
+                }
+            }
+            let Ok(bytes) = fs::read(&copy) else {
+                continue;
+            };
+            if fs::remove_file(&copy).is_ok() {
+                image_names_in(&bytes, &mut candidates);
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let mut named = referenced_by_recovery_copies(&self.dir);
+        for file in [
+            HISTORY_FILE,
+            PINNED_FILE,
+            PENDING_DELETE_FILE,
+            PENDING_PIN_FILE,
+        ] {
+            if let Ok(bytes) = fs::read(self.dir.join(file)) {
+                image_names_in(&bytes, &mut named);
+            }
+        }
+        for row in self.saved_rows() {
+            named.extend(row.image_file.iter().cloned());
+            named.extend(row.thumb_file.iter().cloned());
+        }
+        let images = self.images_dir();
+        for name in candidates.difference(&named) {
+            if let Some(path) = image_path(&images, name) {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 
     /// "مسح بيانات التعلّم" — resets the silent signals on every item.
@@ -8040,5 +8128,236 @@ mod data_safety_tests {
             dir.join(PENDING_DELETE_FILE).exists(),
             "its bytes are nowhere else, so it is not removed"
         );
+    }
+}
+
+/// B2 and B3 of the privacy review (6.2): what «حتى القفل», «مسح السجل» and
+/// «احذف بعد N يوم» promise holds after a restart and for set-aside copies.
+#[cfg(test)]
+mod privacy_promise_tests {
+    use super::*;
+
+    fn fresh() -> Store {
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        Store::load(dir)
+    }
+
+    fn capture_picture(s: &mut Store, name: &str) -> String {
+        let (image, thumb) = (format!("{name}.png"), format!("{name}.thumb.png"));
+        fs::write(s.images_dir().join(&image), b"image").unwrap();
+        fs::write(s.images_dir().join(&thumb), b"thumb").unwrap();
+        s.capture(
+            ItemKind::Image,
+            name.into(),
+            None,
+            None,
+            Some(image),
+            Some(thumb),
+            Some(format!("{name}-hash")),
+            ("Test".into(), "com.test".into()),
+        );
+        s.history[0].id.clone()
+    }
+
+    fn capture_words(s: &mut Store, text: &str) -> String {
+        s.capture(
+            ItemKind::Text,
+            text.into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            ("Test".into(), "com.test".into()),
+        );
+        s.history[0].id.clone()
+    }
+
+    fn on_disk(dir: &Path) -> Vec<ClipItem> {
+        serde_json::from_str(&fs::read_to_string(dir.join(HISTORY_FILE)).unwrap()).unwrap()
+    }
+
+    fn age(path: &Path, days: u64) {
+        let then =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+    }
+
+    /// A set-aside copy of a layer naming `image`, as `set_aside` leaves it.
+    fn recovery_copy(dir: &Path, file: &str, image: &str) -> PathBuf {
+        let path = dir.join(file);
+        fs::write(&path, format!(r#"[{{"type":"image","imageFile":"{image}""#)).unwrap();
+        fs::write(dir.join(IMAGES_DIR).join(image), b"kept for recovery").unwrap();
+        path
+    }
+
+    // ─── B2 ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn rows_kept_until_the_lock_do_not_outlive_a_restart() {
+        let mut s = fresh();
+        let kept = capture_words(&mut s, "kept");
+        let locked = capture_picture(&mut s, "locked");
+        s.history
+            .iter_mut()
+            .find(|i| i.id == locked)
+            .unwrap()
+            .ends_on_lock = true;
+        s.save_history();
+        let dir = s.dir.clone();
+        assert!(on_disk(&dir)
+            .iter()
+            .any(|i| i.id == locked && i.ends_on_lock));
+        drop(s); // رفّ quit, crashed or the Mac restarted: no lock event came.
+
+        let s = Store::load(dir.clone());
+
+        assert!(s.find(&locked).is_none(), "gone from memory");
+        assert!(s.find(&kept).is_some(), "other rows stay");
+        let disk = on_disk(&dir);
+        assert!(disk.iter().all(|i| i.id != locked), "gone from the disk");
+        assert!(disk.iter().any(|i| i.id == kept));
+        let images = dir.join(IMAGES_DIR);
+        assert!(!images.join("locked.png").exists(), "its picture goes too");
+        assert!(!images.join("locked.thumb.png").exists());
+    }
+
+    #[test]
+    fn an_unreadable_history_is_left_for_recovery_at_launch() {
+        let dir = std::env::temp_dir().join(format!("raff-test-{}", uuid::Uuid::new_v4()));
+        let images = dir.join(IMAGES_DIR);
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("locked.png"), b"image").unwrap();
+        let cut = r#"[{"id":"a","type":"image","imageFile":"locked.png","endsOnLock":true"#;
+        fs::write(dir.join(HISTORY_FILE), cut).unwrap();
+
+        let s = Store::load(dir.clone());
+
+        assert!(s.history.is_empty());
+        assert_eq!(
+            fs::read_to_string(dir.join("history.json.corrupt")).unwrap(),
+            cut,
+            "the copy is set aside untouched"
+        );
+        assert!(
+            images.join("locked.png").exists(),
+            "nothing proves it ended"
+        );
+    }
+
+    // ─── B3 ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn clearing_history_takes_its_set_aside_copies_and_their_pictures() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        let pinned = capture_picture(&mut s, "pinned");
+        s.set_pin_persisted(&pinned, true).unwrap();
+        let newest = recovery_copy(&dir, "history.json.corrupt", "old-a.png");
+        let stamped = recovery_copy(&dir, "history.json.1700000000000.corrupt", "old-b.png");
+        // A history copy naming the pinned row's picture must not take it.
+        fs::write(
+            dir.join("history.json.1600000000000.corrupt"),
+            r#"[{"imageFile":"pinned.png""#,
+        )
+        .unwrap();
+        let shelf = recovery_copy(&dir, "pinned.json.corrupt", "shelf.png");
+
+        s.clear_history_persisted().unwrap();
+
+        assert!(!newest.exists());
+        assert!(!stamped.exists());
+        assert!(!dir.join("history.json.1600000000000.corrupt").exists());
+        assert!(!images.join("old-a.png").exists());
+        assert!(!images.join("old-b.png").exists());
+        assert!(images.join("pinned.png").exists(), "a pinned row names it");
+        assert!(shelf.exists(), "the pinned shelf is outside «مسح السجل»");
+        assert!(images.join("shelf.png").exists());
+    }
+
+    #[test]
+    fn retention_takes_set_aside_history_copies_older_than_its_window() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        s.settings.retention_days = 7;
+        let old = recovery_copy(&dir, "history.json.1700000000000.corrupt", "old.png");
+        age(&old, 10);
+        let recent = recovery_copy(&dir, "history.json.corrupt", "recent.png");
+        age(&recent, 2);
+        let shelf = recovery_copy(&dir, "pinned.json.corrupt", "shelf.png");
+        age(&shelf, 400);
+        // A live row and the old copy name one picture: it stays.
+        let live = capture_picture(&mut s, "shared");
+        fs::write(
+            dir.join("history.json.1600000000000.corrupt"),
+            r#"[{"imageFile":"shared.png""#,
+        )
+        .unwrap();
+        age(&dir.join("history.json.1600000000000.corrupt"), 30);
+
+        s.trim_history(); // what launch and the hourly sweep run
+
+        assert!(!old.exists(), "past the window");
+        assert!(!images.join("old.png").exists());
+        assert!(!dir.join("history.json.1600000000000.corrupt").exists());
+        assert!(recent.exists(), "within the window");
+        assert!(images.join("recent.png").exists());
+        assert!(shelf.exists(), "the pinned shelf has no age limit");
+        assert!(images.join("shelf.png").exists());
+        assert!(s.find(&live).is_some());
+        assert!(images.join("shared.png").exists(), "a live row names it");
+    }
+
+    #[test]
+    fn the_delete_journal_copies_follow_the_history_rule_and_the_pin_journal_ones_stay() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        let images = dir.join(IMAGES_DIR);
+        s.settings.retention_days = 7;
+        let old = recovery_copy(
+            &dir,
+            "pending-delete.json.1700000000000.corrupt",
+            "gone.png",
+        );
+        age(&old, 10);
+        let recent = recovery_copy(&dir, "pending-delete.json.corrupt", "recent.png");
+        age(&recent, 2);
+        let pin = recovery_copy(&dir, "pending-pin.json.corrupt", "pin.png");
+        age(&pin, 400);
+
+        s.trim_history();
+
+        assert!(!old.exists(), "past the window");
+        assert!(!images.join("gone.png").exists());
+        assert!(recent.exists(), "within the window");
+        assert!(images.join("recent.png").exists());
+
+        s.clear_history_persisted().unwrap();
+
+        assert!(!recent.exists(), "«مسح السجل» takes every one");
+        assert!(!images.join("recent.png").exists());
+        assert!(pin.exists(), "the pin journal belongs to the shelf");
+        assert!(images.join("pin.png").exists());
+    }
+
+    #[test]
+    fn no_retention_window_keeps_every_set_aside_copy() {
+        let mut s = fresh();
+        let dir = s.dir.clone();
+        s.settings.retention_days = 0;
+        let old = recovery_copy(&dir, "history.json.corrupt", "old.png");
+        age(&old, 3000);
+
+        s.trim_history();
+
+        assert!(old.exists());
+        assert!(dir.join(IMAGES_DIR).join("old.png").exists());
     }
 }

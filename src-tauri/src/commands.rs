@@ -1199,7 +1199,8 @@ pub fn open_repository() {
     macos::open_repository();
 }
 
-/// Opens PRIVACY.md. Takes no argument, like `open_repository`.
+/// Opens the privacy policy in the interface's language (PRIVACY.md or
+/// PRIVACY.en.md). Takes no argument, like `open_repository`.
 #[tauri::command]
 pub fn open_privacy_policy() {
     macos::open_privacy_policy();
