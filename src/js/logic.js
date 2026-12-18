@@ -608,3 +608,64 @@ export function racksEmptiedLine(before, patchRacks) {
   else if (last === first + 1) what = t('core.racks.emptied.pair', { first, last });
   return t('core.racks.emptied.line', { count, what });
 }
+
+/**
+ * The racks an import's rack settings would empty here, by number (fix 1):
+ * racks turned off empty every one, fewer racks those past the new count —
+ * the locked ones too. Empty when none would be, or when the racks here are
+ * off already.
+ */
+export function racksEmptied(before, patchRacks) {
+  if (!patchRacks || before?.enabled === false) return [];
+  const count = Number.isInteger(before?.count) ? before.count : 3;
+  if (patchRacks.enabled === false) return Array.from({ length: count }, (_, i) => i + 1);
+  const next = patchRacks.count;
+  if (!Number.isInteger(next) || !(next < count)) return [];
+  return Array.from({ length: count - next }, (_, i) => next + 1 + i);
+}
+
+/**
+ * What a backup would change here, sorted into the three things the user
+ * chooses between before anything is written (fix 1):
+ *
+ *   - `pinned`: the file's pinned items, and how many this shelf lacks;
+ *   - `preferences`: what `settingsFromBackup` would save outside the racks
+ *     (the panel's hotkey with them), and which fields;
+ *   - `racks`: the racks' settings and shortcuts, which racks they would
+ *     empty, and whether the file has racks at all (`inFile`, false for a
+ *     file from before them).
+ *
+ * `file` is what `inspect_backup` read. Nothing here is saved.
+ */
+export function backupImpact(current, file) {
+  const racksInFile = file?.racksInFile !== false;
+  const { patch, hotkey, rackShortcuts } = settingsFromBackup(current, file?.settings ?? {}, { racksInFile });
+  const { racks: racksPatch, ...preferences } = patch;
+  const before = current?.racks ?? {};
+  const emptied = racksEmptied(
+    { enabled: before.enabled ?? true, count: before.count ?? 3 },
+    racksPatch
+  );
+  const total = Number.isInteger(file?.pinned) ? file.pinned : 0;
+  const added = Number.isInteger(file?.newPinned) ? file.newPinned : total;
+  return {
+    pinned: { total, added, any: added > 0 },
+    preferences: {
+      patch: preferences,
+      hotkey,
+      fields: [...Object.keys(preferences), ...(hotkey ? ['hotkey'] : [])],
+      any: Object.keys(preferences).length > 0 || Boolean(hotkey),
+    },
+    racks: {
+      inFile: racksInFile,
+      patch: racksPatch ?? null,
+      shortcuts: rackShortcuts,
+      fields: [...Object.keys(racksPatch ?? {}), ...(rackShortcuts ? ['shortcuts'] : [])],
+      any: Boolean(racksPatch) || Boolean(rackShortcuts),
+      countFrom: before.count ?? 3,
+      countTo: racksPatch?.count ?? before.count ?? 3,
+      turnsOff: racksPatch?.enabled === false,
+      emptied,
+    },
+  };
+}

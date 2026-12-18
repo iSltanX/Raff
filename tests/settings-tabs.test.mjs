@@ -116,8 +116,14 @@ async function mountSettings() {
 }
 
 const byId = (dom, id) => dom.window.document.getElementById(id);
-const tabs = (dom) => [...dom.window.document.querySelectorAll('#settings-tabs [role="tab"]')];
-const panels = (dom) => [...dom.window.document.querySelectorAll('[role="tabpanel"]')];
+// «التحويلات» is registered hidden for a later phase (settings/transforms.js):
+// the tabs are the ones shown.
+const tabs = (dom) =>
+  [...dom.window.document.querySelectorAll('#settings-tabs [role="tab"]')].filter((tab) => !tab.hidden);
+const panels = (dom) =>
+  [...dom.window.document.querySelectorAll('[role="tabpanel"]')].filter(
+    (panel) => panel.id !== 'settings-panel-transforms'
+  );
 const selectedTabs = (dom) =>
   tabs(dom).filter((tab) => tab.getAttribute('aria-selected') === 'true');
 const selectedTab = (dom) => selectedTabs(dom)[0];

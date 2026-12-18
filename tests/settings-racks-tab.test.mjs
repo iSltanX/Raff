@@ -106,6 +106,16 @@ function backend() {
               { name: 'Excel', bundleId: 'com.microsoft.Excel' },
               { name: 'Safari', bundleId: 'com.apple.Safari' },
             ]);
+          // Fix 1: the file is read and shown before anything is applied.
+          case 'inspect_backup':
+            return Promise.resolve({
+              chosen: true,
+              token: 'file',
+              pinned: 0,
+              newPinned: 0,
+              settings: nextImport.settings,
+              racksInFile: nextImport.racksInFile ?? true,
+            });
           case 'import_backup':
             return Promise.resolve(nextImport);
           case 'learning_summary':
@@ -183,7 +193,8 @@ test('settings: the «الرفوف» tab', async (t) => {
   const cards = () => [...byId('rack-list').querySelectorAll('.rack-card')];
 
   await t.test('«الرفوف» takes «التعلّم»’s place: still five tabs (ت١٠٨)', () => {
-    const tabs = [...doc.querySelectorAll('#settings-tabs [role="tab"]')];
+    // «التحويلات» is registered hidden for a later phase: not one of them.
+    const tabs = [...doc.querySelectorAll('#settings-tabs [role="tab"]')].filter((tab) => !tab.hidden);
     assert.deepEqual(
       tabs.map((tab) => tab.textContent.trim()),
       ['عام', 'الالتقاط', 'الخصوصية', 'الرفوف', 'حول']
@@ -474,6 +485,10 @@ test('settings: the «الرفوف» tab', async (t) => {
     );
     const before = saves().length;
     await click('import-backup');
+    // The racks' settings are never chosen for the user.
+    assert.equal(byId('import-racks').getAttribute('aria-checked'), 'false');
+    await click('import-racks');
+    await click('import-accept');
     fake.refuseSaves(() => null);
     const sent = saves().slice(before);
     assert.deepEqual(sent[0], { racks: { restoreClipboard: true } }, 'the preferences first');
@@ -506,11 +521,22 @@ test('settings: the «الرفوف» tab', async (t) => {
       settings: { ...here, racks: { ...here.racks, count: 2 } },
       racksInFile: true,
     });
+    const before = saves().length;
     await click('import-backup');
+    await click('import-racks');
+    await click('import-accept');
+    // Fix 1: a separate confirmation names the racks it would empty.
+    assert.equal(byId('import-racks-overlay').hidden, false);
+    assert.equal(
+      byId('import-racks-text').textContent,
+      'سيقل عدد الرفوف من 5 إلى 2. تطبيق هذا التغيير يفرغ الرفوف 3 و4 و5.'
+    );
+    assert.equal(saves().length, before, 'nothing saved before it is confirmed');
+    await click('import-racks-empty');
     assert.deepEqual(saves().at(-1), { racks: { count: 2 } });
     assert.match(
       byId('backup-status').textContent,
-      /وطُبّقت تفضيلاته.*وعدد الرفوف في الملف 2، فأُفرغت الرفوف من 3 إلى 5\./u
+      /وطُبّقت إعدادات رفوفه\. وعدد الرفوف في الملف 2، فأُفرغت الرفوف من 3 إلى 5\./u
     );
   });
 

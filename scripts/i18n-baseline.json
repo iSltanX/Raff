@@ -13,12 +13,10 @@
     "src/js/mock.js": 13,
     "src/js/panel.js": 131,
     "src/js/report.js": 54,
-    "src/js/settings.js": 150,
     "src/js/switcher.js": 10,
     "src/js/update-flow.js": 5,
     "src/js/update.js": 15,
     "src/report.html": 48,
-    "src/settings.html": 156,
     "src/switcher.html": 2,
     "src/update.html": 10
   }

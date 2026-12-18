@@ -48,7 +48,10 @@ export const api = {
   clearHistory: () => invoke('clear_history'),
   // IMP-05: Rust runs the native panels and handles the file.
   exportBackup: () => invoke('export_backup'),
-  importBackup: () => invoke('import_backup'),
+  // Fix 1: the file is read and shown first (`inspect_backup`, read only);
+  // its pinned items are added by its token once the user chooses.
+  inspectBackup: () => invoke('inspect_backup'),
+  importBackup: (token, pinned = true) => invoke('import_backup', { token, pinned }),
   clearLearning: () => invoke('clear_learning'),
   learningSummary: () => invoke('learning_summary'),
   // Only the fields being changed; the rest stay as the store holds them.

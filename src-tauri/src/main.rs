@@ -323,6 +323,7 @@ fn main() {
             commands::clear_history,
             backup::export_backup,
             backup::import_backup,
+            backup::inspect_backup,
             commands::clear_learning,
             commands::learning_summary,
             commands::update_settings,
