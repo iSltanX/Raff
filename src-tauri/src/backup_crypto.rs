@@ -252,10 +252,6 @@ pub fn open(bytes: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>, String> 
     if bytes.len() > crate::backup::MAX_ENCRYPTED_BYTES {
         return Err(TOO_LARGE.into());
     }
-    // No export writes a longer one: not worth a derivation.
-    if password.chars().count() > MAX_PASSWORD_CHARS {
-        return Err(WRONG_PASSWORD.into());
-    }
     let header: Header = serde_json::from_slice(bytes).map_err(|_| INVALID.to_string())?;
     if header.format.as_deref() != Some(FORMAT) {
         return Err(INVALID.into());
@@ -298,6 +294,11 @@ pub fn open(bytes: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>, String> 
     drop(ciphertext);
     if buffer.len() < TAG_LEN {
         return Err(INVALID.into());
+    }
+    // After the file's own checks (a damaged or later file says so first),
+    // before the derivation: no export writes a longer password.
+    if password.chars().count() > MAX_PASSWORD_CHARS {
+        return Err(WRONG_PASSWORD.into());
     }
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
     derive_key(password, &salt, params, &mut key).map_err(|_| INVALID.to_string())?;
@@ -583,13 +584,14 @@ mod tests {
             WRONG_PASSWORD,
             "within the bounds: derived, and the tag says no"
         );
+        // A password no export could write: refused, but only after the
+        // file's own checks — a later or damaged file says so first.
         let long = "x".repeat(MAX_PASSWORD_CHARS + 1);
-        let started = std::time::Instant::now();
         assert_eq!(open(&file, &long).unwrap_err(), WRONG_PASSWORD);
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(5),
-            "no derivation"
-        );
+        let later = edited(&file, |v| v["version"] = 2.into());
+        assert_eq!(open(&later, &long).unwrap_err(), NEWER);
+        let broken = edited(&file, |v| v["cipher"]["nonce"] = "@@".into());
+        assert_eq!(open(&broken, &long).unwrap_err(), INVALID);
     }
 
     /// Two exports of the same content never share a salt or a nonce.

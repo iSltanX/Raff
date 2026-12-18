@@ -59,6 +59,8 @@ pub const MAX_PICTURE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_PICTURES_BYTES: usize = 48 * 1024 * 1024;
 pub const MAX_PICTURES: usize = 100;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+/// A picture's pixels, as a copy is held to (`monitor::MAX_IMAGE_PIXELS`).
+const MAX_PICTURE_PIXELS: u64 = 80_000_000;
 
 pub const INVALID: &str = "raff/backup-invalid";
 /// A file from a later Raff, whose shape this one cannot know.
@@ -189,6 +191,27 @@ fn wipe_settings(settings: &mut Settings) {
     racks.symbols.zeroize();
 }
 
+/// Overwrites a template's words: a copy made to check one.
+fn wipe_template(template: &mut Template) {
+    use zeroize::Zeroize;
+    template.body.zeroize();
+    for field in template.fields.iter_mut() {
+        field.name.zeroize();
+    }
+}
+
+/// Overwrites transforms' words: a list made to count or check them.
+fn wipe_definitions(list: &mut [Definition]) {
+    use zeroize::Zeroize;
+    for def in list.iter_mut() {
+        def.id.zeroize();
+        def.name.zeroize();
+        for step in def.steps.iter_mut() {
+            step.step.zeroize();
+        }
+    }
+}
+
 impl Payload {
     /// Overwrites everything the file brought: the pinned texts and their
     /// formats and names, the templates, the pictures, the transforms and
@@ -212,12 +235,8 @@ impl Payload {
             picture.png.zeroize();
             picture.label.zeroize();
         }
-        for def in self.transforms.iter_mut().flatten() {
-            def.id.zeroize();
-            def.name.zeroize();
-            for step in def.steps.iter_mut() {
-                step.step.zeroize();
-            }
+        if let Some(list) = self.transforms.as_mut() {
+            wipe_definitions(list);
         }
         if let Some(settings) = self.settings.as_mut() {
             wipe_settings(settings);
@@ -511,6 +530,7 @@ pub fn parse_payload(
                     body: entry.body.clone(),
                     fields: entry.fields.clone(),
                 })
+                .map(|mut checked| wipe_template(&mut checked))
                 .is_ok()
         });
 
@@ -528,6 +548,8 @@ pub fn parse_payload(
         return Err(INVALID.into());
     }
     if let Some(list) = payload.transforms.take() {
+        // `validate` takes the list; what it drops on the way (a refused
+        // list, an untrimmed name) is not wiped: «ما لا يُمحى».
         payload.transforms =
             Some(crate::transforms_store::validate(list).map_err(|_| INVALID.to_string())?);
     }
@@ -843,7 +865,8 @@ pub fn inspect(
             new
         })
         .count();
-    let (_, new_transforms, _) = merge_transforms(transforms, payload.transforms());
+    let (mut merged, new_transforms, _) = merge_transforms(transforms, payload.transforms());
+    wipe_definitions(&mut merged);
     InspectDto {
         chosen: true,
         token: Some(token),
@@ -873,20 +896,48 @@ fn new_token() -> String {
 }
 
 /// Keeps a file for the next step under `token`, replacing any file
-/// inspected before, and forgets it after `HELD_FOR` if it is still there.
+/// inspected before. The one expiry thread forgets it after `HELD_FOR`.
 fn put(token: &str, held: Held) {
     *pending() = Some(Pending {
         token: token.to_owned(),
         held,
         since: std::time::Instant::now(),
     });
-    let token = token.to_owned();
-    let _ = std::thread::Builder::new()
-        .name("raff-backup-expiry".into())
-        .spawn(move || {
-            std::thread::sleep(HELD_FOR);
-            expire(&token, HELD_FOR);
-        });
+    start_expiry();
+}
+
+/// How often the expiry thread looks: a file is forgotten within this of
+/// `HELD_FOR`.
+const EXPIRY_TICK: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Starts, once for the app, the thread that forgets a file left waiting
+/// past `HELD_FOR` — one thread however many files are chosen.
+fn start_expiry() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("raff-backup-expiry".into())
+            .spawn(|| loop {
+                std::thread::sleep(EXPIRY_TICK);
+                expire_due(HELD_FOR);
+            });
+    });
+}
+
+/// Forgets the waiting file, whatever its token, if it has waited `age`.
+fn expire_due(age: std::time::Duration) -> bool {
+    let gone = {
+        let mut slot = pending();
+        if slot.as_ref().is_some_and(|p| p.since.elapsed() >= age) {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    // Wiped outside the lock.
+    let expired = gone.is_some();
+    drop(gone);
+    expired
 }
 
 /// `put` under a new token.
@@ -894,19 +945,6 @@ fn hold(held: Held) -> String {
     let token = new_token();
     put(&token, held);
     token
-}
-
-/// Forgets the file `token` names if it has waited `age` or longer.
-fn expire(token: &str, age: std::time::Duration) -> bool {
-    let mut slot = pending();
-    if slot
-        .as_ref()
-        .is_some_and(|p| p.token == token && p.since.elapsed() >= age)
-    {
-        *slot = None;
-        return true;
-    }
-    false
 }
 
 /// Forgets whatever file is waiting: Settings closed with it open
@@ -1083,7 +1121,20 @@ pub fn prepare_pictures(pictures: &[Picture]) -> Vec<Option<Prepared>> {
     pictures
         .iter()
         .map(|p| {
-            let (png, decoded) = crate::monitor::decode_capture(Some(p.png.clone()), None)?;
+            // Read in place, within the capture's pixel budget: a picture
+            // that does not decode leaves no copy of its bytes behind.
+            let fits = image::ImageReader::with_format(
+                std::io::Cursor::new(p.png.as_slice()),
+                image::ImageFormat::Png,
+            )
+            .into_dimensions()
+            .is_ok_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS);
+            if !fits {
+                return None;
+            }
+            let decoded =
+                image::load_from_memory_with_format(&p.png, image::ImageFormat::Png).ok()?;
+            let png = p.png.clone();
             let thumb = {
                 let small = decoded.thumbnail(128, 80);
                 let mut out = std::io::Cursor::new(Vec::new());
@@ -1104,28 +1155,32 @@ pub fn prepare_pictures(pictures: &[Picture]) -> Vec<Option<Prepared>> {
         .collect()
 }
 
-/// The pictures onto the shelf: one pinned here already is skipped, one in
-/// the history is pinned from there (and named from the file only if it has
-/// no name here), the rest are written into `images/` and pinned at the end
-/// of the shelf with new ids, in one write. When a write fails the rows this
-/// call placed and the files it wrote are taken back; a picture already
-/// pinned from the history before the failure stays pinned.
+/// The pictures onto the shelf, in two passes. First, one pinned here
+/// already is skipped and one in the history is pinned from there (named
+/// from the file only if it has no name here), each through its own pin
+/// transaction. Then the rest are written into `images/` and placed at the
+/// end of the shelf with new ids, and the shelf is written once. Nothing
+/// else writes the shelf between placing those rows and that write, so a
+/// failure there takes back exactly what no file on disk names: the rows
+/// and their pictures. A pin from the history before it stays.
 pub fn import_pictures(
     store: &mut Store,
     prepared: Vec<Option<Prepared>>,
 ) -> Result<(usize, usize), String> {
-    let images = store.images_dir();
-    let now = crate::storage::now_ms();
-    let mut placed: Vec<String> = Vec::new();
-    let mut written: Vec<std::path::PathBuf> = Vec::new();
+    import_pictures_with(store, prepared, |store, ids| {
+        store.reorder_pinned_persisted(ids)
+    })
+}
+
+/// `import_pictures` with the closing write given: the tests' way to fail it.
+fn import_pictures_with(
+    store: &mut Store,
+    prepared: Vec<Option<Prepared>>,
+    write_shelf: impl FnOnce(&mut Store, &[String]) -> Result<(), String>,
+) -> Result<(usize, usize), String> {
     let (mut added, mut skipped) = (0, 0);
-    let mut grew = false;
-    let mut next_order = store
-        .pinned
-        .iter()
-        .filter_map(|i| i.pinned_order)
-        .max()
-        .map_or(0, |o| o + 1);
+    // First pass: what is here already, on the shelf or in the history.
+    let mut new = Vec::new();
     for picture in prepared {
         let Some(p) = picture else {
             skipped += 1;
@@ -1136,24 +1191,41 @@ pub fn import_pictures(
             continue;
         }
         let in_history = picture_here(store, &store.history, &p.hash).map(|row| row.id.clone());
-        if let Some(id) = in_history {
-            let named = store
-                .history
-                .iter()
-                .any(|row| row.id == id && row.label.is_some());
-            if let Err(err) = store.set_pin_persisted(&id, true) {
-                take_back(store, &placed, &written);
-                return Err(err);
-            }
-            // A name the user gave it here stays.
-            if let Some(label) = p
-                .label
-                .as_deref()
-                .filter(|l| !l.trim().is_empty() && !named)
-            {
-                let _ = store.set_label_persisted(&id, Some(label));
-            }
-            added += 1;
+        let Some(id) = in_history else {
+            new.push(p);
+            continue;
+        };
+        let named = store
+            .history
+            .iter()
+            .any(|row| row.id == id && row.label.is_some());
+        store.set_pin_persisted(&id, true)?;
+        // A name the user gave it here stays.
+        if let Some(label) = p
+            .label
+            .as_deref()
+            .filter(|l| !l.trim().is_empty() && !named)
+        {
+            let _ = store.set_label_persisted(&id, Some(label));
+        }
+        added += 1;
+    }
+
+    // Second pass: the new pictures, placed, then the shelf written once.
+    let images = store.images_dir();
+    let now = crate::storage::now_ms();
+    let mut placed: Vec<String> = Vec::new();
+    let mut written: Vec<std::path::PathBuf> = Vec::new();
+    let mut next_order = store
+        .pinned
+        .iter()
+        .filter_map(|i| i.pinned_order)
+        .max()
+        .map_or(0, |o| o + 1);
+    for p in new {
+        // The file may hold the same picture twice.
+        if picture_here(store, &store.pinned, &p.hash).is_some() {
+            skipped += 1;
             continue;
         }
         let base = uuid::Uuid::new_v4().to_string();
@@ -1172,15 +1244,20 @@ pub fn import_pictures(
         let stamp = p.created_at.min(now);
         let id = uuid::Uuid::new_v4().to_string();
         placed.push(id.clone());
+        let label = p
+            .label
+            .as_deref()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty());
         store.pinned.push(ClipItem {
             id,
             kind: ItemKind::Image,
-            text: p.text,
+            text: p.text.clone(),
             html: None,
             rtf: None,
             image_file: Some(image),
             thumb_file: thumb,
-            hash: Some(p.hash),
+            hash: Some(p.hash.clone()),
             source_app_bundle_id: String::new(),
             source_app: crate::i18n::t("content.backup_source").into(),
             created_at: stamp,
@@ -1189,11 +1266,7 @@ pub fn import_pictures(
             copy_count: 0,
             paste_count: 0,
             last_used_at: stamp,
-            label: p
-                .label
-                .as_deref()
-                .map(|l| l.trim().to_owned())
-                .filter(|l| !l.is_empty()),
+            label,
             ocr_text: None,
             memory_only: false,
             expires_at: None,
@@ -1201,14 +1274,12 @@ pub fn import_pictures(
         });
         next_order += 1;
         added += 1;
-        grew = true;
     }
-    if grew {
-        // The shelf's own write, in its own order: what reordering writes.
+    if !placed.is_empty() {
         let mut shelf: Vec<&ClipItem> = store.pinned.iter().collect();
         shelf.sort_by_key(|i| i.pinned_order.unwrap_or(u32::MAX));
         let ids: Vec<String> = shelf.into_iter().map(|i| i.id.clone()).collect();
-        if let Err(err) = store.reorder_pinned_persisted(&ids) {
+        if let Err(err) = write_shelf(store, &ids) {
             take_back(store, &placed, &written);
             return Err(err);
         }
@@ -2565,15 +2636,13 @@ mod tests {
         assert_eq!(take(&token).err().as_deref(), Some(STALE));
         // The time it may wait.
         let token = hold(opened_file());
-        assert!(!expire(&token, HELD_FOR), "not yet");
+        assert!(!expire_due(HELD_FOR), "not yet");
+        assert!(expire_due(std::time::Duration::ZERO), "past it: forgotten");
         assert!(
-            !expire("another", std::time::Duration::ZERO),
-            "only its own token"
+            !expire_due(std::time::Duration::ZERO),
+            "nothing left to forget"
         );
-        assert!(
-            expire(&token, std::time::Duration::ZERO),
-            "past it: forgotten"
-        );
+        assert!(EXPIRY_TICK < HELD_FOR, "one thread, looking often enough");
         assert_eq!(take(&token).err().as_deref(), Some(STALE));
         // Discarded.
         let token = hold(opened_file());
@@ -2722,6 +2791,85 @@ mod tests {
             std::fs::metadata(&file).unwrap().modified().unwrap(),
             stamp,
             "unchanged: not written"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review of 5.3 (N1): a write that fails after an earlier one succeeded
+    /// — a picture pinned from the history, then the closing write of the
+    /// shelf — leaves no row on disk without its picture: the new picture's
+    /// row was never written, and its files are taken back; the pin from the
+    /// history stays, with its file.
+    #[test]
+    fn a_late_failed_write_leaves_no_row_without_its_picture() {
+        let dir = temp();
+        let mut ours = store_in(&dir, &["مثبّت"]);
+        let images = ours.images_dir();
+        let seen = png(3, 3, 5);
+        std::fs::write(images.join("seen.png"), &seen).unwrap();
+        ours.capture(
+            ItemKind::Image,
+            "صورة 3×3".into(),
+            None,
+            None,
+            Some("seen.png".into()),
+            None,
+            Some(crate::storage::content_hash(&seen)),
+            ("Preview".into(), "com.apple.Preview".into()),
+        );
+        ours.save_history();
+        let seen_id = ours.history[0].id.clone();
+        let files_before = std::fs::read_dir(&images).unwrap().count();
+        // The new picture first: the order that once let the history's pin
+        // write its row before the failure took its file away.
+        let pictures = [
+            Picture {
+                png: png(4, 4, 6),
+                label: None,
+                created_at: 1,
+            },
+            Picture {
+                png: seen,
+                label: None,
+                created_at: 1,
+            },
+        ];
+        let mut closing_writes = 0;
+        let result = import_pictures_with(&mut ours, prepare_pictures(&pictures), |_, _| {
+            closing_writes += 1;
+            Err("raff/save-failed".into())
+        });
+        assert_eq!(result.unwrap_err(), "raff/save-failed");
+        assert_eq!(closing_writes, 1);
+
+        let on_disk = Store::load(dir.clone());
+        for row in on_disk.pinned.iter().filter(|i| i.kind == ItemKind::Image) {
+            let file = row.image_file.as_deref().unwrap();
+            assert!(
+                images.join(file).exists(),
+                "{file}: every saved row has its picture"
+            );
+        }
+        assert!(
+            on_disk.pinned.iter().any(|i| i.id == seen_id),
+            "the history's pin stays"
+        );
+        assert_eq!(
+            on_disk
+                .pinned
+                .iter()
+                .filter(|i| i.kind == ItemKind::Image)
+                .count(),
+            1,
+            "the new picture's row was never written"
+        );
+        let mem: Vec<&String> = ours.pinned.iter().map(|i| &i.id).collect();
+        let disk: Vec<&String> = on_disk.pinned.iter().map(|i| &i.id).collect();
+        assert_eq!(mem, disk, "memory and disk agree");
+        assert_eq!(
+            std::fs::read_dir(&images).unwrap().count(),
+            files_before,
+            "its files taken back"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
